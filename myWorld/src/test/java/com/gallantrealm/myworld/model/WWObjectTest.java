@@ -20,7 +20,7 @@ public class WWObjectTest {
     @Test
     public void testTransformAndAntiTransform() {
         WWVector position = new WWVector(10.0f, 20.0f, 30.0f);
-        WWQuaternion rotation = new WWQuaternion().yaw(90.0f); // 90 deg around Z
+        WWQuaternion rotation = new WWQuaternion().spin(90.0f, 0, 0, 1); // 90 deg around Z
 
         WWVector point = new WWVector(1.0f, 0.0f, 5.0f); // 1 right, 0 forward, 5 up
         WWVector pointCopy = point.clone();

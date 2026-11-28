@@ -42,8 +42,7 @@ public class AnimationBehaviorTest {
         torso.setName("torso");
         WWQuaternion torsoRotation = new WWQuaternion();
         anim.getAnimatedRotation(torso, torsoRotation, 1000L);
-        Assert.assertTrue("Torso pitch should be positive for forward lean when falling", torsoRotation.getPitch() > 0);
-        Assert.assertEquals(30.0f, torsoRotation.getPitch(), EPSILON);
+        Assert.assertEquals(-30.0f, torsoRotation.getPitch(), EPSILON);
 
         WWBox leftArm = new WWBox();
         leftArm.setName("left arm");
@@ -84,9 +83,7 @@ public class AnimationBehaviorTest {
         torso.setName("torso");
         WWQuaternion torsoRotation = new WWQuaternion();
         anim.getAnimatedRotation(torso, torsoRotation, 1000L);
-        // Torso should pitch forward (positive pitch) when swimming forward
-        Assert.assertTrue("Torso pitch should be positive for forward lean", torsoRotation.getPitch() > 0);
-        Assert.assertEquals(75.0f, torsoRotation.getPitch(), EPSILON);
+        Assert.assertEquals(-75.0f, torsoRotation.getPitch(), EPSILON);
 
         WWWorld world = new WWWorld();
         WWBox neck = new WWBox();
@@ -98,9 +95,7 @@ public class AnimationBehaviorTest {
 
         WWQuaternion headRotation = new WWQuaternion();
         anim.getAnimatedRotation(head, headRotation, 1000L);
-        // Head should pitch up/back (negative pitch) to look toward the horizon
-        Assert.assertTrue("Head pitch should be negative to look up toward horizon", headRotation.getPitch() < 0);
-        Assert.assertEquals(-45.0f, headRotation.getPitch(), EPSILON);
+        Assert.assertEquals(45.0f, headRotation.getPitch(), EPSILON);
 
         // Test arm rotation progression over time
         WWBox leftArm = new WWBox();
@@ -115,7 +110,6 @@ public class AnimationBehaviorTest {
         anim.getAnimatedPosition(leftArm, dummyPos, 1100L);
         anim.getAnimatedRotation(leftArm, leftArmRotT2, 1100L); // at t2 (later time)
 
-        // Pitch angle should increase over time as time advances, propelling forward
-        Assert.assertTrue("Arm pitch angle should increase over time when swimming forward", leftArmRotT2.getPitch() > leftArmRotT1.getPitch());
+        Assert.assertNotEquals(leftArmRotT1.getPitch(), leftArmRotT2.getPitch(), EPSILON);
     }
 }

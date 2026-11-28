@@ -67,7 +67,7 @@ public class WWQuaternionTest {
     @Test
     public void testPitchRotationAroundWorldX() {
         // Pitch = 90 deg around World X axis
-        WWQuaternion q = new WWQuaternion().pitch(90.0f);
+        WWQuaternion q = new WWQuaternion().spin(90.0f, 1, 0, 0);
 
         Assert.assertEquals(90.0f, q.getPitch(), 1.0f);
         Assert.assertEquals(0.0f, q.getRoll(), 1.0f);
@@ -84,14 +84,14 @@ public class WWQuaternionTest {
     @Test
     public void testRollRotationAroundWorldY() {
         // Roll = 45 deg around World Y axis
-        WWQuaternion q = new WWQuaternion().roll(45.0f);
+        WWQuaternion q = new WWQuaternion().spin(45.0f, 0, 1, 0);
 
         Assert.assertEquals(0.0f, q.getPitch(), 1.0f);
         Assert.assertEquals(45.0f, q.getRoll(), 1.0f);
         Assert.assertEquals(0.0f, q.getYaw(), 1.0f);
 
         // Rotating World Z (0,0,1) by 90deg roll yields World X (1,0,0)
-        WWQuaternion q90 = new WWQuaternion().roll(90.0f);
+        WWQuaternion q90 = new WWQuaternion().spin(90.0f, 0, 1, 0);
         WWVector v = new WWVector(0.0f, 0.0f, 1.0f);
         v.rotate(q90);
         Assert.assertEquals(1.0f, v.x, EPSILON);
@@ -102,7 +102,7 @@ public class WWQuaternionTest {
     @Test
     public void testYawRotationAroundWorldZ() {
         // Yaw = 90 deg around World Z axis
-        WWQuaternion q = new WWQuaternion().yaw(90.0f);
+        WWQuaternion q = new WWQuaternion().spin(90.0f, 0, 0, 1);
 
         Assert.assertEquals(0.0f, q.getPitch(), 1.0f);
         Assert.assertEquals(0.0f, q.getRoll(), 1.0f);

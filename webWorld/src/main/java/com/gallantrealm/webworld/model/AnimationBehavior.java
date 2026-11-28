@@ -105,147 +105,147 @@ public class AnimationBehavior extends Behavior {
 		if (started) {
 			if (type.equals("walking")) {
 				if ("left arm".equals(object.getName())) {
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("right arm".equals(object.getName())) {
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("left forearm".equals(object.getName())) {
-					rotation.pitch(Math.max(0.0f, -0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.max(0.0f, -0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("right forearm".equals(object.getName())) {
-					rotation.pitch(Math.max(0.0f, 0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.max(0.0f, 0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("left leg".equals(object.getName())) {
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("right leg".equals(object.getName())) {
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("left calf".equals(object.getName())) {
-					rotation.pitch(Math.min(0.0f, -FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.min(0.0f, -FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("right calf".equals(object.getName())) {
-					rotation.pitch(Math.min(0.0f, FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.min(0.0f, FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 			} else if (type.equals("running")) {
 				if ("left arm".equals(object.getName())) {
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 					if (object.getChild("left forearm") != null) {
-						rotation.pitch(-45);
+						rotation.spin(-45, 1, 0, 0);
 					}
 				}
 				if ("right arm".equals(object.getName())) {
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 					if (object.getChild("right forearm") != null) {
-						rotation.pitch(-45);
+						rotation.spin(-45, 1, 0, 0);
 					}
 				}
 				if ("left forearm".equals(object.getName())) {
-					rotation.pitch(90);
+					rotation.spin(90, 1, 0, 0);
 				}
 				if ("right forearm".equals(object.getName())) {
-					rotation.pitch(90);
+					rotation.spin(90, 1, 0, 0);
 				}
 				if ("left leg".equals(object.getName())) {
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("right leg".equals(object.getName())) {
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("left calf".equals(object.getName())) {
-					rotation.pitch(Math.max(-90, Math.min(0.0f, -3 * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range)));
+					rotation.spin(Math.max(-90, Math.min(0.0f, -3 * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range)), 1, 0, 0);
 				}
 				if ("right calf".equals(object.getName())) {
-					rotation.pitch(Math.max(-90, Math.min(0.0f, 3 * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range)));
+					rotation.spin(Math.max(-90, Math.min(0.0f, 3 * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range)), 1, 0, 0);
 				}
 			} else if (type.equals("swimming")) {
 				if ("torso".equals(object.getName())) {
-					rotation.pitch(75 * range);
+					rotation.spin(75 * range, 1, 0, 0);
 				}
 				if ("head".equals(object.getName())) {
 					if (object.getParent() != null && "neck".equals(object.getParent().getName())) {
-						rotation.pitch(-45 * range);
+						rotation.spin(-45 * range, 1, 0, 0);
 					} else {
 						// bend head more when there's no neck to see horizon when swimming
-						rotation.pitch(-60 * range);
+						rotation.spin(-60 * range, 1, 0, 0);
 					}
 				}
 				if ("neck".equals(object.getName())) {
-					rotation.pitch(-15 * range);
+					rotation.spin(-15 * range, 1, 0, 0);
 				}
 				if ("left arm".equals(object.getName())) {
-					rotation.pitch(FastMath.TODEGREES * (FastMath.PI * animationTime));
+					rotation.spin(FastMath.TODEGREES * (FastMath.PI * animationTime), 1, 0, 0);
 				}
 				if ("right arm".equals(object.getName())) {
-					rotation.pitch(FastMath.TODEGREES * (FastMath.PI * animationTime) + 180);
+					rotation.spin(FastMath.TODEGREES * (FastMath.PI * animationTime) + 180, 1, 0, 0);
 				}
 				if ("left leg".equals(object.getName())) {
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("right leg".equals(object.getName())) {
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("left calf".equals(object.getName())) {
-					rotation.pitch(Math.min(0.0f, -object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.min(0.0f, -object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("right calf".equals(object.getName())) {
-					rotation.pitch(Math.min(0.0f, object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.min(0.0f, object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("left foot".equals(object.getName())) {
-					rotation.pitch(-90);
+					rotation.spin(-90, 1, 0, 0);
 				}
 				if ("right foot".equals(object.getName())) {
-					rotation.pitch(-90);
+					rotation.spin(-90, 1, 0, 0);
 				}
 				if ("left hand".equals(object.getName())) {
-					rotation.yaw(90);
+					rotation.spin(90, 0, 0, 1);
 				}
 				if ("right hand".equals(object.getName())) {
-					rotation.yaw(90);
+					rotation.spin(90, 0, 0, 1);
 				}
 			} else if (type.equals("treading")) {
 				if ("left arm".equals(object.getName())) {
-					rotation.roll(75);
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(75, 0, 1, 0);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("right arm".equals(object.getName())) {
-					rotation.roll(-75f);
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime + FastMath.PI) * range);
+					rotation.spin(-75f, 0, 1, 0);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime + FastMath.PI) * range, 1, 0, 0);
 				}
 				if ("left forearm".equals(object.getName())) {
-					rotation.pitch(Math.max(0.0f, object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.max(0.0f, object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("right forearm".equals(object.getName())) {
-					rotation.pitch(Math.max(0.0f, object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range));
+					rotation.spin(Math.max(0.0f, object.size.z * FastMath.TODEGREES * FastMath.cos(2.0f * FastMath.PI * animationTime) * range), 1, 0, 0);
 				}
 				if ("left leg".equals(object.getName())) {
-					rotation.pitch(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(-0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("right leg".equals(object.getName())) {
-					rotation.pitch(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range);
+					rotation.spin(0.5f * FastMath.TODEGREES * FastMath.sin(2.0f * FastMath.PI * animationTime) * range, 1, 0, 0);
 				}
 				if ("left foot".equals(object.getName())) {
-					rotation.pitch(-90);
+					rotation.spin(-90, 1, 0, 0);
 				}
 				if ("right foot".equals(object.getName())) {
-					rotation.pitch(-90);
+					rotation.spin(-90, 1, 0, 0);
 				}
 			} else if (type.equals("falling")) {
 				if ("torso".equals(object.getName())) {
-					rotation.pitch(-30 * FastMath.abs(range));
+					rotation.spin(-30 * FastMath.abs(range), 1, 0, 0);
 				}
 				if ("left arm".equals(object.getName())) {
-					rotation.roll(75 * FastMath.abs(range));
+					rotation.spin(75 * FastMath.abs(range), 0, 1, 0);
 				}
 				if ("right arm".equals(object.getName())) {
-					rotation.roll(-75 * FastMath.abs(range));
+					rotation.spin(-75 * FastMath.abs(range), 0, 1, 0);
 				}
 				if ("left leg".equals(object.getName())) {
-					rotation.roll(15 * FastMath.abs(range));
+					rotation.spin(15 * FastMath.abs(range), 0, 1, 0);
 				}
 				if ("right leg".equals(object.getName())) {
-					rotation.roll(-15 * FastMath.abs(range));
+					rotation.spin(-15 * FastMath.abs(range), 0, 1, 0);
 				}
 			}
 		}

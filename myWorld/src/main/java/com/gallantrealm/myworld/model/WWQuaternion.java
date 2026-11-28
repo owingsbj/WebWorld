@@ -151,33 +151,6 @@ public class WWQuaternion implements Cloneable, Serializable, Sendable {
     }
 
     /**
-     * Spin rotation on the x axis.
-     */
-    public WWQuaternion pitch(float pitch) {
-        WWQuaternion temp = new WWQuaternion(pitch, 0, 0);
-        rotate(temp);
-        return this;
-    }
-
-    /**
-     * Spin rotation on the y axis.
-     */
-    public WWQuaternion roll(float roll) {
-        WWQuaternion temp = new WWQuaternion(0, roll, 0);
-        rotate(temp);
-        return this;
-    }
-
-    /**
-     * Spin rotation on the z axis.
-     */
-    public WWQuaternion yaw(float yaw) {
-        WWQuaternion temp = new WWQuaternion(0, 0, yaw);
-        rotate(temp);
-        return this;
-    }
-
-    /**
      * Adjusts the rotation by angle with the center of rotation according to axis.
      */
     public WWQuaternion spin(float angle, float x, float y, float z) {

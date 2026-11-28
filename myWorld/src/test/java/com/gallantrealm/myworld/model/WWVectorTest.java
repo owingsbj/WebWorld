@@ -100,7 +100,7 @@ public class WWVectorTest {
     @Test
     public void testRotateVectorWithQuaternion() {
         WWVector v = new WWVector(0.0f, 1.0f, 0.0f); // World Y
-        WWQuaternion qPitch = new WWQuaternion().pitch(90.0f);
+        WWQuaternion qPitch = new WWQuaternion().spin(90.0f, 1, 0, 0);
 
         v.rotate(qPitch); // 90 deg pitch turns World Y into World Z (0, 0, 1)
         Assert.assertEquals(0.0f, v.x, EPSILON);
