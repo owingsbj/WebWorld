@@ -111,11 +111,11 @@ public class Translucency extends WWTranslucency {
 		return getEventBehavior().onTimer;
 	}
 
-	public void animate(String type) {
+	public void startAnimation(String type) {
 		getAnimationBehavior().start(type, 1.0f, 1.0f);
 	}
 	
-	public void animate(String type, float speed, float range) {
+	public void startAnimation(String type, float speed, float range) {
 		getAnimationBehavior().start(type, speed, range);
 	}
 	
