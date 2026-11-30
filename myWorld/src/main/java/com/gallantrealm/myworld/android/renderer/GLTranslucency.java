@@ -155,32 +155,24 @@ public class GLTranslucency extends GLObject  {
 
 		// Create an inside shape to box the camera. This shape is only shown when the object is clipped by the camera frustrum.
 		// It provides a (crude) illusion of the translucency even when the translucency is penetrated. Mapped to CUTOUT1
-		GLSurface insideXGeometry = new GLSurface(2, 3);
-		float maskWidth = 3.0f * AndroidRenderer.CLOSENESS;
-		float maskDistance = 1.5f * AndroidRenderer.CLOSENESS;
+		GLSurface insideXGeometry = new GLSurface(2, 2);
+		float maskWidth = 2 * AndroidRenderer.CLOSENESS;
+		float maskDistance = 1.01f * AndroidRenderer.CLOSENESS;
 		insideXGeometry.setVertex(0, 0,
 				maskWidth,
-				maskDistance * 1.2f,
+				-maskDistance - 10,
 				-sizeZ / 2);
 		insideXGeometry.setVertex(1, 0,
 				-maskWidth,
-				maskDistance * 1.2f,
+				-maskDistance - 10,
 				-sizeZ / 2);
 		insideXGeometry.setVertex(0, 1,
 				maskWidth,
-				maskDistance,
+				-maskDistance,
 				sizeZ / 2);
 		insideXGeometry.setVertex(1, 1,
 				-maskWidth,
-				maskDistance,
-				sizeZ / 2);
-		insideXGeometry.setVertex(0, 2,
-				maskWidth,
-				0.5f * AndroidRenderer.CLOSENESS,
-				sizeZ / 2);
-		insideXGeometry.setVertex(1, 2,
-				-maskWidth,
-				0.5f * AndroidRenderer.CLOSENESS,
+				-maskDistance,
 				sizeZ / 2);
 		insideXGeometry.generateNormals();
 		this.setSide(WWObject.SIDE_CUTOUT1, insideXGeometry);
@@ -210,23 +202,18 @@ public class GLTranslucency extends GLObject  {
 				SideAttributes sideAttributes = object.sideAttributes[side];
 				if (side == WWObject.SIDE_CUTOUT1) {
 
-					// skip drawing if translucent mask if outside of translucency
-					WWVector tempPoint = cameraPosition.clone();
-					WWObject.antiTransform(tempPoint, position, object.getRotation(), worldTime);
-					boolean cameraIsInside = (Math.abs(tempPoint.x) <= sizeX / 2.0f) &&
-					                         (Math.abs(tempPoint.y) <= sizeY / 2.0f) &&
-					                         (Math.abs(tempPoint.z) <= sizeZ / 2.0f);
-					if (!cameraIsInside) {
-						continue;
-					}
-
-					// GLES20.glTranslatef((p.x - position.x), 0.0f, (p.y - position.y));
 					float[] cutoutMatrix = new float[16];
-					Matrix.translateM(cutoutMatrix, 0, modelMatrix, 0, (cameraPosition.x - position.x), 0.0f, (cameraPosition.y - position.y));
-					if (clientModel.getAvatar() != null && clientModel.getCameraObject() == clientModel.getAvatar()) {
-						cameraPan += clientModel.getAvatar().getRotation().getYaw();
-					}
-					Matrix.rotateM(cutoutMatrix, 0, cameraPan, 0.0f, 1.0f, 0.0f);
+					System.arraycopy(modelMatrix, 0, cutoutMatrix, 0, 16);
+					
+					WWVector camLocal = cameraPosition.clone();
+					camLocal.subtract(position);
+					camLocal.subtract(object.rotationPoint);
+					WWObject.antiRotate(camLocal, object.getRotation());
+					camLocal.add(object.rotationPoint);
+					
+					Matrix.translateM(cutoutMatrix, 0, camLocal.x, camLocal.y, 0.0f);
+					float absoluteCameraPan = ((AndroidRenderer) renderer).absoluteCameraPan;
+					Matrix.rotateM(cutoutMatrix, 0, -absoluteCameraPan - object.getRotation().getYaw(), 0.0f, 0.0f, 1.0f);
 					shader.setModelMatrix(cutoutMatrix);
 					float trans = sideAttributes.transparency;
 					if ((drawtrans && trans > 0.0 && trans < 1.0) || (!drawtrans && trans == 0.0)) {
@@ -268,8 +255,9 @@ public class GLTranslucency extends GLObject  {
 							GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
 							GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bumpTextureId);
 							boolean hasAlpha = renderer.getTextureRenderer().textureHasAlpha(textureUrl);
-							GLSurface geometry = sides[side];
-							geometry.draw(shader, drawType,  textureMatrix, red, green, blue, alpha, shininess, sideAttributes.fullBright, hasAlpha, lod);
+							GLSurface insideXGeometry = sides[side];
+							insideXGeometry.draw(shader, drawType,  textureMatrix, red, green, blue, alpha, shininess, sideAttributes.fullBright, hasAlpha, lod);
+
 						}
 					}
 					
