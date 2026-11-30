@@ -40,7 +40,7 @@ public class ShadowingTextureShader extends Shader {
 			"	textureCoord = (textureMatrix * vec4(aTextureCoord.x, aTextureCoord.y, 1.0, 1.0)).xy;\n" + //
 			"	fogDepth = gl_Position.w;\n" + //
 			"	if (pointDraw) { \n" + // used for rendering particles
-			"		gl_PointSize = aTextureCoord.x * 10.0 / (1.0 + gl_Position.z); \n" + //
+			"		gl_PointSize = aTextureCoord.x * 10.0 / max(0.1, gl_Position.w); \n" + //
 			"		pointAlpha = aTextureCoord.y / 100.0; \n" + //
 			"	} \n" + //
 			"}";
