@@ -59,7 +59,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 
 	public boolean pickable = false; // indicates that the object can be focused on
 	public boolean penetratable = false; // indicates that camera is okay to penetrate into the object
-	public boolean monolithic = false; // indicates that all surfaces of the object are similar textured, so all surfaces can be rendered together
+	public boolean monolithic = true; // indicates that all surfaces of the object are similar textured, so all surfaces can be rendered together
 	public boolean fixed; // indicates that the object never, ever moves
 	public int group; // indicates this object is similar texture to other objects such that it can be rendered together
 
@@ -924,16 +924,12 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	}
 
 	/**
-	 * If true, the object is considered to have similar properties for all surfaces. This can speed up drawing of an object by allowing the drawing of all
+	 * Returns true if the object has the same properties for all surfaces.
+	 * This can speed up drawing of an object by allowing the drawing of all
 	 * surface to be combined into a single call to the graphics engine.
 	 */
 	public final boolean isMonolithic() {
 		return monolithic;
-	}
-
-	public final void setMonolithic(boolean monolithic) {
-		this.monolithic = monolithic;
-		updateRendering();
 	}
 
 	/**
