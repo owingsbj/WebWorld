@@ -71,6 +71,7 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 	public final String saveWorldFileName;
 	public final int iterationTime;
 	public transient PhysicsThread physicsThread;
+	public transient boolean physicsThrewException = false;
 	public transient BehaviorThread behaviorThread;
 	public transient SaveWorldThread saveWorldThread;
 	public transient boolean onClient;
@@ -973,9 +974,16 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 
 	public void performPhysicsIteration(long timeIncrement) {
 		if (physicsThread != null) {
-			physicsThread.updateDynamicProperties(timeIncrement);
-			physicsThread.performIteration(timeIncrement);
-			physicsThread.updateParticles(getWorldTime());
+			if (!physicsThrewException) {
+				try {
+					physicsThread.updateDynamicProperties(timeIncrement);
+					physicsThread.performIteration(timeIncrement);
+					physicsThread.updateParticles(getWorldTime());
+				} catch (Exception e) {
+					e.printStackTrace();
+					physicsThrewException = true;
+				}
+			}
 		}
 	}
 
