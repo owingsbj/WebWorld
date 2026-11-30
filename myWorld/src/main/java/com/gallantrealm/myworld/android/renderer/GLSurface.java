@@ -525,16 +525,19 @@ public final class GLSurface {
 		// calculate all the mid-point normals
 		for (int y = 0; y < height; y++) {
 			for (int x = 0; x < width; x++) {
-				getSafeVertex(x - 1, y - 1, p1, stitchx, stitchy);
-				getSafeVertex(x + 1, y - 1, p2, stitchx, stitchy);
-				getSafeVertex(x - 1, y + 1, p3, stitchx, stitchy);
-				getSafeVertex(x + 1, y + 1, p4, stitchx, stitchy);
-				calculateVector(p1, p4, v1);
-				calculateVector(p2, p3, v2);
+				getSafeVertex(x - 1, y, p1, stitchx, stitchy);
+				getSafeVertex(x + 1, y, p2, stitchx, stitchy);
+				getSafeVertex(x, y - 1, p3, stitchx, stitchy);
+				getSafeVertex(x, y + 1, p4, stitchx, stitchy);
+				calculateVector(p1, p2, v1);
+				calculateVector(p3, p4, v2);
 				normalize(v1);
 				normalize(v2);
 				calculateCrossProduct(v1, v2, normal);
 				normalize(normal);
+				if (normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f) {
+					normal.z = 1.0f;
+				}
 				setNormal(x, y, normal);
 				setTangent(x, y, v1);
 				setBitangent(x, y, v2);
