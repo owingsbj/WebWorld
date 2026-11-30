@@ -221,8 +221,8 @@ public class GLParticleEmitter extends GLObject {
 		}
 		for (int i = 0; i < particleCount; i++) {
 			particleVerticesScratch[3 * i] = emitter.particles[i].position.x;
-			particleVerticesScratch[3 * i + 1] = emitter.particles[i].position.z;
-			particleVerticesScratch[3 * i + 2] = emitter.particles[i].position.y;
+			particleVerticesScratch[3 * i + 1] = emitter.particles[i].position.y;
+			particleVerticesScratch[3 * i + 2] = emitter.particles[i].position.z;
 			// TODO include velocity and time since last move to smoothen animation
 			particleExtrasScratch[2 * i] = (short) (emitter.particles[i].size * 100);
 			particleExtrasScratch[2 * i + 1] = (short) (emitter.particles[i].alpha * 100);
