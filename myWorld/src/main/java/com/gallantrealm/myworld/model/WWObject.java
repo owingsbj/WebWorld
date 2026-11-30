@@ -1182,7 +1182,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		int edgePointsLength;
 		if (parentId == 0 && lastTransformedEdgePoints != null && lastOverlapPosition != null && lastOverlapRotation != null && (fixed || (lastOverlapPosition.equals(position) && lastOverlapRotation.equals(rotation)))) {
 			transformedEdgePoints = lastTransformedEdgePoints;
-			edgePointsLength = edgePoints.length;
+			edgePointsLength = transformedEdgePoints.length;
 		} else {
 			WWVector[] constEdgePoints = getEdgePoints();
 			edgePointsLength = constEdgePoints.length;
@@ -1730,7 +1730,10 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		size = v;
 		calculateExtents();
 		edgePoints = null;
-		updateRendering();;
+		lastTransformedEdgePoints = null;
+		lastOverlapPosition = null;
+		lastOverlapRotation = null;
+		updateRendering();
 	}
 
 	public final void setSize(float x, float y, float z) {
@@ -1739,6 +1742,9 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		size.z = z;
 		calculateExtents();
 		edgePoints = null;
+		lastTransformedEdgePoints = null;
+		lastOverlapPosition = null;
+		lastOverlapRotation = null;
 		updateRendering();
 	}
 

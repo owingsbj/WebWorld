@@ -104,4 +104,28 @@ public class WWObjectTest {
         // Default mesh point value is 5000 / 10000 = 0.5 -> (0.5 - 0.5) * 2 = 0.0 along Z
         Assert.assertEquals(0.0f, meshVal, EPSILON);
     }
+
+    @Test
+    public void testGetOverlapAfterSetSize() {
+        WWBox box1 = new WWBox(1.0f, 1.0f, 1.0f);
+        WWBox box2 = new WWBox(1.0f, 1.0f, 1.0f);
+        WWVector position1 = new WWVector(0, 0, 0);
+        WWQuaternion rotation1 = new WWQuaternion();
+        WWVector rotationPoint1 = new WWVector();
+        WWVector position2 = new WWVector(0.5f, 0, 0);
+        WWQuaternion rotation2 = new WWQuaternion();
+        WWVector tempPoint = new WWVector();
+        WWVector tempPoint2 = new WWVector();
+        WWVector overlapPoint = new WWVector();
+        WWVector overlapVector = new WWVector();
+
+        // First overlap call populates lastTransformedEdgePoints
+        box1.getOverlap(box2, position1, rotation1, rotationPoint1, position2, rotation2, 0, tempPoint, tempPoint2, overlapPoint, overlapVector);
+
+        // Resize box1, which invalidates edgePoints (sets edgePoints = null)
+        box1.setSize(2.0f, 2.0f, 2.0f);
+
+        // Second overlap call should execute without NullPointerException
+        box1.getOverlap(box2, position1, rotation1, rotationPoint1, position2, rotation2, 0, tempPoint, tempPoint2, overlapPoint, overlapVector);
+    }
 }
