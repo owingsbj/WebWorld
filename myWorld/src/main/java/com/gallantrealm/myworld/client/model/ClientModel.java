@@ -1226,7 +1226,7 @@ public abstract class ClientModel {
 		localFolder = preferences.getString("localFolder", Environment.getExternalStorageDirectory().toString() + "/webworlds");
 		sharedServer = preferences.getString("sharedServer", "");
 		if (sharedServer == null || sharedServer.length() == 0) {
-			sharedServer = "https://owingsbj.github.io/WebWorld";
+			sharedServer = "https://owingsbj.github.io/webworlds";
 		}
 		showDebugLogging = preferences.getBoolean("showDebugLogging", false);
 		frameRate = preferences.getInt("frameRate", 30);
