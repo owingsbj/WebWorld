@@ -1055,7 +1055,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		scratchSunPosition.normalize().scale(FAR_OUT);
 		WWVector sunPosition = scratchSunPosition;
 		float ratio = (float) SHADOW_MAP_WIDTH / SHADOW_MAP_HEIGHT;
-		float zoom = 0.08f / FastMath.max(0.25f, (float) Math.sqrt(clientModel.getCameraDistance() / (1.0f + clientModel.getCameraTilt() / 30.0f))); // + (15 - clientModel.getCameraTilt() / 6.0f));
+		float zoom = 100.0f / SHADOW_MAP_WIDTH;   // gives a shadow pixel per centimeter
 		Matrix.orthoM(sunProjectionMatrix, 0, -ratio / zoom, ratio / zoom, -1 / zoom, 1 / zoom, FAR_OUT - 100.0f, FAR_OUT + 100.0f);
 	
 		float upX = 0.0f, upY = 0.0f, upZ = 1.0f;
