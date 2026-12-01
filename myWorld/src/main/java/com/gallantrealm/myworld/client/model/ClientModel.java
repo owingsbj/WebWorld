@@ -109,7 +109,6 @@ public abstract class ClientModel {
 	public float behindDistance = 2;
 	public float behindTilt = 5;
 	public float birdsEyeHeight = 50;
-	public float topOfTilt = 15;
 	public float wayBehindDistance = 12;
 	public float wayBehindTilt = 30;
 	public float minCameraDistance = 0.5f;
@@ -677,19 +676,16 @@ public abstract class ClientModel {
 				setCameraDistance(behindDistance);
 				setCameraTilt(behindTilt);
 				setCameraPan(0.0f);
-			} else if (viewpoint == 1) { // focus object or top of avatar
+			} else if (viewpoint == 1) { // focus object or inside of avatar
 				WWObject focus = avatar.getDescendant("focus");
 				if (focus != null) {
 					setCameraObject(focus);
-					setCameraDistance(0.0f);
-					setCameraTilt(0);
-					setCameraPan(0.0f);
 				} else {
 					setCameraObject(avatar);
-					setCameraDistance(0.0f);
-					setCameraTilt(topOfTilt);
-					setCameraPan(0.0f);
 				}
+				setCameraDistance(0.0f);
+				setCameraTilt(0.0f);
+				setCameraPan(0.0f);
 			} else if (viewpoint == 2) { // birds eye
 				setCameraObject(avatar);
 				setCameraDistance(birdsEyeHeight);
@@ -705,6 +701,7 @@ public abstract class ClientModel {
 				setCameraDistance(behindDistance);
 				setCameraTilt(behindTilt);
 				setCameraPan(0.0f);
+				viewpoint = 0;
 			}
 		}
 	}
