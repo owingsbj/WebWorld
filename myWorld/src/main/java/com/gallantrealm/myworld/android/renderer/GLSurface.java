@@ -531,12 +531,38 @@ public final class GLSurface {
 				getSafeVertex(x, y + 1, p4, stitchx, stitchy);
 				calculateVector(p1, p2, v1);
 				calculateVector(p3, p4, v2);
+
+				// If row y is collapsed (v1 is 0), use an adjacent non-collapsed row to compute v1
+				if (v1.x * v1.x + v1.y * v1.y + v1.z * v1.z < 1e-8f && height > 1) {
+					int yOther = (y == 0) ? 1 : (y == height - 1 ? height - 2 : y - 1);
+					getSafeVertex(x - 1, yOther, p1, stitchx, stitchy);
+					getSafeVertex(x + 1, yOther, p2, stitchx, stitchy);
+					calculateVector(p1, p2, v1);
+				}
+
+				// If column x is collapsed (v2 is 0), use an adjacent non-collapsed column to compute v2
+				if (v2.x * v2.x + v2.y * v2.y + v2.z * v2.z < 1e-8f && width > 1) {
+					int xOther = (x == 0) ? 1 : (x == width - 1 ? width - 2 : x - 1);
+					getSafeVertex(xOther, y - 1, p3, stitchx, stitchy);
+					getSafeVertex(xOther, y + 1, p4, stitchx, stitchy);
+					calculateVector(p3, p4, v2);
+				}
+
 				normalize(v1);
 				normalize(v2);
 				calculateCrossProduct(v1, v2, normal);
 				normalize(normal);
+
 				if (normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f) {
-					normal.z = 1.0f;
+					if (y > 0) {
+						getNormal(x, y - 1, normal);
+					}
+					if ((normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f) && x > 0) {
+						getNormal(x - 1, y, normal);
+					}
+					if (normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f) {
+						normal.z = 1.0f;
+					}
 				}
 				setNormal(x, y, normal);
 				setTangent(x, y, v1);
