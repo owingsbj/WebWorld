@@ -1066,9 +1066,9 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 
 		WWObject cameraObject = clientModel.getCameraObject();
 		if (cameraObject != null) {
-			cameraObject.getPosition(lastShadowCameraViewPosition);
-			lastShadowCameraViewPosition.x -= FastMath.sinDeg(clientModel.getCameraPan() - cameraObject.getRotation().getYaw()) * 20 * (1.0f - clientModel.getCameraTilt() / 90.0f);
-			lastShadowCameraViewPosition.y -= FastMath.cosDeg(clientModel.getCameraPan() - cameraObject.getRotation().getYaw()) * 20 * (1.0f - clientModel.getCameraTilt() / 90.0f);
+			cameraObject.getAbsolutePosition(lastShadowCameraViewPosition, time);
+			lastShadowCameraViewPosition.x -= FastMath.sinDeg(clientModel.getCameraPan() - cameraObject.getRotation().getYaw()) * (1.0f - clientModel.getCameraTilt() / 90.0f);
+			lastShadowCameraViewPosition.y -= FastMath.cosDeg(clientModel.getCameraPan() - cameraObject.getRotation().getYaw()) * (1.0f - clientModel.getCameraTilt() / 90.0f);
 			Matrix.setLookAtM(sunViewMatrix, 0, //
 					lastShadowCameraViewPosition.x + sunPosition.x, lastShadowCameraViewPosition.y + sunPosition.y, lastShadowCameraViewPosition.z + sunPosition.z, // sun position
 					lastShadowCameraViewPosition.x, lastShadowCameraViewPosition.y, lastShadowCameraViewPosition.z, // center (where the light is looking at)
