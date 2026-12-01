@@ -827,7 +827,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		// Adjust camera position based on tracking object
 		if (cameraObject != null) {
 			cameraObject.getAbsoluteAnimatedPosition(scratchCameraPoint, time);
-			if (avatar == cameraObject && cameraDistance < 10) {
+			if (avatar == cameraObject && cameraDistance < 10 && cameraDistance > 1) {
 				scratchPoint.set(0, 0, 0.75f);
 				cameraObject.rotate(scratchPoint, scratchCameraObjectRotation);
 				scratchCameraPoint.add(scratchPoint); // so avatar is in lower part of screen
