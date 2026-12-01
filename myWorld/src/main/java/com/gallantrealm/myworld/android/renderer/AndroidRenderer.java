@@ -85,7 +85,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	public float pickedOffsetX;
 	public float pickedOffsetY;
 
-	public static final float CLOSENESS = 0.25f;
+	public static final float CLOSENESS = 0.1f;   // NOTE: keep it under minCameraDistance in ClientModel
 	public static final float TORADIAN = 0.0174532925f;
 	public static final float TODEGREES = FastMath.TODEGREES;
 
