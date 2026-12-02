@@ -156,7 +156,7 @@ public class GLTranslucency extends GLObject  {
 		// Create an inside shape to box the camera. This shape is only shown when the object is clipped by the camera frustrum.
 		// It provides a (crude) illusion of the translucency even when the translucency is penetrated. Mapped to CUTOUT1
 		GLSurface insideXGeometry = new GLSurface(2, 2);
-		float maskWidth = 2 * AndroidRenderer.CLOSENESS;
+		float maskWidth = 1000 * AndroidRenderer.CLOSENESS;
 		float maskDistance = 1.01f * AndroidRenderer.CLOSENESS;
 		insideXGeometry.setVertex(0, 0,
 				maskWidth,
@@ -222,41 +222,25 @@ public class GLTranslucency extends GLObject  {
 							float red, green, blue, alpha;
 							if (trans == 0.0) {
 								GLES20.glDisable(GLES20.GL_BLEND);
-								// GLES20.glMaterialfv(GLES20.GL_FRONT_AND_BACK, GLES20.GL_AMBIENT_AND_DIFFUSE, new float[] { sideColor.getRed(), sideColor.getGreen(), sideColor.getBlue(), 1.0f }, 0);
 								red = sideColor.getRed();
 								green = sideColor.getGreen();
 								blue = sideColor.getBlue();
 								alpha = 1.0f;
 							} else {
 								GLES20.glEnable(GLES20.GL_BLEND);
-								// GLES20.glMaterialfv(GLES20.GL_FRONT_AND_BACK, GLES20.GL_AMBIENT_AND_DIFFUSE, new float[] { sideColor.getRed(), sideColor.getGreen(), sideColor.getBlue(), 1.0f - trans }, 0);
 								red = sideColor.getRed();
 								green = sideColor.getGreen();
 								blue = sideColor.getBlue();
 								alpha = 1.0f - trans;
 							}
-							float shininess = sideAttributes.shininess;
 
-							// Note: Adding specular lighting distorts the shading on infuse (but not simulator)
-							// GLES20.glMaterialfv(GLES20.GL_FRONT_AND_BACK, GLES20.GL_SPECULAR, new float[] { sideColor.getRed(), sideColor.getGreen(), sideColor.getBlue(), 0.0f }, 0);
-							// GLES20.glMaterialf(GLES20.GL_FRONT_AND_BACK, GLES20.GL_SHININESS, 1.0f);
-							String textureUrl = sideAttributes.texture.name;
-							int textureId = renderer.getTextureRenderer().getTexture(textureUrl, sideAttributes.texture.pixelated);
-							Matrix.setIdentityM(textureMatrix, 0);
-							Matrix.scaleM(textureMatrix, 0, 1.0f / sideAttributes.texture.scaleX, 1.0f / sideAttributes.texture.scaleY, 1.0f);
-							Matrix.translateM(textureMatrix, 0, sideAttributes.texture.offsetX + 0.5f, sideAttributes.texture.offsetY + 0.5f, 0.0f);
-							float textureRotation = sideAttributes.texture.rotation;
-							if (textureRotation != 0.0f) {
-								Matrix.rotateM(textureMatrix, 0, textureRotation, 0.0f, 0.0f, 1.0f);
-							}
+							// Note: No textures shown on translucency mask, and fullbright, no shininess
 							GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-							GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
-							int bumpTextureId = renderer.getTextureRenderer().getNormalTexture(textureUrl, sideAttributes.texture.pixelated);
+							GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
 							GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
-							GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bumpTextureId);
-							boolean hasAlpha = renderer.getTextureRenderer().textureHasAlpha(textureUrl);
+							GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
 							GLSurface insideXGeometry = sides[side];
-							insideXGeometry.draw(shader, drawType,  textureMatrix, red, green, blue, alpha, shininess, sideAttributes.fullBright, hasAlpha, lod);
+							insideXGeometry.draw(shader, drawType,  textureMatrix, red, green, blue, alpha, 0, true, true, lod);
 
 						}
 					}
