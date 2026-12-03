@@ -64,12 +64,16 @@ public class GlobalFunctions implements Serializable {
 			return imageFileName;
 		}
 	}
-	
+
 	public static Integer select(String message, NativeArray jsSelections, NativeArray jsImageFileNames) {
 		AndroidClientModel clientModel = AndroidClientModel.getClientModel();
 		selections = new Selection[jsSelections.size()];
 		for (int i = 0; i < selections.length; i++) {
-			selections[i] = new Selection(String.valueOf(jsSelections.get(i)), Texture.worldPrefixUrl(String.valueOf(jsImageFileNames.get(i))));
+			if (jsImageFileNames == null) {
+				selections[i] = new Selection(String.valueOf(jsSelections.get(i)), null);
+			} else {
+				selections[i] = new Selection(String.valueOf(jsSelections.get(i)), Texture.worldPrefixUrl(String.valueOf(jsImageFileNames.get(i))));
+			}
 		}
 		returnedIndex = null;
 		final Thread thisThread = Thread.currentThread();
