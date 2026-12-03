@@ -683,7 +683,7 @@ public abstract class ClientModel {
 				} else {
 					setCameraObject(avatar);
 				}
-				cameraDistance = 0.0f;  // avoids minimum restrivtion
+				cameraDistance = 0.001f;  // avoids minimum restriction
 				setCameraTilt(0.0f);
 				setCameraPan(0.0f);
 			} else if (viewpoint == 2) { // birds eye
