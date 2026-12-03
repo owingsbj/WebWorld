@@ -63,7 +63,7 @@ public final class HumanMotionBehavior extends AnimationBehavior {
 
 	@Override
 	public boolean timerEvent(WWObject object) {
-		float velocityForward = object.getVelocity().clone().antirotate(object.getRotation()).y;
+		float velocityForward = -object.getVelocity().clone().antirotate(object.getRotation()).y;
 		if (lastSlidOnSolid > world.getWorldTime() - 500) {
 			if (FastMath.abs(velocityForward) < 0.25) {
 				stop();
