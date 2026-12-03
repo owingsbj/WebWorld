@@ -68,19 +68,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	public static final boolean DEBUG_SUNVIEW_MATRIX = false;   // set to true to show world from create shadow mapping perspective
 	public static final boolean USE_DEPTH_SHADER = false;  // set to true to use depth shader (experimental)
 
-	// These values are used in the positionCamera to damp the positional movements
-	public float dampXCamera;
-	public float dampYCamera;
-	public float dampZCamera;
-	public float dampCameraVelocityX;
-	public float dampCameraVelocityY;
-	public float dampCameraVelocityZ;
-	public float dampCameraDistance;
-	public float absoluteCameraPan;	// including avatar tracking
-	public float absoluteCameraTilt;
-
-	public long lastCameraAdjustTime = 0;
-
 	public int pickedSide;
 	public float pickedOffsetX;
 	public float pickedOffsetY;
@@ -92,7 +79,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	public float stereoAmount = 1.0f; // 0.5 - 2.0 are good range
 
 	public final ClientModel clientModel = AndroidClientModel.getClientModel();
-	public float lastLimitedCameraDistance = clientModel.getCameraDistance();
 	public static AndroidRenderer androidRenderer;
 
 	public static AndroidRenderer createAndroidRenderer(Context context, GLSurfaceView view, boolean simpleRendering) {
@@ -157,14 +143,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	}
 
 	public final WWVector getAdjustedCameraPosition() {
-		float x = dampXCamera + dampCameraDistance * (float) Math.sin(TORADIAN * absoluteCameraPan) * (float) Math.cos(TORADIAN * absoluteCameraTilt);
-		float y = dampYCamera + dampCameraDistance * (float) Math.cos(TORADIAN * absoluteCameraPan) * (float) Math.cos(TORADIAN * absoluteCameraTilt);
-		float z = dampZCamera + (float) Math.sin(TORADIAN * absoluteCameraTilt) * dampCameraDistance;
-		WWVector adjustedCameraPosition = new WWVector(x, y, z);
-// if (Math.abs(dampCameraTilt) < 45) {
-// adjustedCameraPosition.add(-clientModel.world.renderingThreshold * FastMath.sin(TORADIAN * dampCameraPan), -clientModel.world.renderingThreshold * FastMath.cos(TORADIAN * dampCameraPan), 0);
-// }
-		return adjustedCameraPosition;
+		return clientModel.getAdjustedCameraPosition();
 	}
 
 	public HashMap<String, GLSurface[]> geometryCache = new HashMap();
@@ -397,18 +376,18 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 
 	private void initializeViewMatrix(Shader shader, float[] viewMatrix, float stereoViewOffset) {
 		// transform according to camera
-		scratchDampCameraDistanceVector.set(0, dampCameraDistance, 0);
-		scratchDampCameraDistanceVector.add(stereoViewOffset * dampCameraDistance, 0, 0);
-		scratchDampCameraRotationVector.set(-absoluteCameraTilt, 0, absoluteCameraPan);
+		scratchDampCameraDistanceVector.set(0, clientModel.dampCameraDistance, 0);
+		scratchDampCameraDistanceVector.add(stereoViewOffset * clientModel.dampCameraDistance, 0, 0);
+		scratchDampCameraRotationVector.set(-clientModel.absoluteCameraTilt, 0, clientModel.absoluteCameraPan);
 		rotate(scratchDampCameraDistanceVector, scratchDampCameraRotationVector);
-		float x = dampXCamera + scratchDampCameraDistanceVector.x;
-		float y = dampYCamera + scratchDampCameraDistanceVector.y;
-		float z = dampZCamera + scratchDampCameraDistanceVector.z;
+		float x = clientModel.dampXCamera + scratchDampCameraDistanceVector.x;
+		float y = clientModel.dampYCamera + scratchDampCameraDistanceVector.y;
+		float z = clientModel.dampZCamera + scratchDampCameraDistanceVector.z;
 		clientModel.setDampedCameraLocation(x, y, z);
 		Matrix.translateM(viewMatrix, 0, projectionMatrix, 0, 0, 0, 0);  // being used to copy projectionMatrix to viewMatrix
 		Matrix.rotateM(viewMatrix, 0, -90, 1, 0, 0); // Convert World (X,Y,Z) to OpenGL (X,Z,-Y)
-		Matrix.rotateM(viewMatrix, 0, absoluteCameraTilt, 1, 0, 0);
-		Matrix.rotateM(viewMatrix, 0, absoluteCameraPan + 180.0f, 0, 0, 1);
+		Matrix.rotateM(viewMatrix, 0, clientModel.absoluteCameraTilt, 1, 0, 0);
+		Matrix.rotateM(viewMatrix, 0, clientModel.absoluteCameraPan + 180.0f, 0, 0, 1);
 		Matrix.translateM(viewMatrix, 0, -x, -y, -z);
 		shader.setViewMatrix(viewMatrix);
 		shader.setViewPosition(scratchDampCameraDistanceVector.x, scratchDampCameraDistanceVector.y, scratchDampCameraDistanceVector.z);
@@ -622,7 +601,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 				}
 	
 				// position the camera
-				positionCamera(time);
+				clientModel.positionCamera(time);
 	
 				// Three times a second, check for changes to the rendering and render/derender objects
 				int targetFrameRate = clientModel.getFrameRate();
@@ -697,7 +676,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 
 							// If the object is within the rendering threshold (considering size), mark it for rendering
 							if (object.parentId == 0) {
-								float renderDistance = lastDeterminedCameraPosition.distanceFrom(object.getPosition()) / object.extent;
+								float renderDistance = clientModel.getLastDeterminedCameraPosition().distanceFrom(object.getPosition()) / object.extent;
 								if (renderDistance  > clientModel.world.getRenderingThreshold()) {
 									object.renderit = false;
 								} else {
@@ -765,205 +744,8 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		return soundGenerator;
 	}
 
-	private final WWVector scratchCameraPoint = new WWVector();
-	private final WWVector scratchPoint = new WWVector();
-	private final WWVector scratchCameraLocation = new WWVector();
-	private final WWVector scratchPosition = new WWVector();
-	private final WWVector scratchTempPoint = new WWVector();
-	private final WWVector scratchPenetrationVector = new WWVector();
-	private final WWQuaternion scratchRotation = new WWQuaternion();
-	private final WWQuaternion scratchCameraObjectRotation = new WWQuaternion();
-	private final WWVector lastDeterminedCameraPosition = new WWVector();
-
-	/**
-	 * Move the camera to the current camera position, pan, tilt and distance. This also dampens the camera movements, to make the shifting of the camera more obvious and natural.
-	 */
-	protected final void positionCamera(long time) {
-		if (clientModel.world == null) {
-			return;
-		}
-		scratchCameraPoint.set(0, 0, 0);
-		float cameraPan = clientModel.getCameraPan();
-		float cameraPanVelocity = clientModel.getCameraPanVelocity();
-		float cameraTilt = clientModel.getCameraTilt();
-		float cameraTiltVelocity = clientModel.getCameraTiltVelocity();
-		float cameraDistance = clientModel.getCameraDistance();
-		float cameraDistanceVelocity = clientModel.getCameraDistanceVelocity();
-		WWObject cameraObject = clientModel.getCameraObject();
-
-		WWObject avatar = clientModel.getAvatar();
-		if (cameraObject == null) {
-			cameraObject = avatar;   // so the camera will look at something!
-		}
-		if (cameraObject != null) {
-			cameraObject.getAbsoluteAnimatedRotation(scratchCameraObjectRotation, time);
-		} else {
-			scratchCameraObjectRotation.set(1.0f, 0, 0, 0);
-		}
-		float cameraSlideX = clientModel.getCameraSlideX();
-		float cameraSlideY = clientModel.getCameraSlideY();
-		float cameraSlideZ = clientModel.getCameraSlideZ();
-		float cameraSlideXVelocity = clientModel.getCameraSlideXVelocity();
-		float cameraSlideYVelocity = clientModel.getCameraSlideYVelocity();
-		float cameraSlideZVelocity = clientModel.getCameraSlideZVelocity();
-
-		// Apply camera velocities
-		if (lastCameraAdjustTime > 0 && clientModel.world != null) {
-			float timeDelta = (time - lastCameraAdjustTime) / 1000.0f;
-			cameraSlideX += cameraSlideXVelocity * timeDelta;
-			cameraSlideY += cameraSlideYVelocity * timeDelta;
-			cameraSlideZ += cameraSlideZVelocity * timeDelta;
-			cameraPan += cameraPanVelocity * timeDelta;
-			cameraTilt += cameraTiltVelocity * timeDelta;
-			cameraTilt = FastMath.min(89, FastMath.max(-89, cameraTilt));
-			cameraDistance += (cameraDistance * cameraDistanceVelocity) * timeDelta;
-			clientModel.setCameraSlide(cameraSlideX, cameraSlideY, cameraSlideZ);
-			clientModel.setCameraPan(cameraPan);
-			clientModel.setCameraTilt(cameraTilt);
-			clientModel.setCameraDistance(cameraDistance);
-		}
-		lastCameraAdjustTime = time;
-
-		// Adjust camera position based on tracking object
-		if (cameraObject != null) {
-			cameraObject.getAbsoluteAnimatedPosition(scratchCameraPoint, time);
-			if (avatar == cameraObject && cameraDistance < 10 && cameraDistance > 1) {
-				scratchPoint.set(0, 0, 0.75f);
-				cameraObject.rotate(scratchPoint, scratchCameraObjectRotation);
-				scratchCameraPoint.add(scratchPoint); // so avatar is in lower part of screen
-			}
-		}
-
-		// Adjust camera position based on camera slide
-		float slideCameraPointX = scratchCameraPoint.x + (float) Math.cos(TORADIAN * cameraPan) * cameraSlideX - (float) Math.sin(TORADIAN * cameraPan) * (float) Math.sin(TORADIAN * cameraTilt) * cameraSlideY
-				- (float) Math.sin(TORADIAN * cameraPan) * (float) Math.cos(TORADIAN * cameraTilt) * cameraSlideZ;
-		float slideCameraPointY = scratchCameraPoint.y - (float) Math.sin(TORADIAN * cameraPan) * cameraSlideX - (float) Math.cos(TORADIAN * cameraPan) * (float) Math.sin(TORADIAN * cameraTilt) * cameraSlideY
-				- (float) Math.cos(TORADIAN * cameraPan) * (float) Math.cos(TORADIAN * cameraTilt) * cameraSlideZ;
-		float slideCameraPointZ = scratchCameraPoint.z + (float) Math.cos(TORADIAN * cameraTilt) * cameraSlideY - (float) Math.sin(TORADIAN * cameraTilt) * cameraSlideZ;
-
-		// limit camera according to unpenetratable objects
-		float limitedCameraDistance = cameraDistance;
-		if (clientModel.limitCameraDistance) {
-			if (lastLimitedCameraDistance < cameraDistance) {
-				limitedCameraDistance = Math.min(cameraDistance, lastLimitedCameraDistance / 0.5f);
-			} else {
-				limitedCameraDistance = cameraDistance;
-			}
-			WWObject[] objects = clientModel.world.getObjects();
-			int lastObjectIndex = clientModel.world.lastObjectIndex;
-			boolean penetrated = true;
-			while (penetrated) {
-				penetrated = false;
-				for (int i = 0; i <= lastObjectIndex; i++) {
-					WWObject object = objects[i];
-					if (object != null && !object.deleted && !object.penetratable && object.solid && !object.phantom) {
-						if (cameraObject != null && avatar != null && (cameraObject == avatar || cameraObject.isDescendantOf(avatar))) {  // viewing the avatar or a component of it
-							scratchCameraLocation.x = slideCameraPointX + limitedCameraDistance * (float) Math.sin(TORADIAN * (cameraPan - scratchCameraObjectRotation.getYaw())) * (float) Math.cos(TORADIAN * (cameraTilt + scratchCameraObjectRotation.getPitch()));
-							if (cameraDistance < 10) {
-								scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(TORADIAN * (cameraPan - scratchCameraObjectRotation.getYaw())) * (float) Math.cos(TORADIAN * (cameraTilt + scratchCameraObjectRotation.getPitch()));
-								scratchCameraLocation.z = slideCameraPointZ + (float) Math.sin(TORADIAN * cameraTilt) * limitedCameraDistance;
-							} else {
-								scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(TORADIAN * cameraPan) * (float) Math.cos(TORADIAN * cameraTilt);
-								scratchCameraLocation.z = slideCameraPointZ + (float) Math.sin(TORADIAN * cameraTilt) * limitedCameraDistance;
-							}
-						} else {
-							scratchCameraLocation.x = slideCameraPointX + limitedCameraDistance * (float) Math.sin(TORADIAN * cameraPan) * (float) Math.cos(TORADIAN * cameraTilt);
-							scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(TORADIAN * cameraPan) * (float) Math.cos(TORADIAN * cameraTilt);
-							scratchCameraLocation.z = slideCameraPointZ + (float) Math.sin(TORADIAN * cameraTilt) * limitedCameraDistance;
-						}
-						scratchCameraLocation.z -= 0.25;  // fudge factor to avoid camera showing under ground surface
-						// First, see if the objects are "close". If they are, it is worth
-						// determining if they actually overlap
-						object.getPosition(scratchPosition);
-						float extent = object.extent;
-						if (object.parentId != 0 || (Math.abs(scratchPosition.x - scratchCameraLocation.x) < extent && Math.abs(scratchPosition.y - scratchCameraLocation.y) < extent && Math.abs(scratchPosition.z - scratchCameraLocation.z) < extent)) {
-							object.getRotation(scratchRotation);
-							object.getPenetration(scratchCameraLocation, scratchPosition, scratchRotation, time, scratchTempPoint, scratchPenetrationVector);
-							if (scratchPenetrationVector != null && scratchPenetrationVector.length() > 0 && limitedCameraDistance > 0.25) {
-								if (Math.abs(scratchPenetrationVector.z) > FastMath.max(Math.abs(scratchPenetrationVector.x), Math.abs(scratchPenetrationVector.y)) && cameraTilt < 45.0) {
-									cameraTilt += 1.0;
-									clientModel.setCameraTilt(cameraTilt);
-								} else {
-									limitedCameraDistance = limitedCameraDistance * 0.5f;
-								}
-								penetrated = true;
-								break;
-								// System.out.println("penetrated: " + object.hashCode() + " " + cameraLocation + " " + position + " " + rotation + " " + penetrationVector);
-							}
-						}
-					}
-				}
-			}
-			lastDeterminedCameraPosition.set(scratchCameraLocation.x, scratchCameraLocation.y, scratchCameraLocation.z);
-		} else {
-			lastDeterminedCameraPosition.set(slideCameraPointX, slideCameraPointY, slideCameraPointZ);
-		}
-		lastLimitedCameraDistance = limitedCameraDistance;
-
-		// Dampen camera, to give the user a better understanding of the position change
-		if (cameraObject != null && clientModel.cameraDampRate > 0) {
-			if (clientModel.world.dampenCamera()) {
-				dampXCamera = (slideCameraPointX + clientModel.cameraDampRate * dampXCamera) / (clientModel.cameraDampRate + 1);
-				dampYCamera = (slideCameraPointY + clientModel.cameraDampRate * dampYCamera) / (clientModel.cameraDampRate + 1);
-				dampZCamera = (slideCameraPointZ + clientModel.cameraDampRate * dampZCamera) / (clientModel.cameraDampRate + 1);
-			} else {
-				// dampXCamera = (2 * slideCameraPointX + dampXCamera) / 3.0f;
-				// dampYCamera = (2 * slideCameraPointY + dampYCamera) / 3.0f;
-				// dampZCamera = (2 * slideCameraPointZ + dampZCamera) / 3.0f;
-
-				WWVector cameraVelocity = cameraObject.getVelocity();
-
-				dampCameraVelocityX = (cameraVelocity.x + clientModel.cameraDampRate * dampCameraVelocityX) / (clientModel.cameraDampRate + 1);
-				dampCameraVelocityY = (cameraVelocity.y + clientModel.cameraDampRate * dampCameraVelocityY) / (clientModel.cameraDampRate + 1);
-				dampCameraVelocityZ = (cameraVelocity.z + clientModel.cameraDampRate * dampCameraVelocityZ) / (clientModel.cameraDampRate + 1);
-
-				dampXCamera = slideCameraPointX - 0.01f * dampCameraVelocityX;
-				dampYCamera = slideCameraPointY - 0.01f * dampCameraVelocityY;
-				dampZCamera = slideCameraPointZ - 0.01f * dampCameraVelocityZ;
-			}
-
-		} else {
-			dampXCamera = slideCameraPointX;
-			dampYCamera = slideCameraPointY;
-			dampZCamera = slideCameraPointZ; // to avoid shaky's
-		}
-
-		float dampCameraPan = (cameraPan + clientModel.cameraDampRate * clientModel.getDampedCameraPan()) / (clientModel.cameraDampRate + 1);
-		float dampCameraTilt = (cameraTilt + clientModel.cameraDampRate * clientModel.getDampedCameraTilt()) / (clientModel.cameraDampRate + 1);
-		if (cameraObject != null && avatar != null && (avatar == cameraObject || cameraObject.isDescendantOf(avatar))) {
-			if (cameraDistance < 10) {
-				absoluteCameraPan = dampCameraPan - scratchCameraObjectRotation.getYaw();
-			} else {
-				absoluteCameraPan = dampCameraPan;
-			}
-			if (cameraDistance < 10) {
-				if (avatar == cameraObject) {
-					absoluteCameraTilt = dampCameraTilt - scratchCameraObjectRotation.getPitch();
-				} else {
-					absoluteCameraTilt = cameraTilt - scratchCameraObjectRotation.getPitch();
-				}
-			} else {
-				absoluteCameraTilt = dampCameraTilt;
-			}
-		} else {
-			absoluteCameraPan = dampCameraPan;
-			absoluteCameraTilt = dampCameraTilt;
-		}
-		dampCameraDistance = (limitedCameraDistance + clientModel.cameraDampRate * dampCameraDistance) / (clientModel.cameraDampRate + 1);
-		clientModel.setDampedCameraLocation(dampXCamera, dampYCamera, dampZCamera);
-		clientModel.setDampedCameraTilt(dampCameraTilt);
-		clientModel.setDampedCameraPan(dampCameraPan);
-	}
-
 	public void initializeCameraPosition() {
-		dampXCamera = clientModel.getCameraSlideX();
-		dampYCamera = clientModel.getCameraSlideY();
-		dampZCamera = clientModel.getCameraSlideZ();
-		clientModel.setDampedCameraPan(clientModel.getCameraPan());
-		clientModel.setDampedCameraTilt(clientModel.getCameraTilt());
-		dampCameraDistance = clientModel.getCameraDistance();
-		lastCameraAdjustTime = 0;
-		lastLimitedCameraDistance = clientModel.getCameraDistance();
+		clientModel.initializeDampedCameraPosition();
 	}
 
 	public WWObject waitForPickingDraw(WWObject object, int px, int py) {

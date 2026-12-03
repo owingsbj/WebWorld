@@ -212,7 +212,7 @@ public class GLTranslucency extends GLObject  {
 					camLocal.add(object.rotationPoint);
 					
 					Matrix.translateM(cutoutMatrix, 0, camLocal.x, camLocal.y, 0.0f);
-					float absoluteCameraPan = ((AndroidRenderer) renderer).absoluteCameraPan;
+					float absoluteCameraPan = clientModel.getAbsoluteCameraPan();
 					Matrix.rotateM(cutoutMatrix, 0, -absoluteCameraPan - object.getRotation().getYaw(), 0.0f, 0.0f, 1.0f);
 					shader.setModelMatrix(cutoutMatrix);
 					float trans = sideAttributes.transparency;
