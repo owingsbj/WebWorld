@@ -1551,21 +1551,6 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return null;
 	}
 
-	public final boolean isDescendant(WWObject object) {
-		migrateChildIds();
-		if (children != null) {
-			for (WWObject child : getChildren()) {
-				if (child == object) {
-					return true;
-				}
-				if (child.isDescendant(object)) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
 	public final int addBehavior(final byte[] behaviorClassBinary) {
 		BehaviorAttributes behaviorAttributes = new BehaviorAttributes(behaviorClassBinary);
 		return addBehavior(behaviorAttributes);

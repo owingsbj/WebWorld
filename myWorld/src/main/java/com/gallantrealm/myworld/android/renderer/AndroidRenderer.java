@@ -857,7 +857,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 				for (int i = 0; i <= lastObjectIndex; i++) {
 					WWObject object = objects[i];
 					if (object != null && !object.deleted && !object.penetratable && object.solid && !object.phantom) {
-						if (cameraObject != null && avatar != null && (cameraObject == avatar || avatar.isDescendant(cameraObject))) {
+						if (cameraObject != null && avatar != null && (cameraObject == avatar || cameraObject.isDescendantOf(avatar))) {  // viewing the avatar or a component of it
 							scratchCameraLocation.x = slideCameraPointX + limitedCameraDistance * (float) Math.sin(TORADIAN * (cameraPan - scratchCameraObjectRotation.getYaw())) * (float) Math.cos(TORADIAN * (cameraTilt + scratchCameraObjectRotation.getPitch()));
 							if (cameraDistance < 10) {
 								scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(TORADIAN * (cameraPan - scratchCameraObjectRotation.getYaw())) * (float) Math.cos(TORADIAN * (cameraTilt + scratchCameraObjectRotation.getPitch()));
@@ -930,7 +930,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 
 		float dampCameraPan = (cameraPan + clientModel.cameraDampRate * clientModel.getDampedCameraPan()) / (clientModel.cameraDampRate + 1);
 		float dampCameraTilt = (cameraTilt + clientModel.cameraDampRate * clientModel.getDampedCameraTilt()) / (clientModel.cameraDampRate + 1);
-		if (cameraObject != null && avatar != null && (avatar == cameraObject || avatar.isDescendant(cameraObject))) {
+		if (cameraObject != null && avatar != null && (avatar == cameraObject || cameraObject.isDescendantOf(avatar))) {
 			if (cameraDistance < 10) {
 				absoluteCameraPan = dampCameraPan - scratchCameraObjectRotation.getYaw();
 			} else {

@@ -120,7 +120,7 @@ public class SimplePhysicsThread extends PhysicsThread {
 				float objectExtent = object.extent;
 				for (int j = 0; j <= lastObjectIndex; j++) {
 					WWObject object2 = objects[j];
-					if (object2 != null && !object2.phantom && object2 != object && !object2.deleted && !object.isDescendant(object2)) {
+					if (object2 != null && !object2.phantom && object2 != object && !object2.deleted && !object2.isDescendantOf(object)) {
 
 						// First, see if the objects are close enough to possibly overlap.
 						// If they are, it is worth determining if they actually do overlap
