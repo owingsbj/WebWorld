@@ -49,8 +49,6 @@ public class World extends WWWorld {
 	public class ChangeViewAction extends WWAction implements Serializable {
 		private static final long serialVersionUID = 1L;
 
-		private int view;
-
 		@Override
 		public String getName() {
 			return "View";
@@ -58,18 +56,7 @@ public class World extends WWWorld {
 
 		@Override
 		public void start() {
-			view++;
-			if (view == 1) {
-				clientModel.setViewpoint(1);
-			} else if (view == 2) {
-				clientModel.birdsEyeHeight = 15;
-				clientModel.setViewpoint(2);
-			} else if (view == 3) {
-				clientModel.setViewpoint(3);
-			} else {
-				clientModel.setViewpoint(0);
-				view = 0;
-			}
+			clientModel.setViewpoint((clientModel.getViewpoint() + 1) % 4);  // rotate through the 4 views
 		}
 
 	};
@@ -268,6 +255,8 @@ public class World extends WWWorld {
 			ScriptableObject.putProperty(topLevelScope, "world", wrappedWorld);
 			Object wrappedUser = Context.javaToJS(user, topLevelScope);
 			ScriptableObject.putProperty(topLevelScope, "user", wrappedUser);
+			ScriptableObject.putProperty(topLevelScope, "quitAction", new QuitAction());
+			ScriptableObject.putProperty(topLevelScope, "viewAction", new ChangeViewAction());
 
 		}
 
