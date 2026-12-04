@@ -893,11 +893,28 @@ public abstract class ClientModel {
 	 * Make camera see from avatar's vantage
 	 */
 	public void cameraToViewpoint(WWObject avatar) {
-		if (customizeMode) { // ignore viewpoint and place camera in front of avatar
-			setCameraObject(avatar);
-			setCameraDistance(behindDistance);
-			setCameraTilt(behindTilt);
-			setCameraPan(180.0f);
+		if (customizeMode) { // use viewpoint looking at avatar
+			if (viewpoint == 0) {  // directly in front
+				setCameraObject(avatar);
+				setCameraDistance(behindDistance);
+				setCameraTilt(behindTilt);
+				setCameraPan(180.0f);
+			} else if (viewpoint == 1) {  // focus on face
+				setCameraObject(avatar);
+				setCameraDistance(2);
+				setCameraTilt(-30);
+				setCameraPan(180.0f);
+			} else if (viewpoint == 2) {  // look from side
+				setCameraObject(avatar);
+				setCameraDistance(3);
+				setCameraTilt(0);
+				setCameraPan(90.0f);
+			} else if (viewpoint == 3) {  // look from top/rear
+				setCameraObject(avatar);
+				setCameraDistance(3);
+				setCameraTilt(90);
+				setCameraPan(0.0f);
+			}
 		} else {
 			if (viewpoint == 0) { // behind avatar
 				setCameraObject(avatar);
