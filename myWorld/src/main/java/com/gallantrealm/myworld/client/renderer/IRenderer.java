@@ -44,6 +44,4 @@ public interface IRenderer {
 
 	ISoundGenerator getSoundGenerator();
 	
-	WWVector getAdjustedCameraPosition();
-
 }

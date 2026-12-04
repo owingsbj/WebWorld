@@ -102,11 +102,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		System.out.println("<AndroidRenderer.constructor");
 	}
 
-	public static AndroidRenderer getAndroidRenderer(Context context) {
-		// androidRenderer.context = context;
-		return androidRenderer;
-	}
-
 	public void destroy() {
 		getSoundGenerator().destroy();
 		textureRenderer.destroy();
@@ -140,10 +135,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		float offpan = Math.abs(theta + clientModel.getDampedCameraPan() + 36000) % 360 - 270;
 
 		return offpan > -viswindow && offpan < viswindow;
-	}
-
-	public final WWVector getAdjustedCameraPosition() {
-		return clientModel.getAdjustedCameraPosition();
 	}
 
 	public HashMap<String, GLSurface[]> geometryCache = new HashMap();
@@ -254,6 +245,11 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	@Override
 	public IRendering createTranslucencyRendering(WWTranslucency translucency, long worldTime) {
 		return new GLTranslucency(this, translucency, worldTime);
+	}
+
+	@Override
+	public IRendering createParticlesRendering(WWParticleEmitter particles, long worldTime) {
+		return new GLParticleEmitter(this, particles, worldTime);
 	}
 
 	@Override
@@ -983,11 +979,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		b[2] &= 0xF;
 		int objectId = (b[0] << 8) + (b[1] << 4) + b[2];
 		return objectId;
-	}
-
-	@Override
-	public IRendering createParticlesRendering(WWParticleEmitter particles, long worldTime) {
-		return new GLParticleEmitter(this, particles, worldTime);
 	}
 
 }

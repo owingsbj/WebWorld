@@ -191,7 +191,7 @@ public class GLTranslucency extends GLObject  {
 			return;
 		}
 		ClientModel clientModel = AndroidClientModel.getClientModel();
-		WWVector cameraPosition = getRenderer().getAdjustedCameraPosition(); //AndroidClientModel.getClientModel().getDampedCameraLocation();
+		WWVector cameraPosition = clientModel.getAdjustedCameraPosition();
 		float cameraPan = clientModel.getDampedCameraPan();
 		float cameraTilt = clientModel.getDampedCameraTilt();
 		WWVector position = new WWVector();
