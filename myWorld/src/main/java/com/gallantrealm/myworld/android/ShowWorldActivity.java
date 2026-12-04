@@ -202,7 +202,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 //			worldView.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
 		worldRenderer = AndroidRenderer.createAndroidRenderer(this, worldView, clientModel.isSimpleRendering());
 		worldView.setRenderer(worldRenderer);
-		worldRenderer.initializeCameraPosition();
+		clientModel.initializeCameraPosition();
 
 		worldView.setFocusable(true);
 		worldView.setFocusableInTouchMode(true);

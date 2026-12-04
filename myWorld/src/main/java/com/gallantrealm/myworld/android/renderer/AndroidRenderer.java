@@ -740,10 +740,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		return soundGenerator;
 	}
 
-	public void initializeCameraPosition() {
-		clientModel.initializeDampedCameraPosition();
-	}
-
 	public WWObject waitForPickingDraw(WWObject object, int px, int py) {
 		pickX = px;
 		pickY = py;
