@@ -156,8 +156,8 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	protected float[] projectionMatrix = new float[16];
 	protected float[] viewMatrix = new float[16];
 	protected float[] sunViewMatrix = new float[16];
-	private final WWVector scratchDampCameraDistanceVector = new WWVector();
-	private final WWVector scratchDampCameraRotationVector = new WWVector();
+	private final WWVector scratchDampCameraDistance = new WWVector();
+	private final WWQuaternion scratchDampCameraRotation = new WWQuaternion();
 	private final WWVector scratchSunPosition = new WWVector();
 	protected float[] sunProjectionMatrix = new float[16];
 
@@ -372,13 +372,13 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 
 	private void initializeViewMatrix(Shader shader, float[] viewMatrix, float stereoViewOffset) {
 		// transform according to camera
-		scratchDampCameraDistanceVector.set(0, clientModel.dampCameraDistance, 0);
-		scratchDampCameraDistanceVector.add(stereoViewOffset * clientModel.dampCameraDistance, 0, 0);
-		scratchDampCameraRotationVector.set(-clientModel.absoluteCameraTilt, 0, clientModel.absoluteCameraPan);
-		rotate(scratchDampCameraDistanceVector, scratchDampCameraRotationVector);
-		float x = clientModel.dampXCamera + scratchDampCameraDistanceVector.x;
-		float y = clientModel.dampYCamera + scratchDampCameraDistanceVector.y;
-		float z = clientModel.dampZCamera + scratchDampCameraDistanceVector.z;
+		scratchDampCameraDistance.set(0, clientModel.dampCameraDistance, 0);
+		scratchDampCameraDistance.add(stereoViewOffset * clientModel.dampCameraDistance, 0, 0);
+		scratchDampCameraRotation.set(-clientModel.absoluteCameraTilt, 0, clientModel.absoluteCameraPan);
+		scratchDampCameraDistance.antirotate(scratchDampCameraRotation);
+		float x = clientModel.dampXCamera + scratchDampCameraDistance.x;
+		float y = clientModel.dampYCamera + scratchDampCameraDistance.y;
+		float z = clientModel.dampZCamera + scratchDampCameraDistance.z;
 		clientModel.setDampedCameraLocation(x, y, z);
 		Matrix.translateM(viewMatrix, 0, projectionMatrix, 0, 0, 0, 0);  // being used to copy projectionMatrix to viewMatrix
 		Matrix.rotateM(viewMatrix, 0, -90, 1, 0, 0); // Convert World (X,Y,Z) to OpenGL (X,Z,-Y)
@@ -386,7 +386,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		Matrix.rotateM(viewMatrix, 0, clientModel.absoluteCameraPan + 180.0f, 0, 0, 1);
 		Matrix.translateM(viewMatrix, 0, -x, -y, -z);
 		shader.setViewMatrix(viewMatrix);
-		shader.setViewPosition(scratchDampCameraDistanceVector.x, scratchDampCameraDistanceVector.y, scratchDampCameraDistanceVector.z);
+		shader.setViewPosition(scratchDampCameraDistance.x, scratchDampCameraDistance.y, scratchDampCameraDistance.z);
 	}
 
 	static long lastStatusUpdateTime;
@@ -535,51 +535,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		}
 		// Note: Used to delay physics start till here, but this caused a physics thread leak (would restart physics while pausing world)
 		world.setRendered(true);
-	}
-
-	public final void rotate(WWVector point, WWVector rotation) {
-
-		float x = point.x;
-		float y = point.y;
-		float z = point.z;
-		float r;
-		float theta;
-		float newTheta;
-
-		float rotationX = rotation.x;
-		float rotationY = rotation.y;
-		float rotationZ = rotation.z;
-
-		// Rotate around x axis
-		if (rotationX != 0.0) {
-			r = (float) Math.sqrt(y * y + z * z);
-			theta = FastMath.atan2(y, z);
-			newTheta = theta + TORADIAN * rotationX;
-			y = r * (float) Math.sin(newTheta);
-			z = r * (float) Math.cos(newTheta);
-		}
-
-		// Rotate around y axis
-		if (rotationY != 0.0) {
-			r = (float) Math.sqrt(x * x + z * z);
-			theta = FastMath.atan2(x, z);
-			newTheta = theta + TORADIAN * -rotationY;
-			x = r * (float) Math.sin(newTheta);
-			z = r * (float) Math.cos(newTheta);
-		}
-
-		// Rotate around z axis
-		if (rotationZ != 0.0) {
-			r = (float) Math.sqrt(x * x + y * y);
-			theta = FastMath.atan2(x, y);
-			newTheta = theta + TORADIAN * rotationZ;
-			x = r * (float) Math.sin(newTheta);
-			y = r * (float) Math.cos(newTheta);
-		}
-
-		point.x = x;
-		point.y = y;
-		point.z = z;
 	}
 
 	private void preRender(long time) {
