@@ -168,20 +168,10 @@ public abstract class ClientModel {
 	public float cameraPan = 0.0f;
 	public float cameraTilt = 5.0f;
 	public float cameraDistance = 1.0f;
-	// TODO Have default distance, height, and tilt selectable by the user
-	public float cameraPanVelocity = 0.0f;
-	public float cameraTiltVelocity = 0.0f;
-	public float cameraDistanceVelocity = 0.0f;
 	public float cameraSlideX = 0.0f;
 	public float cameraSlideY = 0.0f;
 	public float cameraSlideZ = 0.0f;
-	public float cameraSlideXVelocity = 0.0f;
-	public float cameraSlideYVelocity = 0.0f;
-	public float cameraSlideZVelocity = 0.0f;
 
-	public float dampedCameraLocationX;
-	public float dampedCameraLocationY;
-	public float dampedCameraLocationZ;
 	public float dampedCameraTilt;
 	public float dampedCameraPan;
 
@@ -191,9 +181,6 @@ public abstract class ClientModel {
 	public float dampXCamera;
 	public float dampYCamera;
 	public float dampZCamera;
-	public float dampCameraVelocityX;
-	public float dampCameraVelocityY;
-	public float dampCameraVelocityZ;
 	public float dampCameraDistance;
 	public float absoluteCameraPan; // including avatar tracking
 	public float absoluteCameraTilt;
@@ -261,15 +248,9 @@ public abstract class ClientModel {
 		cameraPan = 0.0f;
 		cameraTilt = 5.0f;
 		cameraDistance = 1.0f;
-		cameraPanVelocity = 0.0f;
-		cameraTiltVelocity = 0.0f;
-		cameraDistanceVelocity = 0.0f;
 		cameraSlideX = 0.0f;
 		cameraSlideY = 0.0f;
 		cameraSlideZ = 0.0f;
-		cameraSlideXVelocity = 0.0f;
-		cameraSlideYVelocity = 0.0f;
-		cameraSlideZVelocity = 0.0f;
 
 		initializeDampedCameraPosition();
 	}
@@ -278,9 +259,8 @@ public abstract class ClientModel {
 		dampXCamera = getCameraSlideX();
 		dampYCamera = getCameraSlideY();
 		dampZCamera = getCameraSlideZ();
-		setDampedCameraLocation(dampXCamera, dampYCamera, dampZCamera);
-		setDampedCameraPan(getCameraPan());
-		setDampedCameraTilt(getCameraTilt());
+		dampedCameraPan = getCameraPan();
+		dampedCameraTilt = getCameraTilt();
 		dampCameraDistance = getCameraDistance();
 		lastCameraAdjustTime = 0;
 		lastLimitedCameraDistance = getCameraDistance();
@@ -313,13 +293,6 @@ public abstract class ClientModel {
 			return;
 		}
 		scratchCameraPoint.set(0, 0, 0);
-		float cameraPan = getCameraPan();
-		float cameraPanVelocity = getCameraPanVelocity();
-		float cameraTilt = getCameraTilt();
-		float cameraTiltVelocity = getCameraTiltVelocity();
-		float cameraDistance = getCameraDistance();
-		float cameraDistanceVelocity = getCameraDistanceVelocity();
-		WWObject cameraObject = getCameraObject();
 
 		WWObject avatar = getAvatar();
 		if (cameraObject == null) {
@@ -330,28 +303,7 @@ public abstract class ClientModel {
 		} else {
 			scratchCameraObjectRotation.set(1.0f, 0, 0, 0);
 		}
-		float cameraSlideX = getCameraSlideX();
-		float cameraSlideY = getCameraSlideY();
-		float cameraSlideZ = getCameraSlideZ();
-		float cameraSlideXVelocity = getCameraSlideXVelocity();
-		float cameraSlideYVelocity = getCameraSlideYVelocity();
-		float cameraSlideZVelocity = getCameraSlideZVelocity();
 
-		// Apply camera velocities
-		if (lastCameraAdjustTime > 0 && world != null) {
-			float timeDelta = (time - lastCameraAdjustTime) / 1000.0f;
-			cameraSlideX += cameraSlideXVelocity * timeDelta;
-			cameraSlideY += cameraSlideYVelocity * timeDelta;
-			cameraSlideZ += cameraSlideZVelocity * timeDelta;
-			cameraPan += cameraPanVelocity * timeDelta;
-			cameraTilt += cameraTiltVelocity * timeDelta;
-			cameraTilt = FastMath.min(89, FastMath.max(-89, cameraTilt));
-			cameraDistance += (cameraDistance * cameraDistanceVelocity) * timeDelta;
-			setCameraSlide(cameraSlideX, cameraSlideY, cameraSlideZ);
-			setCameraPan(cameraPan);
-			setCameraTilt(cameraTilt);
-			setCameraDistance(cameraDistance);
-		}
 		lastCameraAdjustTime = time;
 
 		// Adjust camera position based on tracking object
@@ -436,48 +388,38 @@ public abstract class ClientModel {
 				dampYCamera = (slideCameraPointY + cameraDampRate * dampYCamera) / (cameraDampRate + 1);
 				dampZCamera = (slideCameraPointZ + cameraDampRate * dampZCamera) / (cameraDampRate + 1);
 			} else {
-				WWVector cameraVelocity = cameraObject.getVelocity();
-
-				dampCameraVelocityX = (cameraVelocity.x + cameraDampRate * dampCameraVelocityX) / (cameraDampRate + 1);
-				dampCameraVelocityY = (cameraVelocity.y + cameraDampRate * dampCameraVelocityY) / (cameraDampRate + 1);
-				dampCameraVelocityZ = (cameraVelocity.z + cameraDampRate * dampCameraVelocityZ) / (cameraDampRate + 1);
-
-				dampXCamera = slideCameraPointX - 0.01f * dampCameraVelocityX;
-				dampYCamera = slideCameraPointY - 0.01f * dampCameraVelocityY;
-				dampZCamera = slideCameraPointZ - 0.01f * dampCameraVelocityZ;
+				dampXCamera = slideCameraPointX;
+				dampYCamera = slideCameraPointY;
+				dampZCamera = slideCameraPointZ;
 			}
-
 		} else {
 			dampXCamera = slideCameraPointX;
 			dampYCamera = slideCameraPointY;
 			dampZCamera = slideCameraPointZ; // to avoid shaky's
 		}
 
-		float dampCameraPan = (cameraPan + cameraDampRate * getDampedCameraPan()) / (cameraDampRate + 1);
-		float dampCameraTilt = (cameraTilt + cameraDampRate * getDampedCameraTilt()) / (cameraDampRate + 1);
+		dampedCameraPan = (cameraPan + cameraDampRate * getDampedCameraPan()) / (cameraDampRate + 1);
+		dampedCameraTilt = (cameraTilt + cameraDampRate * getDampedCameraTilt()) / (cameraDampRate + 1);
 		if (cameraObject != null && avatar != null && (avatar == cameraObject || cameraObject.isDescendantOf(avatar))) {
 			if (cameraDistance < 10) {
-				absoluteCameraPan = dampCameraPan - scratchCameraObjectRotation.getYaw();
+				absoluteCameraPan = dampedCameraPan - scratchCameraObjectRotation.getYaw();
 			} else {
-				absoluteCameraPan = dampCameraPan;
+				absoluteCameraPan = dampedCameraPan;
 			}
 			if (cameraDistance < 10) {
 				if (avatar == cameraObject) {
-					absoluteCameraTilt = dampCameraTilt - scratchCameraObjectRotation.getPitch();
+					absoluteCameraTilt = dampedCameraTilt - scratchCameraObjectRotation.getPitch();
 				} else {
 					absoluteCameraTilt = cameraTilt - scratchCameraObjectRotation.getPitch();
 				}
 			} else {
-				absoluteCameraTilt = dampCameraTilt;
+				absoluteCameraTilt = dampedCameraTilt;
 			}
 		} else {
-			absoluteCameraPan = dampCameraPan;
-			absoluteCameraTilt = dampCameraTilt;
+			absoluteCameraPan = dampedCameraPan;
+			absoluteCameraTilt = dampedCameraTilt;
 		}
 		dampCameraDistance = (limitedCameraDistance + cameraDampRate * dampCameraDistance) / (cameraDampRate + 1);
-		setDampedCameraLocation(dampXCamera, dampYCamera, dampZCamera);
-		setDampedCameraTilt(dampCameraTilt);
-		setDampedCameraPan(dampCameraPan);
 	}
 
 	// Listener methods
@@ -1074,30 +1016,6 @@ public abstract class ClientModel {
 		this.cameraTilt = cameraTilt;
 	}
 
-	public float getCameraDistanceVelocity() {
-		return cameraDistanceVelocity;
-	}
-
-	public void setCameraDistanceVelocity(float cameraDistanceVelocity) {
-		this.cameraDistanceVelocity = cameraDistanceVelocity;
-	}
-
-	public float getCameraPanVelocity() {
-		return cameraPanVelocity;
-	}
-
-	public void setCameraPanVelocity(float cameraPanVelocity) {
-		this.cameraPanVelocity = cameraPanVelocity;
-	}
-
-	public float getCameraTiltVelocity() {
-		return cameraTiltVelocity;
-	}
-
-	public void setCameraTiltVelocity(float cameraTiltVelocity) {
-		this.cameraTiltVelocity = cameraTiltVelocity;
-	}
-
 	public float getCameraSlideX() {
 		return cameraSlideX;
 	}
@@ -1128,54 +1046,12 @@ public abstract class ClientModel {
 		this.cameraSlideZ = cameraSlideZ;
 	}
 
-	public WWVector getDampedCameraLocation() {
-		return new WWVector(dampedCameraLocationX, dampedCameraLocationY, dampedCameraLocationZ);
-	}
-
-	public void setDampedCameraLocation(float x, float y, float z) {
-		dampedCameraLocationX = x;
-		dampedCameraLocationY = y;
-		dampedCameraLocationZ = z;
-	}
-
-	public void setDampedCameraTilt(float tilt) {
-		dampedCameraTilt = tilt;
-	}
-
 	public float getDampedCameraTilt() {
 		return dampedCameraTilt;
 	}
 
-	public void setDampedCameraPan(float pan) {
-		dampedCameraPan = pan;
-	}
-
 	public float getDampedCameraPan() {
 		return dampedCameraPan;
-	}
-
-	public float getCameraSlideXVelocity() {
-		return cameraSlideXVelocity;
-	}
-
-	public void setCameraSlideXVelocity(float cameraSlideXVelocity) {
-		this.cameraSlideXVelocity = cameraSlideXVelocity;
-	}
-
-	public float getCameraSlideYVelocity() {
-		return cameraSlideYVelocity;
-	}
-
-	public void setCameraSlideYVelocity(float cameraSlideYVelocity) {
-		this.cameraSlideYVelocity = cameraSlideYVelocity;
-	}
-
-	public float getCameraSlideZVelocity() {
-		return cameraSlideZVelocity;
-	}
-
-	public void setCameraSlideZVelocity(float cameraSlideZVelocity) {
-		this.cameraSlideZVelocity = cameraSlideZVelocity;
 	}
 
 	public float getFieldOfView() {

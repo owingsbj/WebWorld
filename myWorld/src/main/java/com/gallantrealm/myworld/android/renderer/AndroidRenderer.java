@@ -379,7 +379,6 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 		float x = clientModel.dampXCamera + scratchDampCameraDistance.x;
 		float y = clientModel.dampYCamera + scratchDampCameraDistance.y;
 		float z = clientModel.dampZCamera + scratchDampCameraDistance.z;
-		clientModel.setDampedCameraLocation(x, y, z);
 		Matrix.translateM(viewMatrix, 0, projectionMatrix, 0, 0, 0, 0);  // being used to copy projectionMatrix to viewMatrix
 		Matrix.rotateM(viewMatrix, 0, -90, 1, 0, 0); // Convert World (X,Y,Z) to OpenGL (X,Z,-Y)
 		Matrix.rotateM(viewMatrix, 0, clientModel.absoluteCameraTilt, 1, 0, 0);
