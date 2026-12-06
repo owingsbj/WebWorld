@@ -104,17 +104,6 @@ public abstract class ClientModel {
 
 	public static AndroidClientModel clientModel;
 
-	// General settings for camera perspectives
-	public float initiallyFacingDistance = 6;
-	public float behindDistance = 2;
-	public float behindTilt = 5;
-	public float birdsEyeHeight = 50;
-	public float wayBehindDistance = 12;
-	public float wayBehindTilt = 30;
-	public float minCameraDistance = 0.5f;
-	public float maxCameraDistance = 250f;
-
-	public boolean limitCameraDistance = true;
 	public static final int FULLVERSION = 0;
 	public static final int GOOGLE = 1;
 	public static final int AMAZON = 2;
@@ -126,11 +115,37 @@ public abstract class ClientModel {
 	static final String SKU_FULL_VERSION = "fullversion";
 	public static final int MAX_LOG_LINES = 5;
 
+	// Preferences variables. These are kept in statics just in case they cannot be saved to preferences.
+	// Static will allow them to be shared across all instances of client applets in the browser session
+	public static boolean localPhysicsThread = true;
+	public static float fieldOfView = 90;
+	public static int frameRate = 30;
+	public static int actualFrameRate;  // what is actually being experienced
+	public static boolean displayActualFrameRate = false;
+	public static boolean antialias = false;
+	public static String[] logMessages = new String[MAX_LOG_LINES];
+
+	static {
+		for (int i = 0; i < MAX_LOG_LINES; i++) {
+			logMessages[i] = "";
+		}
+	}
+
+	// General settings for camera perspectives
+	public float initiallyFacingDistance = 6;
+	public float behindDistance = 2;
+	public float behindTilt = 5;
+	public float birdsEyeHeight = 50;
+	public float wayBehindDistance = 12;
+	public float wayBehindTilt = 30;
+	public float minCameraDistance = 0.5f;
+	public float maxCameraDistance = 250f;
+	public boolean limitCameraDistance = true;
+
 	public Logger logger = Logger.getLogger("com.gallantrealm.myworld.client");
 	public Preferences preferences;
 
 	// Private data
-
 	public final ArrayList<ClientModelChangedListener> listeners;
 	public WWWorld world;
 	public boolean localWorld;
@@ -153,16 +168,6 @@ public abstract class ClientModel {
 	public boolean stereoscopic;
 	public boolean paused;
 
-	// Preferences variables. These are kept in statics just in case they cannot be saved to preferences.
-	// Static will allow them to be shared across all instances of client applets in the browser session
-	public static boolean localPhysicsThread = true;
-	public static float fieldOfView = 90;
-	public static int frameRate = 30;
-	public static int actualFrameRate;  // what is actually being experienced
-	public static boolean displayActualFrameRate = false;
-	public static boolean antialias = false;
-	public static String[] logMessages = new String[MAX_LOG_LINES];
-
 	// Camera position information
 	public WWObject cameraObject;
 	public float cameraPan = 0.0f;
@@ -174,7 +179,6 @@ public abstract class ClientModel {
 
 	public float dampedCameraTilt;
 	public float dampedCameraPan;
-
 	public float cameraDampRate; // higher moves camera slower
 
 	// Camera damp and tracking fields
@@ -200,11 +204,74 @@ public abstract class ClientModel {
 
 	private AlertListener alertListener;
 
-	static {
-		for (int i = 0; i < MAX_LOG_LINES; i++) {
-			logMessages[i] = "";
-		}
-	}
+	protected float lastAvatarThrustVelocity = 0.0f;
+	protected float lastAvatarTurnVelocity = 0.0f;
+	protected float lastAvatarLiftVelocity = 0.0f;
+	protected float lastAvatarTiltVelocity = 0.0f;
+	protected float lastAvatarLeanVelocity = 0.0f;
+	protected float lastAvatarSlideVelocity = 0.0f;
+
+	/**
+	 * This value is used to adjust the camera pan as the avatar is rotated. It is set when the avatar starts to turn, then again set on every camera update.
+	 */
+	protected float lastAvatarRotationZ = 0.0f;
+
+	private RepeatAvatarActionThread repeatAvatarActionThread;
+
+	private MyWorldServer localServer;
+	private int nSongPlayers;
+	private MediaPlayer dialogSong;
+	private int nDialogSongPlayers;
+	private String categoryName;
+	private String worldName;
+	private String worldClassName;
+	private String worldParams;
+	private String avatarName;
+	private boolean playMusic;
+	private boolean playSoundEffects;
+	private boolean vibration;
+	private boolean useSensors;
+	private boolean useScreenControl;
+	private boolean controlOnLeft;
+	private float controlSensitivity = 1.0f;
+
+	private final int[] scores = new int[NSCORES];
+	private final int[] levels = new int[NSCORES];
+	private final int[] times = new int[NSCORES];
+	private final boolean[] unlocked = new boolean[NSCORES];
+
+	private final String[] avatarDisplayNames = new String[NAVATARS];
+	private String flashMessage;
+	private boolean blink;
+	private Activity context;
+	private boolean alwaysStartAsNew;
+	private boolean alwaysStartAsOld;
+	private boolean simpleRendering;
+	private boolean fullVersion;
+	private boolean powerSaver;
+	private int playCount;
+	private long lastPlayTime;
+	private boolean customizeMode;
+	private int preferencesVersion;
+	public boolean cameraInitiallyFacingAvatar;
+	public boolean goggleDogPass;
+	private String localFolder;
+	private String sharedServer;
+	private boolean showDebugLogging;
+	boolean testedOpenGL;
+	int songId;
+	MediaPlayer songPlayer;
+
+	private String themeName = "com.gallantrealm.myworld.android.themes.DefaultTheme";
+	private Theme theme = new DefaultTheme();
+	Typeface typeface;
+
+	BillingClient billingClient;
+	boolean billingClientConnected;
+
+	public TexturePickerDialog lastTexturePickerDialog;
+
+	HashMap<String, Object> properties = new HashMap<String, Object>();
 
 	// Constructor
 	public ClientModel() {
@@ -767,13 +834,6 @@ public abstract class ClientModel {
 		return world.objects[id];
 	}
 
-	protected float lastAvatarThrustVelocity = 0.0f;
-	protected float lastAvatarTurnVelocity = 0.0f;
-	protected float lastAvatarLiftVelocity = 0.0f;
-	protected float lastAvatarTiltVelocity = 0.0f;
-	protected float lastAvatarLeanVelocity = 0.0f;
-	protected float lastAvatarSlideVelocity = 0.0f;
-
 	public float getAvatarThrust() {
 		return lastAvatarThrustVelocity;
 	}
@@ -797,11 +857,6 @@ public abstract class ClientModel {
 	public float getAvatarSlide() {
 		return lastAvatarSlideVelocity;
 	}
-
-	/**
-	 * This value is used to adjust the camera pan as the avatar is rotated. It is set when the avatar starts to turn, then again set on every camera update.
-	 */
-	protected float lastAvatarRotationZ = 0.0f;
 
 	public float getLastAvatarRotationZ() {
 		return lastAvatarRotationZ;
@@ -1142,62 +1197,6 @@ public abstract class ClientModel {
 		world.stopAvatarAction(action);
 	}
 
-	private RepeatAvatarActionThread repeatAvatarActionThread;
-
-	private void startRepeatAvatarAction(int action, float x, float y) {
-		stopRepeatAvatarAction();
-		if (repeatAvatarActionThread == null) {
-			repeatAvatarActionThread = new RepeatAvatarActionThread(action, x, y);
-			repeatAvatarActionThread.start();
-		}
-	}
-
-	private void stopRepeatAvatarAction() {
-		if (repeatAvatarActionThread != null) {
-			synchronized (repeatAvatarActionThread) {
-				if (repeatAvatarActionThread != null) {
-					repeatAvatarActionThread.safeStop();
-					try {
-						repeatAvatarActionThread.join();
-					} catch (InterruptedException e) {
-					}
-					repeatAvatarActionThread = null;
-				}
-			}
-		}
-	}
-
-	private class RepeatAvatarActionThread extends Thread {
-		int action;
-		float x, y;
-		boolean stop;
-
-		public RepeatAvatarActionThread(int action, float x, float y) {
-			setName("RepeatAvatarActionThread");
-			this.action = action;
-			this.x = x;
-			this.y = y;
-		}
-
-		@Override
-		public void run() {
-			try {
-				sleep(250);
-				while (!stop) {
-					if (world.getAvatarActions().length > action) {
-						world.getAvatarActions()[action].repeat(x, y);
-					}
-					sleep(100);
-				}
-			} catch (Exception e) {
-			}
-		}
-
-		public void safeStop() {
-			stop = true;
-		}
-	}
-
 	public String getWorldActionLabel(int action) {
 		if (world == null || world.getWorldActions() == null || action >= world.getWorldActions().length) {
 			return null;
@@ -1249,60 +1248,17 @@ public abstract class ClientModel {
 		return 0;
 	}
 
-	private MyWorldServer localServer;
-	private int nSongPlayers;
-	private MediaPlayer dialogSong;
-	private int nDialogSongPlayers;
-	private String categoryName;
-	private String worldName;
-	private String worldClassName;
-	private String worldParams;
-	private String avatarName;
-	private boolean playMusic;
-	private boolean playSoundEffects;
-	private boolean vibration;
-	private boolean useSensors;
-	private boolean useScreenControl;
-	private boolean controlOnLeft;
-	private float controlSensitivity = 1.0f;
-
 	public void selectAlert(final String message, final Object[] availableItems, final String[] options, SelectResponseHandler handler) {
 		if (alertListener != null) {
 			alertListener.onSelectAlert(message, availableItems, options, handler);
 		}
 	}
 
-	private final int[] scores = new int[NSCORES];
-	private final int[] levels = new int[NSCORES];
-	private final int[] times = new int[NSCORES];
-	private final boolean[] unlocked = new boolean[NSCORES];
-
 	public void inputAlert(final String title, final String message, String initialValue, final String[] options, InputResponseHandler handler) {
 		if (alertListener != null) {
 			alertListener.onInputAlert(title, message, initialValue, options, handler);
 		}
 	}
-
-	private final String[] avatarDisplayNames = new String[NAVATARS];
-	private String flashMessage;
-	private boolean blink;
-	private Activity context;
-	private boolean alwaysStartAsNew;
-	private boolean alwaysStartAsOld;
-	private boolean simpleRendering;
-	private boolean fullVersion;
-	private boolean powerSaver;
-	private int playCount;
-	private long lastPlayTime;
-	private boolean customizeMode;
-	private int preferencesVersion;
-	public boolean cameraInitiallyFacingAvatar;
-	public boolean goggleDogPass;
-	private String localFolder;
-	private String sharedServer;
-	private boolean showDebugLogging;
-	boolean testedOpenGL;
-	int songId;
 
 	public void loadPreferences(Activity context) {
 		this.context = context;
@@ -1397,8 +1353,6 @@ public abstract class ClientModel {
 		editor.putBoolean("displayActualFrameRate",  displayActualFrameRate);
 		editor.commit();
 	}
-
-	MediaPlayer songPlayer;
 
 	public int getPlayCount() {
 		return playCount;
@@ -1718,13 +1672,6 @@ public abstract class ClientModel {
 		}
 	}
 
-	private String themeName = "com.gallantrealm.myworld.android.themes.DefaultTheme";
-	private Theme theme = new DefaultTheme();
-	Typeface typeface;
-
-	BillingClient billingClient;
-	boolean billingClientConnected;
-
 	public void buyFullVersion(Activity activity) {
 		try {
 			//		if (billingClient == null) {
@@ -1791,51 +1738,6 @@ public abstract class ClientModel {
 			if (context != null) {
 				new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
 			}
-		}
-	}
-
-	private void querySkuDetails(Activity activity) {
-		Log.d("ClientModel", "querying sku details");
-		List<String> skuList = new ArrayList<>();
-		skuList.add(SKU_FULL_VERSION);
-		SkuDetailsParams.Builder params = SkuDetailsParams.newBuilder();
-		params.setSkusList(skuList).setType(SkuType.INAPP);
-		billingClient.querySkuDetailsAsync(params.build(), new SkuDetailsResponseListener() {
-			public void onSkuDetailsResponse(final BillingResult billingResult, List<SkuDetails> skuDetailsList) {
-				if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-					SkuDetails skuDetails = skuDetailsList.get(0);
-					Log.d("ClientModel", "sku details:");
-					Log.d("ClientModel", "  Title: " + skuDetails.getTitle());
-					Log.d("ClientModel", "  Description: " + skuDetails.getDescription());
-					launchPurchaseFlow(activity, skuDetails);
-				} else {
-					Log.d("ClientModel", "Purchase Failed: " + billingResult.getDebugMessage());
-					activity.runOnUiThread(new Runnable() {
-						public void run() {
-							if (context != null) {
-								new MessageDialog(context, "Purchase Failed", billingResult.getDebugMessage(), null).show();
-							}
-						}
-					});
-				}
-			}
-		});
-	}
-
-	private void launchPurchaseFlow(Activity activity, SkuDetails skuDetails) {
-		try {
-			Log.d("ClientModel", "launching purchase flow");
-			BillingFlowParams purchaseParams = BillingFlowParams.newBuilder().setSkuDetails(skuDetails).build();
-			billingClient.launchBillingFlow(activity, purchaseParams);
-		} catch (Exception e) {
-			e.printStackTrace();
-			activity.runOnUiThread(new Runnable() {
-				public void run() {
-					if (context != null) {
-						new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
-					}
-				}
-			});
 		}
 	}
 
@@ -1953,8 +1855,6 @@ public abstract class ClientModel {
 		}
 	}
 
-	public TexturePickerDialog lastTexturePickerDialog;
-
 	public boolean isStereoscopic() {
 		return stereoscopic;
 	}
@@ -1976,8 +1876,6 @@ public abstract class ClientModel {
 	public Theme getTheme() {
 		return theme;
 	}
-
-	HashMap<String, Object> properties = new HashMap<String, Object>();
 
 	public Typeface getTypeface(Context context) {
 		if (typeface == null) {
@@ -2090,14 +1988,6 @@ public abstract class ClientModel {
 		double[] wave = new double[waveLength];
 		wavFile.readFramesMono(wave, waveLength);
 		return wave;
-	}
-
-	private String trimName(String sampleName) {
-		if (sampleName.lastIndexOf("/") >= 0) {
-			return sampleName.substring(sampleName.lastIndexOf("/") + 1);
-		} else {
-			return sampleName;
-		}
 	}
 
 	public Object loadObject(String fileName) {
@@ -2415,5 +2305,112 @@ public abstract class ClientModel {
 	}
 
 	// Private methods
+
+	private void startRepeatAvatarAction(int action, float x, float y) {
+		stopRepeatAvatarAction();
+		if (repeatAvatarActionThread == null) {
+			repeatAvatarActionThread = new RepeatAvatarActionThread(action, x, y);
+			repeatAvatarActionThread.start();
+		}
+	}
+
+	private void stopRepeatAvatarAction() {
+		if (repeatAvatarActionThread != null) {
+			synchronized (repeatAvatarActionThread) {
+				if (repeatAvatarActionThread != null) {
+					repeatAvatarActionThread.safeStop();
+					try {
+						repeatAvatarActionThread.join();
+					} catch (InterruptedException e) {
+					}
+					repeatAvatarActionThread = null;
+				}
+			}
+		}
+	}
+
+	private class RepeatAvatarActionThread extends Thread {
+		int action;
+		float x, y;
+		boolean stop;
+
+		public RepeatAvatarActionThread(int action, float x, float y) {
+			setName("RepeatAvatarActionThread");
+			this.action = action;
+			this.x = x;
+			this.y = y;
+		}
+
+		@Override
+		public void run() {
+			try {
+				sleep(250);
+				while (!stop) {
+					if (world.getAvatarActions().length > action) {
+						world.getAvatarActions()[action].repeat(x, y);
+					}
+					sleep(100);
+				}
+			} catch (Exception e) {
+			}
+		}
+
+		public void safeStop() {
+			stop = true;
+		}
+	}
+
+	private void querySkuDetails(Activity activity) {
+		Log.d("ClientModel", "querying sku details");
+		List<String> skuList = new ArrayList<>();
+		skuList.add(SKU_FULL_VERSION);
+		SkuDetailsParams.Builder params = SkuDetailsParams.newBuilder();
+		params.setSkusList(skuList).setType(SkuType.INAPP);
+		billingClient.querySkuDetailsAsync(params.build(), new SkuDetailsResponseListener() {
+			public void onSkuDetailsResponse(final BillingResult billingResult, List<SkuDetails> skuDetailsList) {
+				if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
+					SkuDetails skuDetails = skuDetailsList.get(0);
+					Log.d("ClientModel", "sku details:");
+					Log.d("ClientModel", "  Title: " + skuDetails.getTitle());
+					Log.d("ClientModel", "  Description: " + skuDetails.getDescription());
+					launchPurchaseFlow(activity, skuDetails);
+				} else {
+					Log.d("ClientModel", "Purchase Failed: " + billingResult.getDebugMessage());
+					activity.runOnUiThread(new Runnable() {
+						public void run() {
+							if (context != null) {
+								new MessageDialog(context, "Purchase Failed", billingResult.getDebugMessage(), null).show();
+							}
+						}
+					});
+				}
+			}
+		});
+	}
+
+	private void launchPurchaseFlow(Activity activity, SkuDetails skuDetails) {
+		try {
+			Log.d("ClientModel", "launching purchase flow");
+			BillingFlowParams purchaseParams = BillingFlowParams.newBuilder().setSkuDetails(skuDetails).build();
+			billingClient.launchBillingFlow(activity, purchaseParams);
+		} catch (Exception e) {
+			e.printStackTrace();
+			activity.runOnUiThread(new Runnable() {
+				public void run() {
+					if (context != null) {
+						new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
+					}
+				}
+			});
+		}
+	}
+
+	private String trimName(String sampleName) {
+		if (sampleName.lastIndexOf("/") >= 0) {
+			return sampleName.substring(sampleName.lastIndexOf("/") + 1);
+		} else {
+			return sampleName;
+		}
+	}
 
 }
