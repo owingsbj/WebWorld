@@ -1068,7 +1068,7 @@ public abstract class ClientModel {
 	}
 
 	public void setCameraTilt(float cameraTilt) {
-		this.cameraTilt = cameraTilt;
+		this.cameraTilt = Math.min(90, cameraTilt);
 	}
 
 	public float getCameraSlideX() {
