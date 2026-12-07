@@ -298,12 +298,7 @@ public abstract class ClientModel {
 	protected void initFromPreferences() {
 		String fieldOfViewString = preferences.get("FieldOfView", "90.0");
 		setFieldOfView(Float.parseFloat(fieldOfViewString));
-		String frameRateString;
-		if (Runtime.getRuntime().availableProcessors() > 1) {
-			frameRateString = preferences.get("FrameRate", "16"); // 60 fps
-		} else {
-			frameRateString = preferences.get("FrameRate", "33"); // 30 fps
-		}
+		String frameRateString = preferences.get("FrameRate", "33"); // 30 fps
 		setFrameRate(Integer.parseInt(frameRateString));
 		String antialiasString = preferences.get("Antialias", "false");
 		setAntialias(Boolean.parseBoolean(antialiasString));
