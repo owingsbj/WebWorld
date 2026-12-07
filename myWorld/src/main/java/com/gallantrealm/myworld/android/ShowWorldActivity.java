@@ -196,10 +196,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 		} catch (Exception e) {
 			System.out.println(" ShowWorldActivity.onCreate failing due to lack of OpenGL ES 3 support");
 		}
-//		worldView.setEGLContextFactory(new MyWorldContextFactory());
-			// Note: setEGLConfigChooser fails on different systems, no matter what I do. So going with defaults (usually 8,8,8,16 but not necessarily)
-//			worldView.setEGLConfigChooser(new MyWorldConfigChooser());
-//			worldView.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
+		worldView.setEGLConfigChooser(8, 8, 8, 8, 24, 8);
 		worldRenderer = AndroidRenderer.createAndroidRenderer(this, worldView, clientModel.isSimpleRendering());
 		worldView.setRenderer(worldRenderer);
 		clientModel.initializeCameraPosition();
@@ -1131,7 +1128,6 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 			// createJava3dRendering();
 			// MyWorldCanvas.this.requestFocus(); // so keyboard will immediately move avatar
 		} else if (event.getEventType() == ClientModelChangedEvent.EVENT_TYPE_DISCONNECTED) {
-			MainMenuActivity.showPopupAd = true;
 			this.finish();
 		} else if (event.getEventType() == ClientModelChangedEvent.EVENT_TYPE_FIELD_OF_VIEW_CHANGED) {
 			// getView().setFieldOfView(Math.toRadians(clientModel.getFieldOfView()));
@@ -1728,11 +1724,9 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 					if (rc == 0) {
 						clientModel.world.save();
 						if (clientModel.world.supportsSaveAndQuit()) {
-							MainMenuActivity.showPopupAd = true;
 							finish();
 						}
 					} else if (rc == 1) {
-						MainMenuActivity.showPopupAd = true;
 						finish();
 					} else {
 						clientModel.resumeWorld();
@@ -1750,7 +1744,6 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 				public void onDismiss(DialogInterface d) {
 					int rc = dialog.getButtonPressed();
 					if (rc == 0) {
-						MainMenuActivity.showPopupAd = true;
 						finish();
 					} else {
 						clientModel.resumeWorld();
