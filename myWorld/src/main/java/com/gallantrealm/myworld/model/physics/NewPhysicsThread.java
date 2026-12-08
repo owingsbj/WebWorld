@@ -395,6 +395,7 @@ public class NewPhysicsThread extends PhysicsThread {
 								// 2. Object1 Solid vs Object2 Liquid/Gas
 								else if (object.solid && !object2.solid) {
 									// buoyancy on object1 (Archimedes' principle: buoyant force equals weight of displaced fluid)
+									// fluid density increases with depth to simulate hydrostatic pressure due to gravity
 									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
 										float objTop = position.z + object.size.z / 2.0f;
 										float objBottom = position.z - object.size.z / 2.0f;
@@ -405,9 +406,15 @@ public class NewPhysicsThread extends PhysicsThread {
 										float subBottom = Math.max(objBottom, liquidBottom);
 										float submergedHeight = Math.max(0.0f, subTop - subBottom);
 
-										float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
-										float buoyancyAccel = world.getGravity() * (object2.getDensity() / object.getDensity()) * submergedFraction;
-										totalForce.z += buoyancyAccel;
+										if (submergedHeight > 0.0f) {
+											float subMid = (subTop + subBottom) / 2.0f;
+											float depth = Math.max(0.0f, liquidTop - subMid);
+											float effectiveLiquidDensity = object2.getDensity() * (1.0f + 0.01f * world.getGravity() * depth);
+
+											float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
+											float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity / object.getDensity()) * submergedFraction;
+											totalForce.z += buoyancyAccel;
+										}
 									}
 								}
 								// 3. Object1 Liquid/Gas vs Object2 Solid

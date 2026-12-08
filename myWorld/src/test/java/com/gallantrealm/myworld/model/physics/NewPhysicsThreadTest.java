@@ -300,5 +300,40 @@ public class NewPhysicsThreadTest {
         Assert.assertEquals(10.5f, lightAvatar.getPosition().z, 0.2f);
         Assert.assertEquals(9.5f, heavyAvatar.getPosition().z, 0.2f);
     }
+
+    @Test
+    public void testBuoyancyDensityIncreasesWithDepth() {
+        WWWorld world = new WWWorld();
+
+        // Deep water pool: top at Z = 100.0, bottom at Z = 0.0 (height 100)
+        WWBox deepWater = new WWBox(20.0f, 20.0f, 100.0f);
+        deepWater.setPosition(0, 0, 50.0f);
+        deepWater.solid = false;
+        deepWater.physical = false;
+        deepWater.density = 1.0f; // Surface density = 1.0
+        deepWater.friction = 0.8f;
+        world.addObject(deepWater);
+
+        // Object with density 1.2 (denser than surface water 1.0, so it sinks initially)
+        // With depth-dependent density: at depth d=2m (Z=98), water density becomes 1.0 * (1 + 0.01 * 10 * 2) = 1.2.
+        // It reaches neutral buoyancy at depth d ~ 2m underwater instead of sinking to the bottom (Z = 0)!
+        WWBox submergedObject = new WWBox(1.0f, 1.0f, 1.0f);
+        submergedObject.setPosition(0, 0, 95.0f); // starting at 5m depth
+        submergedObject.solid = true;
+        submergedObject.physical = true;
+        submergedObject.density = 1.2f;
+        submergedObject.friction = 0.8f;
+        world.addObject(submergedObject);
+
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 500; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Submerged object final position Z: " + submergedObject.getPosition().z);
+        // Neutral buoyancy depth is around d = 2.0 (Z = 98.0)
+        Assert.assertEquals(98.0f, submergedObject.getPosition().z, 0.5f);
+    }
 }
 
