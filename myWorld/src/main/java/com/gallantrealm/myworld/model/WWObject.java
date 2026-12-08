@@ -321,7 +321,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 					tempParentRotation = new WWQuaternion();
 				}
 				parent.getAbsoluteRotation(tempParentRotation, worldTime);
-				r.rotate(tempParentRotation);
+				r.prerotate(tempParentRotation);
 			}
 			lastGetAbsoluteRotationW = r.w;
 			lastGetAbsoluteRotationX = r.x;
@@ -345,7 +345,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				tempParentRotation = new WWQuaternion();
 			}
 			parent.getAbsoluteAnimatedRotation(tempParentRotation, worldTime);
-			r.rotate(tempParentRotation);
+			r.prerotate(tempParentRotation);
 		}
 		return r;
 	}
@@ -359,7 +359,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				tempParentRotation = new WWQuaternion();
 			}
 			parent.getAbsoluteAnimatedRotation(tempParentRotation, worldTime);
-			r.rotate(tempParentRotation);
+			r.prerotate(tempParentRotation);
 		}
 		return r;
 	}
@@ -497,19 +497,20 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		} else {
 			getPosition(position);
 			// if this is a member of a collection, adjust position according to parent's position/rotation
-			if (parentId != 0) {
-				WWObject parent = world.objects[parentId];
+			WWObject p = this;
+			while (p.parentId != 0) {
+				WWObject parent = world.objects[p.parentId];
 				if (tempParentPosition == null) {
 					tempParentPosition = new WWVector();
 				}
 				if (tempParentRotation == null) {
 					tempParentRotation = new WWQuaternion();
 				}
-				parent.getAbsolutePosition(tempParentPosition, worldTime);
+				parent.getPosition(tempParentPosition);
 				parent.getRotation(tempParentRotation);
 				WWVector parentRotationPoint = parent.getRotationPoint();
-				// parent.antiTransform(position, parent.getPosition(lastMoveTime), parent.getRotation(lastMoveTime));
 				transform(position, tempParentPosition, tempParentRotation, parentRotationPoint);
+				p = parent;
 			}
 			lastGetAbsolutePositionX = position.x;
 			lastGetAbsolutePositionY = position.y;
@@ -524,19 +525,20 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	public final void getAbsoluteAnimatedPosition(WWVector position, long worldTime) {
 		getAnimatedPosition(position, worldTime);
 		// if this is a member of a collection, adjust position according to parent's position/rotation
-		if (parentId != 0) {
-			WWObject parent = world.objects[parentId];
+		WWObject p = this;
+		while (p.parentId != 0) {
+			WWObject parent = world.objects[p.parentId];
 			if (tempParentPosition == null) {
 				tempParentPosition = new WWVector();
 			}
 			if (tempParentRotation == null) {
 				tempParentRotation = new WWQuaternion();
 			}
-			parent.getAbsoluteAnimatedPosition(tempParentPosition, worldTime);
-			parent.getAbsoluteAnimatedRotation(tempParentRotation, worldTime);
+			parent.getAnimatedPosition(tempParentPosition, worldTime);
+			parent.getAnimatedRotation(tempParentRotation, worldTime);
 			WWVector parentRotationPoint = parent.getRotationPoint();
-			// parent.antiTransform(position, parent.getPosition(lastMoveTime), parent.getRotation(lastMoveTime));
 			transform(position, tempParentPosition, tempParentRotation, parentRotationPoint);
+			p = parent;
 		}
 	}
 
