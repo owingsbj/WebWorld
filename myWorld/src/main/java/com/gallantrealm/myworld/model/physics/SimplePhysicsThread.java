@@ -207,15 +207,20 @@ public class SimplePhysicsThread extends PhysicsThread {
 								// If the object2 is non-solid, apply solid-to-liquid/gas physics
 								else {
 
-									// boyancy
-									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0) {
-										// Note: pressure is determined by how deep into the object.  This is an
-										// estimate here, based on the extent.  This will be correct only if the object is level (flat)
-										float pressure = FastMath.max(position2.z + object2.size.z / 2.0f - position.z, 0.0f);
-										float boyancy = object2.getDensity() * pressure - object.getDensity();
-										if (boyancy > 0) {
-											velocity.z += (boyancy * deltaTime) * 30.0;
-										}
+									// buoyancy (Archimedes' principle: buoyant force equals weight of displaced fluid)
+									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
+										float objTop = position.z + object.size.z / 2.0f;
+										float objBottom = position.z - object.size.z / 2.0f;
+										float liquidTop = position2.z + object2.size.z / 2.0f;
+										float liquidBottom = position2.z - object2.size.z / 2.0f;
+
+										float subTop = Math.min(objTop, liquidTop);
+										float subBottom = Math.max(objBottom, liquidBottom);
+										float submergedHeight = Math.max(0.0f, subTop - subBottom);
+
+										float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
+										float buoyancyAccel = world.getGravity() * (object2.getDensity() / object.getDensity()) * submergedFraction;
+										force.z += buoyancyAccel;
 									}
 
 								} // nonsolid

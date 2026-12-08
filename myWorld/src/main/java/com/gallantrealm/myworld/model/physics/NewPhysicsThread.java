@@ -394,13 +394,20 @@ public class NewPhysicsThread extends PhysicsThread {
 								} 
 								// 2. Object1 Solid vs Object2 Liquid/Gas
 								else if (object.solid && !object2.solid) {
-									// buoyancy on object1
-									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0) {
-										float pressure = FastMath.max(position2.z + object2.size.z / 2.0f - position.z, 0.0f);
-										float buoyancy = object2.getDensity() * pressure - object.getDensity();
-										if (buoyancy > 0) {
-											velocity.z += (buoyancy * deltaTime) * 30.0f;
-										}
+									// buoyancy on object1 (Archimedes' principle: buoyant force equals weight of displaced fluid)
+									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
+										float objTop = position.z + object.size.z / 2.0f;
+										float objBottom = position.z - object.size.z / 2.0f;
+										float liquidTop = position2.z + object2.size.z / 2.0f;
+										float liquidBottom = position2.z - object2.size.z / 2.0f;
+
+										float subTop = Math.min(objTop, liquidTop);
+										float subBottom = Math.max(objBottom, liquidBottom);
+										float submergedHeight = Math.max(0.0f, subTop - subBottom);
+
+										float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
+										float buoyancyAccel = world.getGravity() * (object2.getDensity() / object.getDensity()) * submergedFraction;
+										totalForce.z += buoyancyAccel;
 									}
 								}
 								// 3. Object1 Liquid/Gas vs Object2 Solid

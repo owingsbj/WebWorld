@@ -220,4 +220,85 @@ public class NewPhysicsThreadTest {
         Assert.assertTrue("Torque <0,0,10> should result in positive Z angular velocity", box.getAngularVelocity().z > 0);
         Assert.assertTrue("Positive Z angular velocity should turn object counter-clockwise (forward vector x < 0)", forward.x < 0);
     }
+
+    @Test
+    public void testBuoyancyFloatingEquilibrium() {
+        WWWorld world = new WWWorld();
+
+        // Water volume: 10x10x10 box centered at Z = 5. Top of water is at Z = 10.0
+        WWBox water = new WWBox(10.0f, 10.0f, 10.0f);
+        water.setPosition(0, 0, 5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.5f; // water drag
+        world.addObject(water);
+
+        // Avatar: height 2.0 (size 1x1x2) at density 0.5
+        WWBox avatar = new WWBox(1.0f, 1.0f, 2.0f);
+        avatar.setPosition(0, 0, 2.0f); // starting submerged
+        avatar.solid = true;
+        avatar.physical = true;
+        avatar.density = 0.5f;
+        avatar.friction = 0.5f;
+        world.addObject(avatar);
+
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 200; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = avatar.getPosition();
+        System.out.println("Avatar position after buoyancy settling: " + pos);
+        // Top of water is Z = 10.0. Avatar height is 2.0.
+        // At density 0.5 in water density 1.0, 50% submerged -> submerged height 1.0 (Z from 9 to 10).
+        // Center position Z should settle near Z = 10.0!
+        Assert.assertEquals(10.0f, pos.z, 0.2f);
+    }
+
+    @Test
+    public void testBuoyancyVaryingDensities() {
+        WWWorld world = new WWWorld();
+
+        // Water volume centered at Z = 5, top at Z = 10.0
+        WWBox water = new WWBox(10.0f, 10.0f, 10.0f);
+        water.setPosition(0, 0, 5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.8f;
+        world.addObject(water);
+
+        // Avatar 1: density 0.25 (should float 25% submerged -> center at Z = 10.5)
+        WWBox lightAvatar = new WWBox(1.0f, 1.0f, 2.0f);
+        lightAvatar.setPosition(0, 0, 2.0f);
+        lightAvatar.solid = true;
+        lightAvatar.physical = true;
+        lightAvatar.density = 0.25f;
+        lightAvatar.friction = 0.8f;
+        world.addObject(lightAvatar);
+
+        // Avatar 2: density 0.75 (should float 75% submerged -> center at Z = 9.5)
+        WWBox heavyAvatar = new WWBox(1.0f, 1.0f, 2.0f);
+        heavyAvatar.setPosition(2.0f, 0, 2.0f);
+        heavyAvatar.solid = true;
+        heavyAvatar.physical = true;
+        heavyAvatar.density = 0.75f;
+        heavyAvatar.friction = 0.8f;
+        world.addObject(heavyAvatar);
+
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 500; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Light avatar position: " + lightAvatar.getPosition());
+        System.out.println("Heavy avatar position: " + heavyAvatar.getPosition());
+
+        Assert.assertEquals(10.5f, lightAvatar.getPosition().z, 0.2f);
+        Assert.assertEquals(9.5f, heavyAvatar.getPosition().z, 0.2f);
+    }
 }
+
