@@ -92,7 +92,7 @@ public class AnimationBehavior extends Behavior {
 				}
 			} else if (type.equals("treading")) {
 				if ("torso".equals(object.getName())) {
-					position.y -= 0.1f * object.size.y * FastMath.sin(2.0f * FastMath.PI * animationTime) * range;
+					position.y += 0.1f * object.size.y * FastMath.sin(2.0f * FastMath.PI * animationTime) * range;
 				}
 			} else if (type.equals("falling")) {
 			}
