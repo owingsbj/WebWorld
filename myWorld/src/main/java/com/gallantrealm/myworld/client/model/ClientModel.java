@@ -135,8 +135,8 @@ public abstract class ClientModel {
 	public float initiallyFacingDistance = 6;
 	public float behindDistance = 2;
 	public float behindTilt = 5;
-	public float birdsEyeHeight = 50;
-	public float wayBehindDistance = 12;
+	public float birdsEyeHeight = 10;
+	public float wayBehindDistance = 10;
 	public float wayBehindTilt = 30;
 	public float minCameraDistance = 0.5f;
 	public float maxCameraDistance = 250f;
@@ -470,9 +470,9 @@ public abstract class ClientModel {
 			}
 			if (cameraDistance < 10) {
 				if (avatar == cameraObject) {
-					absoluteCameraTilt = dampedCameraTilt - scratchCameraObjectRotation.getPitch();
+					absoluteCameraTilt = dampedCameraTilt + scratchCameraObjectRotation.getPitch();
 				} else {
-					absoluteCameraTilt = cameraTilt - scratchCameraObjectRotation.getPitch();
+					absoluteCameraTilt = cameraTilt + scratchCameraObjectRotation.getPitch();
 				}
 			} else {
 				absoluteCameraTilt = dampedCameraTilt;
