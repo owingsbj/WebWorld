@@ -366,6 +366,11 @@ public abstract class ClientModel {
 			scratchCameraObjectRotation.set(1.0f, 0, 0, 0);
 		}
 
+		WWVector forward = new WWVector(0, -1, 0);
+		forward.rotate(scratchCameraObjectRotation);
+		float objectPan = forward.getPan() - 180.0f;
+		float objectTilt = forward.getTilt();
+
 		lastCameraAdjustTime = time;
 
 		// Adjust camera position based on tracking object
@@ -402,9 +407,9 @@ public abstract class ClientModel {
 					WWObject object = objects[i];
 					if (object != null && !object.deleted && !object.penetratable && object.solid && !object.phantom) {
 						if (cameraObject != null && avatar != null && (cameraObject == avatar || cameraObject.isDescendantOf(avatar))) { // viewing the avatar or a component of it
-							scratchCameraLocation.x = slideCameraPointX + limitedCameraDistance * (float) Math.sin(FastMath.TORADIAN * (cameraPan - scratchCameraObjectRotation.getYaw())) * (float) Math.cos(FastMath.TORADIAN * (cameraTilt + scratchCameraObjectRotation.getPitch()));
+							scratchCameraLocation.x = slideCameraPointX + limitedCameraDistance * (float) Math.sin(FastMath.TORADIAN * (cameraPan + objectPan)) * (float) Math.cos(FastMath.TORADIAN * (cameraTilt - objectTilt));
 							if (cameraDistance < 10) {
-								scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(FastMath.TORADIAN * (cameraPan - scratchCameraObjectRotation.getYaw())) * (float) Math.cos(FastMath.TORADIAN * (cameraTilt + scratchCameraObjectRotation.getPitch()));
+								scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(FastMath.TORADIAN * (cameraPan + objectPan)) * (float) Math.cos(FastMath.TORADIAN * (cameraTilt - objectTilt));
 								scratchCameraLocation.z = slideCameraPointZ + (float) Math.sin(FastMath.TORADIAN * cameraTilt) * limitedCameraDistance;
 							} else {
 								scratchCameraLocation.y = slideCameraPointY + limitedCameraDistance * (float) Math.cos(FastMath.TORADIAN * cameraPan) * (float) Math.cos(FastMath.TORADIAN * cameraTilt);
@@ -464,15 +469,15 @@ public abstract class ClientModel {
 		dampedCameraTilt = (cameraTilt + cameraDampRate * getDampedCameraTilt()) / (cameraDampRate + 1);
 		if (cameraObject != null && avatar != null && (avatar == cameraObject || cameraObject.isDescendantOf(avatar))) {
 			if (cameraDistance < 10) {
-				absoluteCameraPan = dampedCameraPan - scratchCameraObjectRotation.getYaw();
+				absoluteCameraPan = dampedCameraPan + objectPan;
 			} else {
 				absoluteCameraPan = dampedCameraPan;
 			}
 			if (cameraDistance < 10) {
 				if (avatar == cameraObject) {
-					absoluteCameraTilt = dampedCameraTilt + scratchCameraObjectRotation.getPitch();
+					absoluteCameraTilt = dampedCameraTilt - objectTilt;
 				} else {
-					absoluteCameraTilt = cameraTilt + scratchCameraObjectRotation.getPitch();
+					absoluteCameraTilt = cameraTilt - objectTilt;
 				}
 			} else {
 				absoluteCameraTilt = dampedCameraTilt;

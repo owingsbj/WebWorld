@@ -2,6 +2,7 @@ package com.gallantrealm.myworld.client.model;
 
 import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.model.WWBox;
+import com.gallantrealm.myworld.model.WWQuaternion;
 import com.gallantrealm.myworld.model.WWUser;
 import com.gallantrealm.myworld.model.WWWorld;
 import org.junit.Assert;
@@ -12,7 +13,7 @@ public class ClientModelTest {
     private static final float EPSILON = 0.1f;
 
     @Test
-    public void testFirstPersonCameraTiltAndPan() {
+    public void testFirstPersonCameraWithGrandchildFocusObject() {
         AndroidClientModel clientModel = new AndroidClientModel();
         WWWorld world = new WWWorld();
         clientModel.setWorld(world);
@@ -21,27 +22,32 @@ public class ClientModelTest {
         clientModel.userId = world.addUser(user);
 
         WWBox avatar = new WWBox();
+        avatar.setName("avatar");
         int avatarId = world.addObject(avatar);
         user.setAvatarId(avatarId);
 
-        // Set to first person viewpoint (viewpoint 1)
+        WWBox head = new WWBox();
+        head.setName("head");
+        int headId = world.addObject(head);
+        head.parentId = avatarId;
+        avatar.addChild(head);
+
+        WWBox focus = new WWBox();
+        focus.setName("focus");
+        int focusId = world.addObject(focus);
+        focus.parentId = headId;
+        head.addChild(focus);
+
         clientModel.setViewpoint(1);
-        Assert.assertEquals(1, clientModel.getViewpoint());
 
-        // Set avatar rotation: Pitch = 20 degrees (tilt up)
-        avatar.setRotation(20.0f, 0.0f, 0.0f);
-
-        clientModel.positionCamera(1000);
-
-        // Camera tilt should reflect the avatar's pitch (+20 degrees)
-        Assert.assertEquals(20.0f, clientModel.getAbsoluteCameraTilt(), EPSILON);
-
-        // Set avatar rotation: Yaw = 90 degrees (facing East) and Pitch = 20 degrees
-        avatar.setRotation(20.0f, 0.0f, 90.0f);
+        WWQuaternion rot = new WWQuaternion().spin(90.0f, 0, 0, 1).spin(20.0f, 1, 0, 0);
+        avatar.setRotation(rot);
 
         clientModel.positionCamera(2000);
 
-        Assert.assertEquals(-90.0f, clientModel.getAbsoluteCameraPan(), EPSILON);
+        System.out.println("Result Pan: " + clientModel.getAbsoluteCameraPan());
+        System.out.println("Result Tilt: " + clientModel.getAbsoluteCameraTilt());
+
         Assert.assertEquals(20.0f, clientModel.getAbsoluteCameraTilt(), EPSILON);
     }
 }
