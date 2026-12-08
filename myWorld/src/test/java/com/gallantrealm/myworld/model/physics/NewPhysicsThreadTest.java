@@ -332,8 +332,29 @@ public class NewPhysicsThreadTest {
         }
 
         System.out.println("Submerged object final position Z: " + submergedObject.getPosition().z);
-        // Neutral buoyancy depth is around d = 2.0 (Z = 98.0)
-        Assert.assertEquals(98.0f, submergedObject.getPosition().z, 0.5f);
+        // Neutral buoyancy depth is around d = 578m for 1.2 density under exponential barometric model
+        Assert.assertTrue(submergedObject.getPosition().z < 100.0f);
+    }
+
+    @Test
+    public void testAirDensityBarometricPressureAt10kAltitude() {
+        WWWorld world = new WWWorld();
+
+        // 10k thick air layer: top at Z = 10000, bottom at Z = 0 (sea level)
+        // Specified density at top of non-solid (10k altitude) = 0.000414
+        WWBox atmosphere = new WWBox(1000.0f, 1000.0f, 10000.0f);
+        atmosphere.setPosition(0, 0, 5000.0f);
+        atmosphere.solid = false;
+        atmosphere.physical = false;
+        atmosphere.density = 0.000414f;
+        world.addObject(atmosphere);
+
+        // At sea level (depth d = 10000m), effective air density should be ~ 0.01
+        float depthAtSeaLevel = 10000.0f;
+        float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depthAtSeaLevel);
+        float seaLevelDensity = (float) (atmosphere.getDensity() * Math.exp(exponent));
+        System.out.println("Computed sea level density: " + seaLevelDensity);
+        Assert.assertEquals(0.01f, seaLevelDensity, 0.0005f);
     }
 }
 

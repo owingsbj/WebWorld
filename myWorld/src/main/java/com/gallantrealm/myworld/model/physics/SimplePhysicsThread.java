@@ -208,7 +208,7 @@ public class SimplePhysicsThread extends PhysicsThread {
 								else {
 
 									// buoyancy (Archimedes' principle: buoyant force equals weight of displaced fluid)
-									// fluid density increases with depth to simulate hydrostatic pressure due to gravity
+									// fluid density increases exponentially with depth (barometric pressure law under gravity)
 									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
 										float objTop = position.z + object.size.z / 2.0f;
 										float objBottom = position.z - object.size.z / 2.0f;
@@ -222,7 +222,8 @@ public class SimplePhysicsThread extends PhysicsThread {
 										if (submergedHeight > 0.0f) {
 											float subMid = (subTop + subBottom) / 2.0f;
 											float depth = Math.max(0.0f, liquidTop - subMid);
-											float effectiveLiquidDensity = object2.getDensity() * (1.0f + 0.01f * world.getGravity() * depth);
+											float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depth);
+											float effectiveLiquidDensity = (float) (object2.getDensity() * Math.exp(exponent));
 
 											float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
 											float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity / object.getDensity()) * submergedFraction;
