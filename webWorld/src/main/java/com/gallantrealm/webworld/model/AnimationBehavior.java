@@ -2,6 +2,7 @@ package com.gallantrealm.webworld.model;
 
 import java.util.HashMap;
 import com.gallantrealm.myworld.FastMath;
+import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.model.WWAnimation;
 import com.gallantrealm.myworld.model.WWObject;
 import com.gallantrealm.myworld.model.WWQuaternion;
@@ -20,6 +21,9 @@ public class AnimationBehavior extends Behavior {
 	transient boolean stepped;
 	transient float lastStrokeSine;
 	transient boolean stroked;
+
+	HashMap<String, WWVector> smoothedPositions = new HashMap<String, WWVector>();
+	HashMap<String, WWQuaternion> smoothedRotations = new HashMap<String, WWQuaternion>();
 
 	// SmoothValues provides a place to remember the last animation size so it can be smoothed when switching
 	// animations.
@@ -95,6 +99,17 @@ public class AnimationBehavior extends Behavior {
 					position.y += 0.1f * object.size.y * FastMath.sin(2.0f * FastMath.PI * animationTime) * range;
 				}
 			} else if (type.equals("falling")) {
+			}
+			if (object.getName() != null) {
+				WWVector smoothedPosition = smoothedPositions.get(object.getName());
+				if (smoothedPosition == null) {
+					smoothedPosition = new WWVector();
+					smoothedPositions.put(object.getName(), smoothedPosition);
+				}
+				position.subtract(object.getPosition());
+				smoothedPosition.average(position, 15.0f / ClientModel.getClientModel().getFrameRate());
+				smoothedPosition.copyInto(position);
+				position.add(object.getPosition());
 			}
 		}
 	}
@@ -248,56 +263,17 @@ public class AnimationBehavior extends Behavior {
 					rotation.spin(15 * FastMath.abs(range), 0, 1, 0);
 				}
 			}
+			if (object.getName() != null) {
+				WWQuaternion smoothedRotation = smoothedRotations.get(object.getName());
+				if (smoothedRotation == null) {
+					smoothedRotation = new WWQuaternion();
+					smoothedRotations.put(object.getName(), smoothedRotation);
+				}
+				smoothedRotation.nlerp(rotation, 5.0f / ClientModel.getClientModel().getFrameRate());
+				smoothedRotation.copyInto(rotation);
+			}
 		}
 
-		// Disabling smooth animation. It worked nicely at high refresh rates but once
-		// the rate was too slow to cover a swim stroke it begins to mess up
-		/*
-		if (object.getName() != null) {
-			if (smoothAnimation == null) {
-				smoothAnimation = new HashMap<String, SmoothValues>();
-			}
-			SmoothValues smoothValues = smoothAnimation.get(object.getName());
-			if (smoothValues == null) {
-				smoothValues = new SmoothValues();
-				smoothAnimation.put(object.getName(), smoothValues);
-				smoothValues.rotationX = rotation.getRoll();
-				smoothValues.rotationY = rotation.getPitch();
-				smoothValues.rotationZ = rotation.getYaw();
-			} else {
-				rotation.getRoll() = (rotation.getRoll() + 360) % 360;
-				if (FastMath.abs(smoothValues.rotationX - rotation.getRoll()) > 180) {
-					if (rotation.getRoll() > smoothValues.rotationX) {
-						smoothValues.rotationX += 360;
-					} else {
-						smoothValues.rotationX -= 360;
-					}
-				}
-				rotation.getPitch() = (rotation.getPitch() + 360) % 360;
-				if (FastMath.abs(smoothValues.rotationY - rotation.getPitch()) > 180) {
-					if (rotation.getPitch() > smoothValues.rotationY) {
-						smoothValues.rotationY += 360;
-					} else {
-						smoothValues.rotationY -= 360;
-					}
-				}
-				rotation.getYaw() = (rotation.getYaw() + 360) % 360;
-				if (FastMath.abs(smoothValues.rotationZ - rotation.getYaw()) > 180) {
-					if (rotation.getYaw() > smoothValues.rotationZ) {
-						smoothValues.rotationZ += 360;
-					} else {
-						smoothValues.rotationZ -= 360;
-					}
-				}
-				smoothValues.rotationX = (0.1f * rotation.getRoll() + 0.9f * smoothValues.rotationX);
-				smoothValues.rotationY = (0.1f * rotation.getPitch() + 0.9f * smoothValues.rotationY);
-				smoothValues.rotationZ = (0.1f * rotation.getYaw() + 0.9f * smoothValues.rotationZ);
-				rotation.getRoll() = smoothValues.rotationX;
-				rotation.getPitch() = smoothValues.rotationY;
-				rotation.getYaw() = smoothValues.rotationZ;
-			}
-		}
-		 */
 	}
 
 }
