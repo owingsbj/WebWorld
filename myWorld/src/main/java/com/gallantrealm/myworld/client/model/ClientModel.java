@@ -133,7 +133,7 @@ public abstract class ClientModel {
 
 	// General settings for camera perspectives
 	public float initiallyFacingDistance = 6;
-	public float behindDistance = 2;
+	public float behindDistance = 3;
 	public float behindTilt = 5;
 	public float birdsEyeHeight = 10;
 	public float wayBehindDistance = 10;
