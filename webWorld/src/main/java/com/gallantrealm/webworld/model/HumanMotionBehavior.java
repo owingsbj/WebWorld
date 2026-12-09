@@ -61,28 +61,31 @@ public final class HumanMotionBehavior extends AnimationBehavior {
 		return false;
 	}
 
+	private float smoothVelocityForward;
+
 	@Override
 	public boolean timerEvent(WWObject object) {
 		float velocityForward = -object.getVelocity().clone().antirotate(object.getRotation()).y;
+		smoothVelocityForward = 0.25f * velocityForward + 0.75f * smoothVelocityForward;
 		if (lastSlidOnSolid > world.getWorldTime() - 500) {
-			if (FastMath.abs(velocityForward) < 0.25) {
+			if (FastMath.abs(smoothVelocityForward) < 0.01) {
 				stop();
-			} else if (FastMath.abs(velocityForward) <= 2.75) {
-				start("walking", velocityForward, velocityForward / 2);
+			} else if (FastMath.abs(smoothVelocityForward) <= 1.0f) {
+				start("walking", smoothVelocityForward, smoothVelocityForward);
 			} else {
-				start("running", velocityForward, 1);
+				start("running", smoothVelocityForward, 1);
 			}
 			if (stepped && lastSlidOnObject.getImpactSound() != null) {
-				object.playSound(lastSlidOnObject.getImpactSound(), 0.05f * FastMath.abs(velocityForward));
+				object.playSound(lastSlidOnObject.getImpactSound(), 0.05f * FastMath.abs(smoothVelocityForward));
 				stepped = false;
 			}
 		} else if (lastSlidThruLiquid > world.getWorldTime() - 500) {
-			if (Math.abs(velocityForward) < 0.25) {
+			if (Math.abs(smoothVelocityForward) < 0.25) {
 				start("treading", 1, 1);
 			} else {
-				start("swimming", velocityForward, velocityForward / 2);
+				start("swimming", smoothVelocityForward, smoothVelocityForward / 2);
 				if (stroked && lastSlidOnObject.getImpactSound() != null) {
-					object.playSound(lastSlidOnObject.getImpactSound(), 0.05f * FastMath.abs(velocityForward));
+					object.playSound(lastSlidOnObject.getImpactSound(), 0.05f * FastMath.abs(smoothVelocityForward));
 					stroked = false;
 				}
 			}
@@ -94,13 +97,13 @@ public final class HumanMotionBehavior extends AnimationBehavior {
 		if (head != null) {
 			float turningForce = object.getTorqueVelocity().clone().antirotate(object.getRotation()).z;
 			WWQuaternion headRotation = head.getRotation();
-			if (velocityForward > 0.1) { // positive means moving backwards
+			if (smoothVelocityForward > 0.1) { // positive means moving backwards
 				head.setRotation(headRotation.getPitch(), headRotation.getRoll(), -FastMath.range(turningForce / 2, -45, 45));
 			} else {
 				head.setRotation(headRotation.getPitch(), headRotation.getRoll(), FastMath.range(turningForce / 2, -45, 45));
 			}
 		}
-		setTimer(50); // to repeat
+		setTimer(100); // to repeat
 		return false;
 	}
 
