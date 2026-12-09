@@ -269,7 +269,7 @@ public class AnimationBehavior extends Behavior {
 					smoothedRotation = new WWQuaternion();
 					smoothedRotations.put(object.getName(), smoothedRotation);
 				}
-				smoothedRotation.nlerp(rotation, 5.0f / ClientModel.getClientModel().getFrameRate());
+				smoothedRotation.nlerp(rotation, 15.0f / ClientModel.getClientModel().getFrameRate());
 				smoothedRotation.copyInto(rotation);
 			}
 		}
