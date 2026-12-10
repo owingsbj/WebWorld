@@ -34,4 +34,22 @@ public class WWCylinderTest {
         cyl.getPenetration(point, position, rotation, 0L, tempPoint, penetration);
         Assert.assertTrue(penetration.isZero());
     }
+
+    @Test
+    public void testEdgePointsLieOnCylinderSurface() {
+        WWCylinder cyl = new WWCylinder(2.0f, 4.0f, 6.0f);
+        WWVector[] edgePoints = cyl.getEdgePoints();
+        Assert.assertEquals(26, edgePoints.length);
+
+        float sx2 = cyl.size.x / 2.0f;
+        float sy2 = cyl.size.y / 2.0f;
+        float sz2 = cyl.size.z / 2.0f;
+        for (WWVector p : edgePoints) {
+            float radialSq = (p.x / sx2) * (p.x / sx2) + (p.y / sy2) * (p.y / sy2);
+            float absZNorm = Math.abs(p.z / sz2);
+            boolean onSide = Math.abs(radialSq - 1.0f) < 1e-3f && absZNorm <= 1.0f + 1e-3f;
+            boolean onCap = radialSq <= 1.0f + 1e-3f && Math.abs(absZNorm - 1.0f) < 1e-3f;
+            Assert.assertTrue("Edge point not on cylinder surface: " + p, onSide || onCap);
+        }
+    }
 }

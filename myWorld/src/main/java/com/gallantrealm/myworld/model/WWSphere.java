@@ -33,13 +33,15 @@ public class WWSphere extends WWSimpleShape {
 			float sx2 = size.x / 2.0f;
 			float sy2 = size.y / 2.0f;
 			float sz2 = size.z / 2.0f;
+			float invSqrt3 = 0.57735027f; // 1 / sqrt(3)
+			float invSqrt2 = 0.70710678f; // 1 / sqrt(2)
 			edgePoints = new WWVector[] {
 					// - six center side points, starting with base, then front (for speed)
 					new WWVector(0, 0, -sz2), new WWVector(0, -sy2, 0), new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, 0, sz2),
 					// - eight corners
-					new WWVector(0.5f * sx2, 0.5f * sy2, 0.5f * sz2), new WWVector(-0.5f * sx2, 0.5f * sy2, 0.5f * sz2), new WWVector(0.5f * sx2, -0.5f * sy2, 0.5f * sz2), new WWVector(-0.5f * sx2, -0.5f * sy2, 0.5f * sz2), new WWVector(0.5f * sx2, 0.5f * sy2, -0.5f * sz2), new WWVector(-0.5f * sx2, 0.5f * sy2, -0.5f * sz2), new WWVector(0.5f * sx2, -0.5f * sy2, -0.5f * sz2), new WWVector(-0.5f * sx2, -0.5f * sy2, -0.5f * sz2),
+					new WWVector(invSqrt3 * sx2, invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(invSqrt3 * sx2, -invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, -invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(invSqrt3 * sx2, invSqrt3 * sy2, -invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, invSqrt3 * sy2, -invSqrt3 * sz2), new WWVector(invSqrt3 * sx2, -invSqrt3 * sy2, -invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, -invSqrt3 * sy2, -invSqrt3 * sz2),
 					// - twelve half edge points
-					new WWVector(0.7f * sx2, 0.7f * sy2, 0), new WWVector(-0.7f * sx2, 0.7f * sy2, 0), new WWVector(0.7f * sx2, -0.7f * sy2, 0), new WWVector(-0.7f * sx2, -0.7f * sy2, 0), new WWVector(0.7f * sx2, 0, 0.7f * sz2), new WWVector(-0.7f * sx2, 0, 0.7f * sz2), new WWVector(0.7f * sx2, 0, -0.7f * sz2), new WWVector(-0.7f * sx2, 0, -0.7f * sz2), new WWVector(0, 0.7f * sy2, 0.7f * sz2), new WWVector(0, -0.7f * sy2, 0.7f * sz2), new WWVector(0, 0.7f * sy2, -0.7f * sz2), new WWVector(0, -0.7f * sy2, -0.7f * sz2) };
+					new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, 0, invSqrt2 * sz2), new WWVector(-invSqrt2 * sx2, 0, invSqrt2 * sz2), new WWVector(invSqrt2 * sx2, 0, -invSqrt2 * sz2), new WWVector(-invSqrt2 * sx2, 0, -invSqrt2 * sz2), new WWVector(0, invSqrt2 * sy2, invSqrt2 * sz2), new WWVector(0, -invSqrt2 * sy2, invSqrt2 * sz2), new WWVector(0, invSqrt2 * sy2, -invSqrt2 * sz2), new WWVector(0, -invSqrt2 * sy2, -invSqrt2 * sz2) };
 		}
 		return edgePoints;
 	}

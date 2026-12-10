@@ -27,17 +27,23 @@ public class WWTorus extends WWSimpleShape {
 	@Override
 	protected WWVector[] getEdgePoints() {
 		if (edgePoints == null) {
-			// TODO this is copied from cylinder. tune for torus
 			float sx2 = size.x / 2.0f;
 			float sy2 = size.y / 2.0f;
 			float sz2 = size.z / 2.0f;
-			edgePoints = new WWVector[] {
-					// - six center side points
-					new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, -sy2, 0), new WWVector(0, 0, sz2), new WWVector(0, 0, -sz2),
-					// - eight corners
-					new WWVector(0.7f * sx2, 0.7f * sy2, sz2), new WWVector(-0.7f * sx2, 0.7f * sy2, sz2), new WWVector(0.7f * sx2, -0.7f * sy2, sz2), new WWVector(-0.7f * sx2, -0.7f * sy2, sz2), new WWVector(0.7f * sx2, 0.7f * sy2, -sz2), new WWVector(-0.7f * sx2, 0.7f * sy2, -sz2), new WWVector(0.7f * sx2, -0.7f * sy2, -sz2), new WWVector(-0.7f * sx2, -0.7f * sy2, -sz2),
-					// - twelve half edge points
-					new WWVector(0.7f * sx2, 0.7f * sy2, 0), new WWVector(-0.7f * sx2, 0.7f * sy2, 0), new WWVector(0.7f * sx2, -0.7f * sy2, 0), new WWVector(-0.7f * sx2, -0.7f * sy2, 0), new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(sx2, 0, -sz2), new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2) };
+			edgePoints = new WWVector[64];
+			for (int i = 0; i < 8; i++) {
+				double theta = i * (2.0 * Math.PI / 8.0);
+				float cosTheta = (float) Math.cos(theta);
+				float sinTheta = (float) Math.sin(theta);
+				for (int j = 0; j < 8; j++) {
+					double phi = j * (2.0 * Math.PI / 8.0);
+					float ringRadius = 0.75f + 0.375f * (float) Math.cos(phi);
+					float x = sx2 * ringRadius * cosTheta;
+					float y = sy2 * ringRadius * sinTheta;
+					float z = sz2 * (float) Math.sin(phi);
+					edgePoints[i * 8 + j] = new WWVector(x, y, z);
+				}
+			}
 		}
 		return edgePoints;
 	}

@@ -36,4 +36,21 @@ public class WWSphereTest {
         sphere.getPenetration(point, position, rotation, 0L, tempPoint, penetration);
         Assert.assertTrue(penetration.isZero());
     }
+
+    @Test
+    public void testEdgePointsLieOnEllipsoidSurface() {
+        WWSphere sphere = new WWSphere(2.0f, 4.0f, 6.0f);
+        WWVector[] edgePoints = sphere.getEdgePoints();
+        Assert.assertEquals(26, edgePoints.length);
+
+        float sx2 = sphere.size.x / 2.0f;
+        float sy2 = sphere.size.y / 2.0f;
+        float sz2 = sphere.size.z / 2.0f;
+        for (WWVector p : edgePoints) {
+            float normalizedRadiusSq = (p.x / sx2) * (p.x / sx2)
+                    + (p.y / sy2) * (p.y / sy2)
+                    + (p.z / sz2) * (p.z / sz2);
+            Assert.assertEquals(1.0f, normalizedRadiusSq, EPSILON);
+        }
+    }
 }
