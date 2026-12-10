@@ -74,6 +74,11 @@ public class NewPhysicsThread extends PhysicsThread {
 	private final WWVector tangentialForce = new WWVector();
 	private final WWVector frictionVForce = new WWVector();
 	private final WWVector frictionAForce = new WWVector();
+	private final WWVector w1Rad = new WWVector();
+	private final WWVector w2Rad = new WWVector();
+	private final WWVector v2Contact = new WWVector();
+	private final WWVector tempCross = new WWVector();
+	private final WWVector tempInvInertia = new WWVector();
 
 	int slideStyle;
 
@@ -333,11 +338,34 @@ public class NewPhysicsThread extends PhysicsThread {
 											totalForce.add(repelForce);
 
 										} else if (slideStyle == 2) { // most recent (best?)
-											// 1. Cancel velocity into the surface
-											float velIntoSurface = velocity.dot(unitOverlapVector);
-											if (velIntoSurface > 0) {
-												tempPoint.set(unitOverlapVector).scale(-velIntoSurface);
-												velocity.add(tempPoint);
+
+											// 1. Cancel contact-point velocity (v_cm + w x r) into the surface
+											// using single-point normal impulse so spinning/tilted corners are
+											// braked and generate restoring torque even when elasticity == 0.
+											r1.set(overlapPoint).subtract(originalPosition);
+											r2.set(overlapPoint).subtract(position2);
+											float invDeg = 1.0f / FastMath.TODEGREES;
+											w1Rad.set(angularVelocity).scale(invDeg);
+											w2Rad.set(object2.getAngularVelocity()).scale(invDeg);
+											obj2SpinVel.set(w2Rad).cross(r2);
+											v2Contact.set(object2.getVelocity()).add(obj2SpinVel);
+											float vCmN = (velocity.x - v2Contact.x) * unitOverlapVector.x
+													+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+													+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+											tempCross.set(r1).cross(unitOverlapVector);
+											float vContactN = vCmN + w1Rad.dot(tempCross);
+											if (vContactN > 0.0f) {
+												applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+												float rotTerm = tempCross.dot(tempInvInertia);
+												float dj = vContactN / (1.0f + rotTerm);
+												velocity.x -= dj * unitOverlapVector.x;
+												velocity.y -= dj * unitOverlapVector.y;
+												velocity.z -= dj * unitOverlapVector.z;
+												if (rotTerm > 0.0f) {
+													angularVelocity.x -= dj * tempInvInertia.x * FastMath.TODEGREES;
+													angularVelocity.y -= dj * tempInvInertia.y * FastMath.TODEGREES;
+													angularVelocity.z -= dj * tempInvInertia.z * FastMath.TODEGREES;
+												}
 											}
 
 											// 2. Cancel force (gravity, thrust) into the surface (Normal Force)
@@ -654,5 +682,28 @@ public class NewPhysicsThread extends PhysicsThread {
 			angularVel.z = 0.0f;
 		}
 		WWObject.rotate(angularVel, rot);
+	}
+
+	/**
+	 * Applies the world-space inverse principal inertia tensor (per unit mass) of object to vec, writing to out.
+	 * Uses the generic bounding dimensions of the object rotated by its orientation, with zero inverse inertia
+	 * along locked rotational freedom axes.
+	 */
+	private void applyInverseInertia(WWVector vec, WWObject object, WWQuaternion rot, WWVector out) {
+		out.set(vec);
+		if (out.isZero()) {
+			return;
+		}
+		rot.antirotateVector(out);
+		float sx2 = object.size.x * object.size.x;
+		float sy2 = object.size.y * object.size.y;
+		float sz2 = object.size.z * object.size.z;
+		float kx = Math.max((sy2 + sz2) / 12.0f, 0.0001f);
+		float ky = Math.max((sx2 + sz2) / 12.0f, 0.0001f);
+		float kz = Math.max((sx2 + sy2) / 12.0f, 0.0001f);
+		out.x = object.freedomRotateX ? (out.x / kx) : 0.0f;
+		out.y = object.freedomRotateY ? (out.y / ky) : 0.0f;
+		out.z = object.freedomRotateZ ? (out.z / kz) : 0.0f;
+		rot.rotateVector(out);
 	}
 }
