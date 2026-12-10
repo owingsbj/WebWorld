@@ -124,8 +124,9 @@ public class NewPhysicsThread extends PhysicsThread {
 		for (int i = 0; i <= lastObjectIndex; i++) {
 			WWObject object = objects[i];
 
-			// For physical objects, determine forces upon the object. This done by summing
-			// up all forces on the object, ignoring those where freedom is restricted.
+			// For physical objects, determine forces upon the object by summing up all forces.
+			// Freedom restrictions are applied after all forces have been applied, right before
+			// updating the object's position, rotation, velocity, and angular velocity.
 			// Only examine physical objects that are also solid. Non-solid (liquid, gas)
 			// objects are not influenced by other objects (but do influence other objects
 			// by being tested in the inner loop below).
@@ -265,33 +266,16 @@ public class NewPhysicsThread extends PhysicsThread {
 									adjustVector.set(overlapVector).scale(ratio1);
 									
 									// Adjust object1
-									if (!object.freedomMoveX || !object.freedomMoveY || !object.freedomMoveZ) {
-										WWObject.antiRotate(position, rotation);
-										WWObject.antiRotate(adjustVector, rotation);
-										if (object.freedomMoveX) position.x -= adjustVector.x;
-										if (object.freedomMoveY) position.y -= adjustVector.y;
-										if (object.freedomMoveZ) position.z -= adjustVector.z;
-										WWObject.rotate(position, rotation);
-										WWObject.rotate(adjustVector, rotation);
-									} else {
-										position.subtract(adjustVector);
-									}
+									position.subtract(adjustVector);
 
 									// Adjust object2 immediately so they fully separate
 									if (object2.physical && ratio2 > 0) {
 										tempPoint.set(overlapVector).scale(ratio2);
-										if (!object2.freedomMoveX || !object2.freedomMoveY || !object2.freedomMoveZ) {
-											WWObject.antiRotate(position2, rotation2);
-											WWObject.antiRotate(tempPoint, rotation2);
-											if (object2.freedomMoveX) position2.x += tempPoint.x;
-											if (object2.freedomMoveY) position2.y += tempPoint.y;
-											if (object2.freedomMoveZ) position2.z += tempPoint.z;
-											WWObject.rotate(position2, rotation2);
-											WWObject.rotate(tempPoint, rotation2);
-										} else {
+										applyMovementFreedom(tempPoint, object2, rotation2);
+										if (!tempPoint.isZero()) {
 											position2.add(tempPoint);
+											object2.setOrientation(position2, rotation2, null, null, worldTime);
 										}
-										object2.setOrientation(position2, rotation2, null, null, worldTime);
 									}
 								}
 
@@ -396,7 +380,7 @@ public class NewPhysicsThread extends PhysicsThread {
 								else if (object.solid && !object2.solid) {
 									// buoyancy on object1 (Archimedes' principle: buoyant force equals weight of displaced fluid)
 									// fluid density increases exponentially with depth (barometric pressure law under gravity)
-									if (object.isFreedomMoveZ() && object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
+									if (object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
 										float objTop = position.z + object.size.z / 2.0f;
 										float objBottom = position.z - object.size.z / 2.0f;
 										float liquidTop = position2.z + object2.size.z / 2.0f;
@@ -502,39 +486,24 @@ public class NewPhysicsThread extends PhysicsThread {
 					} // if object != object2
 				} // for object2
 
-				// Apply forces to object's velocity
+				// Apply forces to object's velocity and angular velocity
 				velocity.x += totalForce.x * deltaTime;
 				velocity.y += totalForce.y * deltaTime;
 				velocity.z += totalForce.z * deltaTime;
-
-				// Limit velocity according to freedom
-				if (!object.freedomMoveX || !object.freedomMoveY || !object.freedomMoveZ) {
-					WWObject.antiRotate(velocity, rotation);
-					if (!object.freedomMoveX) {
-						velocity.x = 0.0f;
-					}
-					if (!object.freedomMoveY) {
-						velocity.y = 0.0f;
-					}
-					if (!object.freedomMoveZ) {
-						velocity.z = 0.0f;
-					}
-					WWObject.rotate(velocity, rotation);
-				}
 
 				angularVelocity.x += totalTorque.x * deltaTime;
 				angularVelocity.y += totalTorque.y * deltaTime;
 				angularVelocity.z += totalTorque.z * deltaTime;
 
-				if (!object.freedomRotateX) {
-					angularVelocity.x = 0;
+				// Apply movement and rotation freedom restrictions after all forces have been applied,
+				// right before updating the object's position, rotation, velocity, and angular velocity.
+				if (!object.freedomMoveX || !object.freedomMoveY || !object.freedomMoveZ) {
+					tempPoint.set(position).subtract(originalPosition);
+					applyMovementFreedom(tempPoint, object, rotation);
+					position.set(originalPosition).add(tempPoint);
+					applyMovementFreedom(velocity, object, rotation);
 				}
-				if (!object.freedomRotateY) {
-					angularVelocity.y = 0;
-				}
-				if (!object.freedomRotateZ) {
-					angularVelocity.z = 0;
-				}
+				applyRotationFreedom(angularVelocity, object, rotation);
 
 				// Update the position, rotation, velocity and angular velocity values on the object if any have changed due to
 				// physical interaction with another object, but only if the object has not been moved by some other thread
@@ -631,5 +600,59 @@ public class NewPhysicsThread extends PhysicsThread {
 			}
 		}
 
+	}
+
+	/**
+	 * Restricts a world-space displacement or linear velocity vector according to the object's local movement freedoms.
+	 */
+	private void applyMovementFreedom(WWVector vec, WWObject object, WWQuaternion rot) {
+		if (object.freedomMoveX && object.freedomMoveY && object.freedomMoveZ) {
+			return;
+		}
+		if (!object.freedomMoveX && !object.freedomMoveY && !object.freedomMoveZ) {
+			vec.zero();
+			return;
+		}
+		if (vec.isZero()) {
+			return;
+		}
+		WWObject.antiRotate(vec, rot);
+		if (!object.freedomMoveX) {
+			vec.x = 0.0f;
+		}
+		if (!object.freedomMoveY) {
+			vec.y = 0.0f;
+		}
+		if (!object.freedomMoveZ) {
+			vec.z = 0.0f;
+		}
+		WWObject.rotate(vec, rot);
+	}
+
+	/**
+	 * Restricts a world-space angular velocity vector according to the object's local rotational freedoms.
+	 */
+	private void applyRotationFreedom(WWVector angularVel, WWObject object, WWQuaternion rot) {
+		if (object.freedomRotateX && object.freedomRotateY && object.freedomRotateZ) {
+			return;
+		}
+		if (!object.freedomRotateX && !object.freedomRotateY && !object.freedomRotateZ) {
+			angularVel.zero();
+			return;
+		}
+		if (angularVel.isZero()) {
+			return;
+		}
+		WWObject.antiRotate(angularVel, rot);
+		if (!object.freedomRotateX) {
+			angularVel.x = 0.0f;
+		}
+		if (!object.freedomRotateY) {
+			angularVel.y = 0.0f;
+		}
+		if (!object.freedomRotateZ) {
+			angularVel.z = 0.0f;
+		}
+		WWObject.rotate(angularVel, rot);
 	}
 }
