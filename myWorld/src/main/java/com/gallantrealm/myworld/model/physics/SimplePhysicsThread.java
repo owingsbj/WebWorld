@@ -55,7 +55,7 @@ public class SimplePhysicsThread extends PhysicsThread {
 	private final WWVector rotatedThrust = new WWVector();
 	private final WWVector rotatedThrustVelocity = new WWVector();
 
-	public SimplePhysicsThread(WWWorld world, int iterationTime, int slideStyle) {
+	public SimplePhysicsThread(WWWorld world, int iterationTime) {
 		super(world, iterationTime);
 	}
 

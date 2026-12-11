@@ -81,9 +81,6 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final WWVector unitOverlapVector = new WWVector();
 	private final WWVector adjustVector = new WWVector();
 	private final WWVector relativeVelocity = new WWVector();
-	private final WWVector antiForceVector = new WWVector();
-	private final WWVector unitVelocity = new WWVector();
-	private final WWVector combinedVector = new WWVector();
 	private final WWVector repelForce = new WWVector();
 
 	private final WWVector r1 = new WWVector();
@@ -134,11 +131,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final float[] pgsTarget = new float[4];
 	private final float[] pgsAcc = new float[4];
 
-	int slideStyle;
-
-	public NeonPhysicsThread(WWWorld world, int iterationTime, int slideStyle) {
+	public NeonPhysicsThread(WWWorld world, int iterationTime) {
 		super(world, iterationTime);
-		this.slideStyle = slideStyle;
 	}
 
 	static class QueuedUpdate {
@@ -407,19 +401,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 								// --- APPLY PHYSICS BASED ON SOLID STATE ---
 								// 1. Solid vs Solid
 								if (object.solid && object2.solid) {
-									if (slideStyle == 0 && FastMath.avg(object.elasticity, object2.elasticity) <= 0.0) {
-										antiForceVector.set(unitOverlapVector).scale(0.99f).scale(-totalForce.length());
-										totalForce.add(antiForceVector);
-										velocity.scale(1.0f, 1.0f, 1.0f - Math.abs(unitOverlapVector.z));
-									} else if (slideStyle == 1 && FastMath.avg(object.elasticity, object2.elasticity) <= 0.0) {
-										unitVelocity.set(velocity).normalize();
-										combinedVector.set(unitVelocity).add(unitOverlapVector);
-										float repelMag = 1.0f - combinedVector.length();
-										repelForce.set(unitOverlapVector).scale(velocity.length() / deltaTime * repelMag);
-										totalForce.add(repelForce);
-									} else {
-										resolveSolidContact(object, object2, worldTime, deltaTime, cachedRayDepth);
-									}
+									resolveSolidContact(object, object2, worldTime, deltaTime, cachedRayDepth);
 								}
 								// 2. Object1 Solid vs Object2 Liquid/Gas
 								else if (object.solid && !object2.solid) {

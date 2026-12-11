@@ -34,7 +34,7 @@ public class NeonPhysicsThreadTest {
         cyl.setAngularVelocity(new WWVector(0, 0, 100.0f));
         world.addObject(cyl);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angularVel = new WWVector();
@@ -63,7 +63,7 @@ public class NeonPhysicsThreadTest {
         cyl.setAngularVelocity(new WWVector(100.0f, 0, 0));
         world.addObject(cyl);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angularVel = new WWVector();
@@ -93,7 +93,7 @@ public class NeonPhysicsThreadTest {
         sphere.friction = 0.9f;
         world.addObject(sphere);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angularVel = new WWVector();
@@ -121,7 +121,7 @@ public class NeonPhysicsThreadTest {
         block.friction = 0.9f;
         world.addObject(block);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 20; i++) {
             thread.performIteration(50);
         }
@@ -180,7 +180,7 @@ public class NeonPhysicsThreadTest {
         avatar.setThrust(new WWVector(-25.0f, 0.0f, 0));
         world.addObject(avatar);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100);
 
         for (int i = 0; i < 100; i++) {
             thread.updateDynamicProperties(100);
@@ -205,7 +205,7 @@ public class NeonPhysicsThreadTest {
         box.setTorqueVelocity(new WWVector(0, 0, 10.0f));
         world.addObject(box);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100);
         thread.performIteration(100);
 
         System.out.println("Angular velocity after physics iteration: " + box.getAngularVelocity());
@@ -243,7 +243,7 @@ public class NeonPhysicsThreadTest {
         avatar.friction = 0.5f;
         world.addObject(avatar);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 200; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -288,7 +288,7 @@ public class NeonPhysicsThreadTest {
         heavyAvatar.friction = 0.8f;
         world.addObject(heavyAvatar);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 500; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -325,7 +325,7 @@ public class NeonPhysicsThreadTest {
         submergedObject.friction = 0.8f;
         world.addObject(submergedObject);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 500; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -377,7 +377,7 @@ public class NeonPhysicsThreadTest {
         sphere.friction = 0.9f;
         world.addObject(sphere);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         // Simulate 2.5 seconds (50 steps of 50ms)
         for (int i = 0; i < 50; i++) {
             thread.updateDynamicProperties(50);
@@ -421,7 +421,7 @@ public class NeonPhysicsThreadTest {
         sphere.elasticity = 0.75f;
         world.addObject(sphere);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 50; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -456,7 +456,7 @@ public class NeonPhysicsThreadTest {
         sphere.friction = 0.9f;
         world.addObject(sphere);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 60; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -496,7 +496,7 @@ public class NeonPhysicsThreadTest {
         world.addObject(box);
 
         WWVector startPos = box.getPosition().clone();
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 60; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -532,7 +532,7 @@ public class NeonPhysicsThreadTest {
         box.friction = 0.9f;
         world.addObject(box);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 80; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -571,7 +571,7 @@ public class NeonPhysicsThreadTest {
         box.friction = 0.1f;
         world.addObject(box);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 40; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -609,7 +609,7 @@ public class NeonPhysicsThreadTest {
         tallBox.friction = 0.9f;
         world.addObject(tallBox);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         float maxAngVel = 0.0f;
         for (int i = 0; i < 60; i++) {
             thread.updateDynamicProperties(50);
@@ -659,7 +659,7 @@ public class NeonPhysicsThreadTest {
         standingCyl.friction = 0.9f;
         world.addObject(standingCyl);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 50; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -693,7 +693,7 @@ public class NeonPhysicsThreadTest {
         ball.setVelocity(new WWVector(5.0f, 0, 0));
         world.addObject(ball);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 60; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -729,7 +729,7 @@ public class NeonPhysicsThreadTest {
         box.setAngularVelocity(new WWVector(0, 120.0f, 0));
         world.addObject(box);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 60; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -765,7 +765,7 @@ public class NeonPhysicsThreadTest {
         ball2.friction = 0.0f;
         world.addObject(ball2);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 10; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -801,7 +801,7 @@ public class NeonPhysicsThreadTest {
         world30.addObject(box30);
 
         WWVector start30 = box30.getPosition().clone();
-        NeonPhysicsThread thread30 = new NeonPhysicsThread(world30, 50, 2);
+        NeonPhysicsThread thread30 = new NeonPhysicsThread(world30, 50);
         for (int i = 0; i < 60; i++) {
             thread30.updateDynamicProperties(50);
             thread30.performIteration(50);
@@ -831,7 +831,7 @@ public class NeonPhysicsThreadTest {
         box50.friction = 1.5f;
         world50.addObject(box50);
 
-        NeonPhysicsThread thread50 = new NeonPhysicsThread(world50, 50, 2);
+        NeonPhysicsThread thread50 = new NeonPhysicsThread(world50, 50);
         float maxAngVel50 = 0.0f;
         for (int i = 0; i < 40; i++) {
             thread50.updateDynamicProperties(50);
@@ -874,7 +874,7 @@ public class NeonPhysicsThreadTest {
         ball.elasticity = 0.8f;
         world.addObject(ball);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 10; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -917,7 +917,7 @@ public class NeonPhysicsThreadTest {
         sideWall.physical = false;
         world.addObject(sideWall);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 5; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -955,7 +955,7 @@ public class NeonPhysicsThreadTest {
         hinge.setTorqueVelocity(new WWVector(40.0f, 40.0f, 40.0f));
         world.addObject(hinge);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angVel = hinge.getAngularVelocity();
@@ -989,7 +989,7 @@ public class NeonPhysicsThreadTest {
         avatar.setTorqueVelocity(new WWVector(0.0f, 0.0f, 30.0f));
         world.addObject(avatar);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 20; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -1036,7 +1036,7 @@ public class NeonPhysicsThreadTest {
         rotated.setFreedomRotateZ(false);
         world.addObject(rotated);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
         for (int i = 0; i < 10; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -1073,7 +1073,7 @@ public class NeonPhysicsThreadTest {
         avatar.setThrustVelocity(new WWVector(0.0f, -5.0f, 0.0f));
         world.addObject(avatar);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
         for (int i = 0; i < 100; i++) {
             thread.updateDynamicProperties(20);
             thread.performIteration(20);
@@ -1120,7 +1120,7 @@ public class NeonPhysicsThreadTest {
         avatar.setThrustVelocity(new WWVector(0.0f, -5.0f, 0.0f));
         world.addObject(avatar);
 
-        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20, 2);
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
         for (int i = 0; i < 100; i++) {
             thread.updateDynamicProperties(20);
             thread.performIteration(20);

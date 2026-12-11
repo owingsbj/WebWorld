@@ -53,9 +53,6 @@ public class NewPhysicsThread extends PhysicsThread {
 	private final WWVector unitOverlapVector = new WWVector();
 	private final WWVector adjustVector = new WWVector();
 	private final WWVector relativeVelocity = new WWVector();
-	private final WWVector antiForceVector = new WWVector();
-	private final WWVector unitVelocity = new WWVector();
-	private final WWVector combinedVector = new WWVector();
 	private final WWVector repelForce = new WWVector();
 	private final WWVector leverArm = new WWVector();
 	private final WWVector impactForce = new WWVector();
@@ -80,11 +77,8 @@ public class NewPhysicsThread extends PhysicsThread {
 	private final WWVector tempCross = new WWVector();
 	private final WWVector tempInvInertia = new WWVector();
 
-	int slideStyle;
-
-	public NewPhysicsThread(WWWorld world, int iterationTime, int slideStyle) {
+	public NewPhysicsThread(WWWorld world, int iterationTime) {
 		super(world, iterationTime);
-		this.slideStyle = slideStyle;
 	}
 
 	static class QueuedUpdate {
@@ -323,58 +317,43 @@ public class NewPhysicsThread extends PhysicsThread {
 											velocity.set(relativeVelocity).add(object2.getVelocity());
 											angularVelocity.scale(elasticity);
 										}
-									} else { 
+									} else {
 										// slide on the object
-										if (slideStyle == 0) { // used in rtr
-											antiForceVector.set(unitOverlapVector).scale(0.99f).scale(-totalForce.length());
-											totalForce.add(antiForceVector);
-											velocity.scale(1.0f, 1.0f, 1.0f - Math.abs(unitOverlapVector.z));
 
-										} else if (slideStyle == 1) { // used in bonkers
-											unitVelocity.set(velocity).normalize();
-											combinedVector.set(unitVelocity).add(unitOverlapVector);
-											float repelMag = 1.0f - combinedVector.length();
-											repelForce.set(unitOverlapVector).scale(velocity.length() / deltaTime * repelMag);
+										// 1. Cancel contact-point velocity (v_cm + w x r) into the surface
+										// using single-point normal impulse so spinning/tilted corners are
+										// braked and generate restoring torque even when elasticity == 0.
+										r1.set(overlapPoint).subtract(originalPosition);
+										r2.set(overlapPoint).subtract(position2);
+										float invDeg = 1.0f / FastMath.TODEGREES;
+										w1Rad.set(angularVelocity).scale(invDeg);
+										w2Rad.set(object2.getAngularVelocity()).scale(invDeg);
+										obj2SpinVel.set(w2Rad).cross(r2);
+										v2Contact.set(object2.getVelocity()).add(obj2SpinVel);
+										float vCmN = (velocity.x - v2Contact.x) * unitOverlapVector.x
+												+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+												+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+										tempCross.set(r1).cross(unitOverlapVector);
+										float vContactN = vCmN + w1Rad.dot(tempCross);
+										if (vContactN > 0.0f) {
+											applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+											float rotTerm = tempCross.dot(tempInvInertia);
+											float dj = vContactN / (1.0f + rotTerm);
+											velocity.x -= dj * unitOverlapVector.x;
+											velocity.y -= dj * unitOverlapVector.y;
+											velocity.z -= dj * unitOverlapVector.z;
+											if (rotTerm > 0.0f) {
+												angularVelocity.x -= dj * tempInvInertia.x * FastMath.TODEGREES;
+												angularVelocity.y -= dj * tempInvInertia.y * FastMath.TODEGREES;
+												angularVelocity.z -= dj * tempInvInertia.z * FastMath.TODEGREES;
+											}
+										}
+
+										// 2. Cancel force (gravity, thrust) into the surface (Normal Force)
+										float forceIntoSurface = totalForce.dot(unitOverlapVector);
+										if (forceIntoSurface > 0) {
+											repelForce.set(unitOverlapVector).scale(-forceIntoSurface);
 											totalForce.add(repelForce);
-
-										} else if (slideStyle == 2) { // most recent (best?)
-
-											// 1. Cancel contact-point velocity (v_cm + w x r) into the surface
-											// using single-point normal impulse so spinning/tilted corners are
-											// braked and generate restoring torque even when elasticity == 0.
-											r1.set(overlapPoint).subtract(originalPosition);
-											r2.set(overlapPoint).subtract(position2);
-											float invDeg = 1.0f / FastMath.TODEGREES;
-											w1Rad.set(angularVelocity).scale(invDeg);
-											w2Rad.set(object2.getAngularVelocity()).scale(invDeg);
-											obj2SpinVel.set(w2Rad).cross(r2);
-											v2Contact.set(object2.getVelocity()).add(obj2SpinVel);
-											float vCmN = (velocity.x - v2Contact.x) * unitOverlapVector.x
-													+ (velocity.y - v2Contact.y) * unitOverlapVector.y
-													+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
-											tempCross.set(r1).cross(unitOverlapVector);
-											float vContactN = vCmN + w1Rad.dot(tempCross);
-											if (vContactN > 0.0f) {
-												applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
-												float rotTerm = tempCross.dot(tempInvInertia);
-												float dj = vContactN / (1.0f + rotTerm);
-												velocity.x -= dj * unitOverlapVector.x;
-												velocity.y -= dj * unitOverlapVector.y;
-												velocity.z -= dj * unitOverlapVector.z;
-												if (rotTerm > 0.0f) {
-													angularVelocity.x -= dj * tempInvInertia.x * FastMath.TODEGREES;
-													angularVelocity.y -= dj * tempInvInertia.y * FastMath.TODEGREES;
-													angularVelocity.z -= dj * tempInvInertia.z * FastMath.TODEGREES;
-												}
-											}
-
-											// 2. Cancel force (gravity, thrust) into the surface (Normal Force)
-											float forceIntoSurface = totalForce.dot(unitOverlapVector);
-											if (forceIntoSurface > 0) {
-												repelForce.set(unitOverlapVector).scale(-forceIntoSurface);
-												totalForce.add(repelForce);
-											}
-											
 										}
 									}
 

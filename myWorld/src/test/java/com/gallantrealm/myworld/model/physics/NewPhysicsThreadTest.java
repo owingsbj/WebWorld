@@ -34,7 +34,7 @@ public class NewPhysicsThreadTest {
         cyl.setAngularVelocity(new WWVector(0, 0, 100.0f));
         world.addObject(cyl);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angularVel = new WWVector();
@@ -63,7 +63,7 @@ public class NewPhysicsThreadTest {
         cyl.setAngularVelocity(new WWVector(100.0f, 0, 0));
         world.addObject(cyl);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angularVel = new WWVector();
@@ -93,7 +93,7 @@ public class NewPhysicsThreadTest {
         sphere.friction = 0.9f;
         world.addObject(sphere);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         thread.performIteration(50);
 
         WWVector angularVel = new WWVector();
@@ -121,7 +121,7 @@ public class NewPhysicsThreadTest {
         block.friction = 0.9f;
         world.addObject(block);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         for (int i = 0; i < 20; i++) {
             thread.performIteration(50);
         }
@@ -180,7 +180,7 @@ public class NewPhysicsThreadTest {
         avatar.setThrust(new WWVector(-25.0f, 0.0f, 0));
         world.addObject(avatar);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 100, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 100);
 
         for (int i = 0; i < 100; i++) {
             thread.updateDynamicProperties(100);
@@ -205,7 +205,7 @@ public class NewPhysicsThreadTest {
         box.setTorqueVelocity(new WWVector(0, 0, 10.0f));
         world.addObject(box);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 100, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 100);
         thread.performIteration(100);
 
         System.out.println("Angular velocity after physics iteration: " + box.getAngularVelocity());
@@ -243,7 +243,7 @@ public class NewPhysicsThreadTest {
         avatar.friction = 0.5f;
         world.addObject(avatar);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         for (int i = 0; i < 200; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -288,7 +288,7 @@ public class NewPhysicsThreadTest {
         heavyAvatar.friction = 0.8f;
         world.addObject(heavyAvatar);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         for (int i = 0; i < 500; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
@@ -325,7 +325,7 @@ public class NewPhysicsThreadTest {
         submergedObject.friction = 0.8f;
         world.addObject(submergedObject);
 
-        NewPhysicsThread thread = new NewPhysicsThread(world, 50, 2);
+        NewPhysicsThread thread = new NewPhysicsThread(world, 50);
         for (int i = 0; i < 500; i++) {
             thread.updateDynamicProperties(50);
             thread.performIteration(50);
