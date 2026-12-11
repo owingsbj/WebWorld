@@ -1,0 +1,1494 @@
+package com.gallantrealm.myworld.model.physics;
+
+import com.gallantrealm.myworld.FastMath;
+import com.gallantrealm.myworld.model.WWBehavior;
+import com.gallantrealm.myworld.model.WWObject;
+import com.gallantrealm.myworld.model.WWQuaternion;
+import com.gallantrealm.myworld.model.WWVector;
+import com.gallantrealm.myworld.model.WWWorld;
+
+import java.util.ArrayList;
+
+/**
+ * This thread performs updates to the world according to physical properties. This involves detecting collision and
+ * forces between objects and adjusting the position, orientation, velocity and angular velocity to match.
+ * <p>
+ * Note that this thread does not actually handle moving or rotating objects due to their own velocity and angular
+ * velocity. That is handled within WWObject itself.
+ * <p>
+ * This is the "Neon" version of physics. It mimics real world more precisely.  In particular:
+ * <ul>
+ *  <li>
+ * Smooth contact refinement & resting persistence (performIteration): Refines discrete overlaps via ray-casting
+ * with generic getPenetration queries, ignores sub-2-micron grazing residuals, and maintains flush resting contacts
+ * along the previous contact normal when objects are not separating.
+ * <li>
+ * Generic contact support measurement (findSurfaceDistance, measureFlatSupportExtent, measureFlatSupportExtentFromPoint):
+ * Uses two-depth Richardson extrapolation (2·w(d) − w(4·d)) starting from the true surface boundary along the contact normal.
+ * Curved surfaces naturally measure 0 flat support, while flat faces and straight edges measure their true half-extents—all strictly via generic getPenetration probes.
+ * <li>
+ * World-space principal inertia tensor (applyInverseInertia): Computes per-unit-mass principal inertia from generic
+ * bounding dimensions (size.x, size.y, size.z), rotated by the object's orientation and respecting rotational
+ * freedoms (freedomRotateX/Y/Z).
+ * <li>
+ * Unified impulse contact solver (resolveSolidContact):
+ * <ul>
+ *     <li>
+ * Multi-point symmetric PGS normal impact solver: Resolves normal impact and restitution across 1, 2, or 4
+ * support-patch extremes with a symmetric centroid pre-impulse and alternating forward/backward sweeps
+ * so symmetric flat impacts never introduce phantom twist.
+ * 	<li>
+ * Coupled Zero Moment Point + 2×2 pivot & rolling friction solver: Uses the remaining normal-moment budget
+ * across the measured support interval to hold flat bodies steady (or let them slide cleanly without rolling) within
+ * their stability angle, tip/pivot accurately via a coupled 2×2 normal+friction solve on off-center edges or steep slopes,
+ * and transition curved surfaces cleanly into friction-conserving rolling while damping only twisting spin around
+ * the contact normal.
+ * 	<li>
+ * Flat-face settling & noise floor (clampFlatFaceSettling): Critically damps micro-tilt settling on nearly parallel faces
+ * and snaps sub-0.01°/s angular velocity dust to zero when no external torque is applied.
+ */
+public class NeonPhysicsThread extends PhysicsThread {
+
+	private static final boolean queueUpdates = false;
+
+	private ArrayList<ObjectCollision> previousPreviousCollidedObjects = new ArrayList<ObjectCollision>();
+	private ArrayList<ObjectCollision> previousCollidedObjects = new ArrayList<ObjectCollision>();
+	private ArrayList<ObjectCollision> newCollidedObjects = new ArrayList<ObjectCollision>();
+	private final ObjectCollisionPool collisionPool = new ObjectCollisionPool();
+
+	private final WWVector position = new WWVector();
+	private final WWQuaternion rotation = new WWQuaternion();
+	private final WWVector rotationPoint = new WWVector();
+	private final WWVector velocity = new WWVector();
+	private final WWVector angularVelocity = new WWVector();
+	private final WWVector position2 = new WWVector();
+	private final WWQuaternion rotation2 = new WWQuaternion();
+	private final WWVector tempPoint = new WWVector();
+	private final WWVector tempPoint2 = new WWVector();
+	private final WWVector overlapPoint = new WWVector();
+	private final WWVector overlapVector = new WWVector();
+	private final WWVector overlapPoint2 = new WWVector();
+	private final WWVector overlapVector2 = new WWVector();
+
+	private final WWVector originalPosition = new WWVector();
+	private final WWQuaternion originalRotation = new WWQuaternion();
+	private final WWVector originalVelocity = new WWVector();
+	private final WWVector originalAngularVelocity = new WWVector();
+
+	private final WWVector totalForce = new WWVector();
+	private final WWVector totalTorque = new WWVector();
+
+	private final WWVector unitOverlapVector = new WWVector();
+	private final WWVector adjustVector = new WWVector();
+	private final WWVector relativeVelocity = new WWVector();
+	private final WWVector antiForceVector = new WWVector();
+	private final WWVector unitVelocity = new WWVector();
+	private final WWVector combinedVector = new WWVector();
+	private final WWVector repelForce = new WWVector();
+
+	private final WWVector r1 = new WWVector();
+	private final WWVector r2 = new WWVector();
+	private final WWVector spinVel = new WWVector();
+	private final WWVector obj2SpinVel = new WWVector();
+	private final WWVector surfaceVelocity = new WWVector();
+	private final WWVector relativeSurfaceVelocity = new WWVector();
+	private final WWVector normalForceComponent = new WWVector();
+	private final WWVector tangentialForce = new WWVector();
+	private final WWVector frictionVForce = new WWVector();
+	private final WWVector frictionAForce = new WWVector();
+
+	// Scratch vectors for contact support geometry and impulse resolution
+	private final WWVector probePoint = new WWVector();
+	private final WWVector probeTemp = new WWVector();
+	private final WWVector probePen = new WWVector();
+	private final WWVector prevNormal = new WWVector();
+	private final WWVector faceNormal = new WWVector();
+	private final WWVector t1 = new WWVector();
+	private final WWVector t2 = new WWVector();
+	private final WWVector faceT1 = new WWVector();
+	private final WWVector faceT2 = new WWVector();
+	private final WWVector rAnchor = new WWVector();
+	private final WWVector rLead = new WWVector();
+	private final WWVector rNormalOffset = new WWVector();
+	private final WWVector w1Rad = new WWVector();
+	private final WWVector w2Rad = new WWVector();
+	private final WWVector vPred = new WWVector();
+	private final WWVector wPredRad = new WWVector();
+	private final WWVector v2Contact = new WWVector();
+	private final WWVector vTangential = new WWVector();
+	private final WWVector slipDir = new WWVector();
+	private final WWVector rollAxis = new WWVector();
+	private final WWVector tempCross = new WWVector();
+	private final WWVector tempInvInertia = new WWVector();
+	private final WWVector tempAngImpulse = new WWVector();
+	private final WWVector tempAngDelta = new WWVector();
+	private final WWVector obj2Velocity = new WWVector();
+	private final WWVector obj2AngularVelocity = new WWVector();
+	private final WWVector tempCross2 = new WWVector();
+	private final WWVector tempInvInertia2 = new WWVector();
+	private final WWVector restoreAxis = new WWVector();
+	private final WWVector slipPerp = new WWVector();
+	private final WWVector edgeProbeBase = new WWVector();
+	private final float[] pgsS1 = new float[4];
+	private final float[] pgsS2 = new float[4];
+	private final float[] pgsTarget = new float[4];
+	private final float[] pgsAcc = new float[4];
+
+	int slideStyle;
+
+	public NeonPhysicsThread(WWWorld world, int iterationTime, int slideStyle) {
+		super(world, iterationTime);
+		this.slideStyle = slideStyle;
+	}
+
+	static class QueuedUpdate {
+		public WWObject object;
+		public WWVector position;
+		public WWQuaternion rotation;
+		public WWVector velocity;
+		public WWVector angularVelocity;
+		public long worldTime;
+
+		public QueuedUpdate(WWObject object, WWVector position, WWQuaternion rotation, WWVector velocity, WWVector angularVelocity, long worldTime) {
+			this.object = object;
+			this.position = position;
+			this.rotation = rotation;
+			this.velocity = velocity;
+			this.angularVelocity = angularVelocity;
+			this.worldTime = worldTime;
+		}
+	}
+
+	@Override
+	public void performIteration(long timeIncrement) {
+		if (timeIncrement <= 0) {
+			return;
+		}
+		long worldTime = world.getWorldTime() + timeIncrement;
+		float deltaTime = timeIncrement / 1000.0f;
+
+		ArrayList<QueuedUpdate> queuedUpdates = null;
+		if (queueUpdates) {
+			queuedUpdates = new ArrayList<QueuedUpdate>();
+		}
+		ArrayList<ObjectCollision> temp = previousPreviousCollidedObjects;
+		collisionPool.recycle(temp);
+		temp.clear();
+		previousPreviousCollidedObjects = previousCollidedObjects;
+		previousCollidedObjects = newCollidedObjects;
+		newCollidedObjects = temp;
+
+		WWObject[] objects = world.getObjects();
+		int lastObjectIndex = world.lastObjectIndex;
+		for (int i = 0; i <= lastObjectIndex; i++) {
+			WWObject object = objects[i];
+
+			// For physical objects, determine forces upon the object by summing up all forces.
+			// Freedom restrictions are applied after all forces have been applied, right before
+			// updating the object's position, rotation, velocity, and angular velocity.
+			// Only examine physical objects that are also solid. Non-solid (liquid, gas)
+			// objects are not influenced by other objects (but do influence other objects
+			// by being tested in the inner loop below).
+			if (object != null && object.physical && !object.deleted) {
+
+//				synchronized (object) { // to keep it from being modified
+
+				long originalLastMoveTime = object.lastMoveTime;
+
+				// Get current orientation and momentum values.
+				object.getAbsolutePosition(position, worldTime);
+				object.getAbsoluteRotation(rotation, worldTime);
+				object.getRotationPoint(rotationPoint);
+				object.getVelocity(velocity);
+				object.getAngularVelocity(angularVelocity);
+				WWVector thrust = object.getThrust();
+				WWVector thrustVelocity = object.getThrustVelocity();
+				WWVector torque = object.getTorque();
+				WWVector torqueVelocity = object.getTorqueVelocity();
+
+				position.copyInto(originalPosition);
+				rotation.copyInto(originalRotation);
+				velocity.copyInto(originalVelocity);
+				angularVelocity.copyInto(originalAngularVelocity);
+
+				// start with thrust and torque by the object itself
+				// note that these are attenuated (by thrust and torque velocity) if the velocity
+				// and torque are already high.
+				totalForce.set(thrust);
+				if (totalForce.length() > 0) {
+					rotation.rotateVector(totalForce);
+					tempPoint.set(thrustVelocity);
+					rotation.rotateVector(tempPoint);
+					if (tempPoint.x > 0 && velocity.x > tempPoint.x) {
+						totalForce.x = 0;
+					} else if (tempPoint.x < 0 && velocity.x < tempPoint.x) {
+						totalForce.x = 0;
+					}
+					if (tempPoint.y > 0 && velocity.y > tempPoint.y) {
+						totalForce.y = 0;
+					} else if (tempPoint.y < 0 && velocity.y < tempPoint.y) {
+						totalForce.y = 0;
+					}
+					if (tempPoint.z > 0 && velocity.z > tempPoint.z) {
+						totalForce.z = 0;
+					} else if (tempPoint.z < 0 && velocity.z < tempPoint.z) {
+						totalForce.z = 0;
+					}
+				}
+				totalTorque.set(torque);
+				if (totalTorque.length() > 0) {
+					rotation.rotateVector(totalTorque);
+					tempPoint2.set(torqueVelocity);
+					rotation.rotateVector(tempPoint2);
+					if (tempPoint2.x > 0 && angularVelocity.x > tempPoint2.x) {
+						totalTorque.x = 0;
+					} else if (tempPoint2.x < 0 && angularVelocity.x < tempPoint2.x) {
+						totalTorque.x = 0;
+					}
+					if (tempPoint2.y > 0 && angularVelocity.y > tempPoint2.y) {
+						totalTorque.y = 0;
+					} else if (tempPoint2.y < 0 && angularVelocity.y < tempPoint2.y) {
+						totalTorque.y = 0;
+					}
+					if (tempPoint2.z > 0 && angularVelocity.z > tempPoint2.z) {
+						totalTorque.z = 0;
+					} else if (tempPoint2.z < 0 && angularVelocity.z < tempPoint2.z) {
+						totalTorque.z = 0;
+					}
+				}
+
+				// sum in gravitational force only if object has mass
+				if (object.getDensity() > 0.0) {
+					totalForce.z -= world.getGravity();
+				}
+
+				// - Next, apply interactions of other objects that overlap the physical object
+				float objectExtent = object.extent;
+				for (int j = 0; j <= lastObjectIndex; j++) {
+					WWObject object2 = objects[j];
+					if (object2 != null && !object2.phantom && object2 != object && !object2.deleted && !object2.isDescendantOf(object)) {
+
+						// First, see if the objects are close enough to possibly overlap.
+						// If they are, it is worth determining if they actually do overlap
+						float maxExtentx = objectExtent + object2.extentx;
+						float maxExtenty = objectExtent + object2.extenty;
+						float maxExtentz = objectExtent + object2.extentz;
+						object2.getAbsolutePosition(position2, worldTime);
+						float px = Math.abs(position2.x - position.x);
+						float py = Math.abs(position2.y - position.y);
+						float pz = Math.abs(position2.z - position.z);
+						if (/* object2.parentId != 0 || */(px <= maxExtentx && py <= maxExtenty && pz <= maxExtentz)) {
+
+							// Determine if the objects overlap, and the vector of overlap. This
+							// vector points in the direction of the deepest overlap, and the length of the
+							// vector indicates the amount of overlap
+							object2.getAbsoluteRotation(rotation2, worldTime);
+							
+							// Test object1's points penetrating object2
+							object.getOverlap(object2, position, rotation, rotationPoint, position2, rotation2, worldTime, tempPoint, tempPoint2, overlapPoint, overlapVector);
+							
+							// Test object2's points penetrating object1 (important for small objects vs large meshes)
+							object2.getOverlap(object, position2, rotation2, object2.getRotationPoint(), position, rotation, worldTime, tempPoint, tempPoint2, overlapPoint2, overlapVector2);
+							
+							// Keep the deepest overlap
+							if (overlapVector2.isLongerThan(overlapVector)) {
+								overlapVector2.copyInto(overlapVector);
+								overlapPoint2.copyInto(overlapPoint);
+								overlapVector.scale(-1.0f); // Reverse the vector since it's from object2's perspective
+							}
+
+							// Refine smooth surface contact along the contact normal using generic penetration queries.
+							// This prevents coarse edge-point sampling from missing or faceting smooth curved surfaces.
+							float cachedRayDepth = -1.0f;
+							boolean restingContact = false;
+							if (object.solid && object2.solid) {
+								// Ignore sub-2-micron grazing residuals that WWVector.normalize() would zero out,
+								// allowing the previous-contact skin probe to supply the true surface normal.
+								if (!overlapVector.isZero() && overlapVector.length() <= 0.000002f) {
+									overlapVector.zero();
+								}
+								if (!overlapVector.isZero()) {
+									unitOverlapVector.set(overlapVector).normalize();
+									cachedRayDepth = findSurfaceDistance(object, position, rotation, worldTime, unitOverlapVector, objectExtent * 1.05f);
+									if (cachedRayDepth > 0.0f) {
+										probePoint.set(
+												position.x + unitOverlapVector.x * cachedRayDepth,
+												position.y + unitOverlapVector.y * cachedRayDepth,
+												position.z + unitOverlapVector.z * cachedRayDepth
+										);
+										object2.getPenetration(probePoint, position2, rotation2, worldTime, tempPoint, tempPoint2);
+										if (tempPoint2.isLongerThan(overlapVector)) {
+											tempPoint2.copyInto(overlapVector);
+											probePoint.copyInto(overlapPoint);
+										}
+									}
+								} else {
+									// If discrete edge points missed on this step, check along the previous step's contact normal
+									ObjectCollision prevCollision = findPreviousCollision(object, object2);
+									if (prevCollision != null && !prevCollision.overlapVector.isZero()) {
+										prevNormal.set(prevCollision.overlapVector).normalize();
+										cachedRayDepth = findSurfaceDistance(object, position, rotation, worldTime, prevNormal, objectExtent * 1.05f);
+										if (cachedRayDepth > 0.0f) {
+											probePoint.set(
+													position.x + prevNormal.x * cachedRayDepth,
+													position.y + prevNormal.y * cachedRayDepth,
+													position.z + prevNormal.z * cachedRayDepth
+											);
+											object2.getPenetration(probePoint, position2, rotation2, worldTime, tempPoint, tempPoint2);
+											if (!tempPoint2.isZero() && tempPoint2.length() > 0.000002f) {
+												tempPoint2.copyInto(overlapVector);
+												probePoint.copyInto(overlapPoint);
+											} else {
+												// Resting contact persistence: when previous separation left objects flush (gap ~ 0)
+												// and they are not moving apart, probe a tiny skin depth so resting objects do not
+												// free-fall on alternating frames or creep downhill on slopes.
+												relativeVelocity.set(velocity).subtract(object2.getVelocity());
+												if (relativeVelocity.dot(prevNormal) >= -0.01f && totalForce.dot(prevNormal) > 0.0f) {
+													float skin = Math.min(0.005f, 0.02f * objectExtent);
+													probeTemp.set(
+															probePoint.x + prevNormal.x * skin,
+															probePoint.y + prevNormal.y * skin,
+															probePoint.z + prevNormal.z * skin
+													);
+													object2.getPenetration(probeTemp, position2, rotation2, worldTime, tempPoint, tempPoint2);
+													if (!tempPoint2.isZero()) {
+														overlapVector.set(tempPoint2).normalize().scale(0.0001f);
+														probePoint.copyInto(overlapPoint);
+														restingContact = true;
+													}
+												}
+											}
+										}
+									}
+								}
+							}
+
+							if (!overlapVector.isZero()) {
+
+								ObjectCollision collision = collisionPool.obtain(object, object2, overlapVector);
+								newCollidedObjects.add(collision);
+
+								// Determine forces based on elasticity
+								unitOverlapVector.set(overlapVector).normalize();
+
+								// Adjust positions if solid vs solid (skip for flush resting contact)
+								if (object.solid && object2.solid && !restingContact) {
+									// move objects away from each other based on mass
+									float mass1 = object.density * object.size.x * object.size.y * object.size.z;
+									float mass2 = object2.density * object2.size.x * object2.size.y * object2.size.z;
+									float totalMass = mass1 + mass2;
+									float ratio1 = 0.5f;
+									float ratio2 = 0.5f;
+									if (totalMass > 0.0001f) {
+										ratio1 = mass2 / totalMass;
+										ratio2 = mass1 / totalMass;
+									}
+									if (!object2.physical) {
+										ratio1 = 1.0f;
+										ratio2 = 0.0f;
+									}
+									
+									adjustVector.set(overlapVector).scale(ratio1);
+									
+									// Adjust object1
+									position.subtract(adjustVector);
+
+									// Adjust object2 immediately so they fully separate
+									if (object2.physical && ratio2 > 0) {
+										tempPoint.set(overlapVector).scale(ratio2);
+										applyMovementFreedom(tempPoint, object2, rotation2);
+										if (!tempPoint.isZero()) {
+											position2.add(tempPoint);
+											object2.setOrientation(position2, rotation2, null, null, worldTime);
+										}
+									}
+								}
+
+								// --- APPLY PHYSICS BASED ON SOLID STATE ---
+								// 1. Solid vs Solid
+								if (object.solid && object2.solid) {
+									if (slideStyle == 0 && FastMath.avg(object.elasticity, object2.elasticity) <= 0.0) {
+										antiForceVector.set(unitOverlapVector).scale(0.99f).scale(-totalForce.length());
+										totalForce.add(antiForceVector);
+										velocity.scale(1.0f, 1.0f, 1.0f - Math.abs(unitOverlapVector.z));
+									} else if (slideStyle == 1 && FastMath.avg(object.elasticity, object2.elasticity) <= 0.0) {
+										unitVelocity.set(velocity).normalize();
+										combinedVector.set(unitVelocity).add(unitOverlapVector);
+										float repelMag = 1.0f - combinedVector.length();
+										repelForce.set(unitOverlapVector).scale(velocity.length() / deltaTime * repelMag);
+										totalForce.add(repelForce);
+									} else {
+										resolveSolidContact(object, object2, worldTime, deltaTime, cachedRayDepth);
+									}
+								}
+								// 2. Object1 Solid vs Object2 Liquid/Gas
+								else if (object.solid && !object2.solid) {
+									// buoyancy on object1 (Archimedes' principle: buoyant force equals weight of displaced fluid)
+									// fluid density increases exponentially with depth (barometric pressure law under gravity)
+									if (object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
+										float objTop = position.z + object.size.z / 2.0f;
+										float objBottom = position.z - object.size.z / 2.0f;
+										float liquidTop = position2.z + object2.size.z / 2.0f;
+										float liquidBottom = position2.z - object2.size.z / 2.0f;
+
+										float subTop = Math.min(objTop, liquidTop);
+										float subBottom = Math.max(objBottom, liquidBottom);
+										float submergedHeight = Math.max(0.0f, subTop - subBottom);
+
+										if (submergedHeight > 0.0f) {
+											float subMid = (subTop + subBottom) / 2.0f;
+											float depth = Math.max(0.0f, liquidTop - subMid);
+											float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depth);
+											float effectiveLiquidDensity = (float) (object2.getDensity() * Math.exp(exponent));
+
+											float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
+											float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity / object.getDensity()) * submergedFraction;
+											totalForce.z += buoyancyAccel;
+										}
+									}
+
+									// solid-in-liquid/gas friction
+									float friction = FastMath.min(object.friction, object2.friction);
+									if (friction > 0) {
+										frictionVForce.set(object2.getVelocity()).subtract(velocity).scale(10 * friction);
+										totalForce.add(frictionVForce);
+
+										frictionAForce.zero().subtract(angularVelocity).scale(10 * friction);
+										totalTorque.add(frictionAForce);
+									}
+								}
+								// 3. Object1 Liquid/Gas vs Object2 Solid
+								else if (!object.solid && object2.solid) {
+									// In full N^2 loop, this is handled when object2 is the outer loop (if it's physical)
+								}
+							} // if overlapping
+						} // if near each other
+
+					} // if object != object2
+				} // for object2
+
+				// Apply forces to object's velocity and angular velocity
+				velocity.x += totalForce.x * deltaTime;
+				velocity.y += totalForce.y * deltaTime;
+				velocity.z += totalForce.z * deltaTime;
+
+				angularVelocity.x += totalTorque.x * deltaTime;
+				angularVelocity.y += totalTorque.y * deltaTime;
+				angularVelocity.z += totalTorque.z * deltaTime;
+
+				// Apply movement and rotation freedom restrictions after all forces have been applied,
+				// right before updating the object's position, rotation, velocity, and angular velocity.
+				if (!object.freedomMoveX || !object.freedomMoveY || !object.freedomMoveZ) {
+					tempPoint.set(position).subtract(originalPosition);
+					applyMovementFreedom(tempPoint, object, rotation);
+					position.set(originalPosition).add(tempPoint);
+					applyMovementFreedom(velocity, object, rotation);
+				}
+				applyRotationFreedom(angularVelocity, object, rotation);
+
+				// Update the position, rotation, velocity and angular velocity values on the object if any have changed due to
+				// physical interaction with another object, but only if the object has not been moved by some other thread
+				if (object.lastMoveTime == originalLastMoveTime && (!position.equals(originalPosition) || !rotation.equals(originalRotation) || !velocity.equals(originalVelocity) || !angularVelocity.equals(originalAngularVelocity))) {
+					if (position.length() > 10000) {
+						System.err.println("NewPhysicsThread blew object out of range.  Object: "+object.getName());
+					} else {
+						if (queueUpdates) {
+							queuedUpdates.add(new QueuedUpdate(object, position.clone(), rotation.clone(), velocity.clone(), angularVelocity.clone(), worldTime));
+						} else {
+							object.setOrientation(position, rotation, velocity, angularVelocity, worldTime);
+						}
+					}
+				}
+
+//				} // synchronize object
+
+			} // if physical
+
+		} // for object
+
+		world.updateWorldTime(timeIncrement);
+
+		// performed queued updates. This done with world locked so that the updates are "instantaneous"
+		if (queueUpdates) {
+			synchronized (world) {
+				int qsize = queuedUpdates.size();
+				for (int i = 0; i < qsize; i++) {
+					QueuedUpdate queuedUpdate = queuedUpdates.get(i);
+					if (queuedUpdate.worldTime > queuedUpdate.object.lastMoveTime) { // don't update if changed externally
+						queuedUpdate.object.setOrientation(queuedUpdate.position, queuedUpdate.rotation, queuedUpdate.velocity, queuedUpdate.angularVelocity, queuedUpdate.worldTime);
+					}
+				}
+			}
+		}
+
+		// fire collide and slide events
+		int ncosize = newCollidedObjects.size();
+		int pcosize = previousCollidedObjects.size();
+		int ppcosize = previousPreviousCollidedObjects.size();
+		for (int i = 0; i < ncosize; i++) {
+			ObjectCollision newCollision = newCollidedObjects.get(i);
+			for (int j = 0; j < pcosize; j++) {
+				ObjectCollision previousCollision = previousCollidedObjects.get(j);
+				if (newCollision.equals(previousCollision)) {
+					newCollision.firstSlidingStreamId = previousCollision.firstSlidingStreamId;
+					newCollision.secondSlidingStreamId = previousCollision.secondSlidingStreamId;
+					world.slideObject(newCollision, tempPoint, tempPoint2);
+					newCollision.sliding = true;
+					previousCollision.stillSliding = true;
+				}
+			}
+			if (!newCollision.sliding) { // check previous previous
+				for (int j = 0; j < ppcosize; j++) {
+					ObjectCollision previousPreviousCollision = previousPreviousCollidedObjects.get(j);
+					if (newCollision.equals(previousPreviousCollision)) {
+						newCollision.firstSlidingStreamId = previousPreviousCollision.firstSlidingStreamId;
+						newCollision.secondSlidingStreamId = previousPreviousCollision.secondSlidingStreamId;
+						world.slideObject(newCollision, tempPoint, tempPoint2);
+						newCollision.sliding = true;
+						previousPreviousCollision.stillSliding = true;
+					}
+				}
+			}
+			if (!newCollision.sliding) {
+				world.collideObject(newCollision, tempPoint, tempPoint2);
+			}
+		}
+		for (int j = 0; j < ppcosize; j++) {
+			ObjectCollision previousPreviousCollision = previousPreviousCollidedObjects.get(j);
+			if (previousPreviousCollision.sliding && !previousPreviousCollision.stillSliding) {
+				world.stopSlidingObject(previousPreviousCollision);
+			}
+		}
+
+		// update timers and invoke timer events on object behaviors
+		for (int i = 0; i <= lastObjectIndex; i++) {
+			WWObject object = objects[i];
+			if (object != null && !object.deleted && object.behaviors != null) {
+				int behaviorCount = object.behaviors.length;
+				for (int b = 0; b < behaviorCount; b++) {
+					WWBehavior behavior = object.behaviors[b].behavior;
+					if (behavior.timer > 0) {
+						behavior.timer = (int) Math.max(0, behavior.timer - timeIncrement);
+						if (behavior.timer == 0) {
+							if (world.behaviorThread != null) {
+								world.behaviorThread.queue("timer", object, null, null);
+							} else {
+								object.invokeBehavior("timer", null, null);
+							}
+						}
+					}
+				}
+			}
+		}
+
+	}
+
+	/**
+	 * Looks up the collision record between object and object2 from the previous iteration.
+	 */
+	private ObjectCollision findPreviousCollision(WWObject object, WWObject object2) {
+		int psize = previousCollidedObjects.size();
+		for (int k = 0; k < psize; k++) {
+			ObjectCollision c = previousCollidedObjects.get(k);
+			if (c.firstObject == object && c.secondObject == object2) {
+				return c;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Restricts a world-space displacement or linear velocity vector according to the object's local movement freedoms.
+	 */
+	private void applyMovementFreedom(WWVector vec, WWObject object, WWQuaternion rot) {
+		if (object.freedomMoveX && object.freedomMoveY && object.freedomMoveZ) {
+			return;
+		}
+		if (!object.freedomMoveX && !object.freedomMoveY && !object.freedomMoveZ) {
+			vec.zero();
+			return;
+		}
+		if (vec.isZero()) {
+			return;
+		}
+		WWObject.antiRotate(vec, rot);
+		if (!object.freedomMoveX) {
+			vec.x = 0.0f;
+		}
+		if (!object.freedomMoveY) {
+			vec.y = 0.0f;
+		}
+		if (!object.freedomMoveZ) {
+			vec.z = 0.0f;
+		}
+		WWObject.rotate(vec, rot);
+	}
+
+	/**
+	 * Restricts a world-space angular velocity vector according to the object's local rotational freedoms.
+	 */
+	private void applyRotationFreedom(WWVector angularVel, WWObject object, WWQuaternion rot) {
+		if (object.freedomRotateX && object.freedomRotateY && object.freedomRotateZ) {
+			return;
+		}
+		if (!object.freedomRotateX && !object.freedomRotateY && !object.freedomRotateZ) {
+			angularVel.zero();
+			return;
+		}
+		if (angularVel.isZero()) {
+			return;
+		}
+		WWObject.antiRotate(angularVel, rot);
+		if (!object.freedomRotateX) {
+			angularVel.x = 0.0f;
+		}
+		if (!object.freedomRotateY) {
+			angularVel.y = 0.0f;
+		}
+		if (!object.freedomRotateZ) {
+			angularVel.z = 0.0f;
+		}
+		WWObject.rotate(angularVel, rot);
+	}
+
+	/**
+	 * Applies the world-space inverse principal inertia tensor (per unit mass) of object to vec, writing to out.
+	 * Uses the generic bounding dimensions of the object rotated by its orientation.
+	 */
+	private void applyInverseInertia(WWVector vec, WWObject object, WWQuaternion rot, WWVector out) {
+		out.set(vec);
+		if (out.isZero()) {
+			return;
+		}
+		rot.antirotateVector(out);
+		float sx2 = object.size.x * object.size.x;
+		float sy2 = object.size.y * object.size.y;
+		float sz2 = object.size.z * object.size.z;
+		float kx = Math.max((sy2 + sz2) / 12.0f, 0.0001f);
+		float ky = Math.max((sx2 + sz2) / 12.0f, 0.0001f);
+		float kz = Math.max((sx2 + sy2) / 12.0f, 0.0001f);
+		out.x /= kx;
+		out.y /= ky;
+		out.z /= kz;
+		rot.rotateVector(out);
+	}
+
+	/**
+	 * Finds the distance from center along unitDir to the outermost boundary of object using getPenetration.
+	 * Returns -1 if the center itself is not inside the solid volume (e.g. hollow or torus shapes).
+	 */
+	private float findSurfaceDistance(WWObject object, WWVector center, WWQuaternion rot, long worldTime, WWVector unitDir, float maxDist) {
+		probePoint.set(center);
+		object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+		if (probePen.isZero()) {
+			return -1.0f;
+		}
+		float lo = 0.0f;
+		float hi = maxDist;
+		for (int iter = 0; iter < 12; iter++) {
+			float mid = 0.5f * (lo + hi);
+			probePoint.set(
+					center.x + unitDir.x * mid,
+					center.y + unitDir.y * mid,
+					center.z + unitDir.z * mid
+			);
+			object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+			if (!probePen.isZero()) {
+				lo = mid;
+			} else {
+				hi = mid;
+			}
+		}
+		return 0.5f * (lo + hi);
+	}
+
+	/**
+	 * Finds how far object extends from an arbitrary interior base point along tangentDir.
+	 */
+	private float findExtentFromPoint(WWObject object, WWVector center, WWQuaternion rot, long worldTime,
+	                                  float baseX, float baseY, float baseZ, WWVector tangentDir, float maxExtent) {
+		probePoint.set(baseX, baseY, baseZ);
+		object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+		if (probePen.isZero()) {
+			return 0.0f;
+		}
+
+		float lo = 0.0f;
+		float hi = maxExtent;
+		for (int iter = 0; iter < 10; iter++) {
+			float mid = 0.5f * (lo + hi);
+			probePoint.set(
+					baseX + tangentDir.x * mid,
+					baseY + tangentDir.y * mid,
+					baseZ + tangentDir.z * mid
+			);
+			object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+			if (!probePen.isZero()) {
+				lo = mid;
+			} else {
+				hi = mid;
+			}
+		}
+		return lo;
+	}
+
+	/**
+	 * Measures the flat support extent of object along tangentDir starting from anchorPoint, shifted
+	 * inward along -normalDir by two probe depths using Richardson extrapolation (2*w(d) - w(4*d)).
+	 * Curved surfaces and pointed corners evaluate to 0; flat faces and straight edges evaluate to their exact extent.
+	 * When pullInTangentPlane is true, anchorPoint is nudged slightly toward the center ray purely in the
+	 * tangent plane (never along normalDir) so boundary corners start strictly inside without skewing the 1:4 depth ratio.
+	 */
+	private float measureFlatSupportExtentFromPoint(WWObject object, WWVector center, WWQuaternion rot, long worldTime,
+	                                                WWVector anchorPoint, WWVector normalDir, float refDepth,
+	                                                WWVector tangentDir, float maxExtent, boolean pullInTangentPlane) {
+		if (refDepth <= 0.0001f) {
+			return 0.0f;
+		}
+		float delta1 = Math.max(0.002f, 0.005f * refDepth);
+		float delta2 = 4.0f * delta1;
+		if (delta2 >= refDepth * 0.5f) {
+			delta1 = refDepth * 0.05f;
+			delta2 = refDepth * 0.20f;
+		}
+		float ax = anchorPoint.x;
+		float ay = anchorPoint.y;
+		float az = anchorPoint.z;
+		if (pullInTangentPlane) {
+			float rx = anchorPoint.x - center.x;
+			float ry = anchorPoint.y - center.y;
+			float rz = anchorPoint.z - center.z;
+			float rDotN = rx * normalDir.x + ry * normalDir.y + rz * normalDir.z;
+			float tx = rx - rDotN * normalDir.x;
+			float ty = ry - rDotN * normalDir.y;
+			float tz = rz - rDotN * normalDir.z;
+			float shrink = 0.005f;
+			ax -= tx * shrink;
+			ay -= ty * shrink;
+			az -= tz * shrink;
+		}
+
+		// If the anchor point is strictly interior to object along normalDir (for example, an interior discrete
+		// edge point on a curved surface), advance it outward to the true surface boundary along normalDir so
+		// Richardson extrapolation starts at w(0) = 0 and does not report a false flat base on curved surfaces.
+		probePoint.set(ax, ay, az);
+		object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+		if (!probePen.isZero()) {
+			float outLo = 0.0f;
+			float outHi = refDepth;
+			probePoint.set(
+					ax + normalDir.x * outHi,
+					ay + normalDir.y * outHi,
+					az + normalDir.z * outHi
+			);
+			object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+			if (probePen.isZero()) {
+				for (int iter = 0; iter < 10; iter++) {
+					float mid = 0.5f * (outLo + outHi);
+					probePoint.set(
+							ax + normalDir.x * mid,
+							ay + normalDir.y * mid,
+							az + normalDir.z * mid
+					);
+					object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+					if (!probePen.isZero()) {
+						outLo = mid;
+					} else {
+						outHi = mid;
+					}
+				}
+				ax += normalDir.x * outHi;
+				ay += normalDir.y * outHi;
+				az += normalDir.z * outHi;
+			}
+		}
+
+		float w1 = findExtentFromPoint(object, center, rot, worldTime,
+				ax - normalDir.x * delta1, ay - normalDir.y * delta1, az - normalDir.z * delta1,
+				tangentDir, maxExtent);
+		if (w1 <= 0.001f) {
+			return 0.0f;
+		}
+		float w2 = findExtentFromPoint(object, center, rot, worldTime,
+				ax - normalDir.x * delta2, ay - normalDir.y * delta2, az - normalDir.z * delta2,
+				tangentDir, maxExtent);
+		float flatExtent = 2.0f * w1 - w2;
+		if (flatExtent < 0.02f * refDepth) {
+			return 0.0f;
+		}
+		return flatExtent;
+	}
+
+	/**
+	 * Measures the flat support extent of object along tangentDir at surfaceDepth along normalDir from center.
+	 */
+	private float measureFlatSupportExtent(WWObject object, WWVector center, WWQuaternion rot, long worldTime,
+	                                       WWVector normalDir, float surfaceDepth, WWVector tangentDir, float maxExtent) {
+		edgeProbeBase.set(
+				center.x + normalDir.x * surfaceDepth,
+				center.y + normalDir.y * surfaceDepth,
+				center.z + normalDir.z * surfaceDepth
+		);
+		return measureFlatSupportExtentFromPoint(object, center, rot, worldTime, edgeProbeBase, normalDir, surfaceDepth, tangentDir, maxExtent, false);
+	}
+
+	/**
+	 * Builds an orthonormal tangent basis (outT1, outT2) perpendicular to unitNormal, aligning outT1
+	 * with preferredDir when available.
+	 */
+	private void buildTangentBasis(WWVector unitNormal, WWVector preferredDir, WWVector outT1, WWVector outT2) {
+		float dot = preferredDir.dot(unitNormal);
+		outT1.set(
+				preferredDir.x - dot * unitNormal.x,
+				preferredDir.y - dot * unitNormal.y,
+				preferredDir.z - dot * unitNormal.z
+		);
+		if (outT1.length() < 0.0001f) {
+			if (Math.abs(unitNormal.x) < 0.9f) {
+				outT1.set(1.0f, 0.0f, 0.0f).cross(unitNormal);
+			} else {
+				outT1.set(0.0f, 1.0f, 0.0f).cross(unitNormal);
+			}
+		}
+		outT1.normalize();
+		outT2.set(unitNormal).cross(outT1).normalize();
+	}
+
+	/**
+	 * Applies a critically-damped settling clamp to tempAngDelta when a flat face is already nearly parallel
+	 * to unitOverlapVector and tempAngDelta is rotating faceNormal toward unitOverlapVector.
+	 */
+	private void clampFlatFaceSettling(WWVector angDeltaRad, WWVector curOmegaRad, float faceNormalDot, float deltaTime) {
+		if (faceNormalDot <= 0.99f) {
+			return;
+		}
+		restoreAxis.set(faceNormal).cross(unitOverlapVector);
+		float sinTilt = restoreAxis.length();
+		if (sinTilt > 0.0001f) {
+			restoreAxis.scale(1.0f / sinTilt);
+			float thetaTilt = (float) Math.acos(Math.min(1.0f, faceNormalDot));
+			float maxSettleOmega = 0.5f * thetaTilt / deltaTime;
+			float curAlong = curOmegaRad.dot(restoreAxis);
+			float addAlong = angDeltaRad.dot(restoreAxis);
+			if (addAlong > 0.0f && curAlong + addAlong > maxSettleOmega) {
+				float clampedAdd = Math.max(0.0f, maxSettleOmega - curAlong);
+				float excess = addAlong - clampedAdd;
+				angDeltaRad.x -= excess * restoreAxis.x;
+				angDeltaRad.y -= excess * restoreAxis.y;
+				angDeltaRad.z -= excess * restoreAxis.z;
+			}
+		}
+	}
+
+	/**
+	 * Resolves solid-vs-solid normal reaction, restitution, restoring support torque, and Coulomb friction
+	 * (both static and kinetic) in a coupled impulse-based formulation.
+	 */
+	private void resolveSolidContact(WWObject object, WWObject object2, long worldTime, float deltaTime, float cachedRayDepth) {
+		// 1. Cancel external force component pushing into the surface and record normal reaction acceleration
+		float forceIntoSurface = totalForce.dot(unitOverlapVector);
+		float normalAccel = 0.0f;
+		if (forceIntoSurface > 0.0f) {
+			normalAccel = forceIntoSurface;
+			repelForce.set(unitOverlapVector).scale(-forceIntoSurface);
+			totalForce.add(repelForce);
+		}
+
+		// Remaining tangential acceleration (e.g., gravity component down a slope + tangential thrust)
+		normalForceComponent.set(unitOverlapVector).scale(totalForce.dot(unitOverlapVector));
+		tangentialForce.set(totalForce).subtract(normalForceComponent);
+
+		// 2. Measure generic contact support geometry (lever arm and flat support intervals)
+		r1.set(overlapPoint).subtract(originalPosition);
+		r2.set(overlapPoint).subtract(position2);
+		float dOv = r1.dot(unitOverlapVector);
+		float dRay = cachedRayDepth;
+		if (dRay < 0.0f) {
+			dRay = findSurfaceDistance(object, originalPosition, originalRotation, worldTime, unitOverlapVector, object.extent * 1.05f);
+		}
+		float dMax = Math.max(dOv, Math.max(dRay, 0.0f));
+		float overlapLen = overlapVector.length();
+		float dSurface = dOv - overlapLen;
+
+		// Inspect object's outward surface normal along the center ray first so tangent basis can align with face tilt
+		float faceNormalDot;
+		if (dRay > 0.0f) {
+			float normalEps = Math.max(0.002f, 0.01f * dRay);
+			probePoint.set(
+					originalPosition.x + unitOverlapVector.x * Math.max(0.0f, dRay - normalEps),
+					originalPosition.y + unitOverlapVector.y * Math.max(0.0f, dRay - normalEps),
+					originalPosition.z + unitOverlapVector.z * Math.max(0.0f, dRay - normalEps)
+			);
+			object.getPenetration(probePoint, originalPosition, originalRotation, worldTime, probeTemp, probePen);
+			if (!probePen.isZero()) {
+				faceNormal.set(probePen).normalize().negate();
+			} else {
+				faceNormal.set(unitOverlapVector);
+			}
+			faceNormalDot = faceNormal.dot(unitOverlapVector);
+		} else {
+			faceNormal.set(unitOverlapVector);
+			faceNormalDot = 0.0f;
+		}
+
+		// Build orthonormal tangent basis (t1, t2) aligned with tangential force, relative velocity, face tilt, or lever arm
+		if (tangentialForce.length() > 0.0001f) {
+			buildTangentBasis(unitOverlapVector, tangentialForce, t1, t2);
+		} else {
+			relativeVelocity.set(velocity).subtract(object2.getVelocity());
+			float relVelDot = relativeVelocity.dot(unitOverlapVector);
+			vTangential.set(
+					relativeVelocity.x - relVelDot * unitOverlapVector.x,
+					relativeVelocity.y - relVelDot * unitOverlapVector.y,
+					relativeVelocity.z - relVelDot * unitOverlapVector.z
+			);
+			if (vTangential.length() > 0.0001f) {
+				buildTangentBasis(unitOverlapVector, vTangential, t1, t2);
+			} else if (faceNormalDot > 0.5f && faceNormalDot < 0.999999f) {
+				buildTangentBasis(unitOverlapVector, faceNormal, t1, t2);
+			} else {
+				buildTangentBasis(unitOverlapVector, r1, t1, t2);
+			}
+		}
+
+		float s1Min;
+		float s1Max;
+		float s2Min;
+		float s2Max;
+
+		boolean centerRayInContact = dRay > 0.0f && (dRay >= dMax - 0.015f * Math.max(dMax, 0.01f) || dRay >= dSurface);
+		if (centerRayInContact && faceNormalDot > 0.99f) {
+			float faceDepth = (faceNormalDot > 0.9999f)
+					? dRay
+					: findSurfaceDistance(object, originalPosition, originalRotation, worldTime, faceNormal, object.extent * 1.05f);
+			if (faceDepth <= 0.0f) {
+				faceDepth = dRay;
+			}
+			// Project (t1, t2) onto the face plane for probing object's own face flatness
+			buildTangentBasis(faceNormal, t1, faceT1, faceT2);
+			float s1Pos = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT1, object.extent);
+			faceT1.negate();
+			float s1Neg = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT1, object.extent);
+			float s2Pos = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT2, object.extent);
+			faceT2.negate();
+			float s2Neg = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT2, object.extent);
+
+			s1Min = -s1Neg;
+			s1Max = s1Pos;
+			s2Min = -s2Neg;
+			s2Max = s2Pos;
+		} else {
+			// Protruding edge or corner contact: probe from overlapPoint along +/-t1 and +/-t2
+			// to discover full edge support (so hitting a symmetric edge does not twist toward one corner)
+			float s1Ov = r1.dot(t1);
+			float s2Ov = r1.dot(t2);
+			float maxProbe = object.extent * 2.0f;
+			float e1Pos = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, t1, maxProbe, true);
+			faceT1.set(t1).negate();
+			float e1Neg = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, faceT1, maxProbe, true);
+			float e2Pos = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, t2, maxProbe, true);
+			faceT2.set(t2).negate();
+			float e2Neg = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, faceT2, maxProbe, true);
+
+			s1Min = s1Ov - e1Neg;
+			s1Max = s1Ov + e1Pos;
+			s2Min = s2Ov - e2Neg;
+			s2Max = s2Ov + e2Pos;
+
+			// Check mirror contact points across the center-ray plane along t1 and t2 so symmetric
+			// contacts that picked an off-axis discrete vertex due to tie-breaking do not induce spurious twist.
+			if (overlapLen > 0.0005f) {
+				float penThresh = 0.98f * overlapLen;
+				if (Math.abs(s2Ov) > 0.01f && (s2Min > 0.001f || s2Max < -0.001f)) {
+					probePoint.set(
+							overlapPoint.x - 2.0f * s2Ov * t2.x,
+							overlapPoint.y - 2.0f * s2Ov * t2.y,
+							overlapPoint.z - 2.0f * s2Ov * t2.z
+					);
+					object2.getPenetration(probePoint, position2, rotation2, worldTime, probeTemp, probePen);
+					if (probePen.length() >= penThresh) {
+						probePoint.set(
+								probePoint.x + (originalPosition.x - probePoint.x) * 0.01f,
+								probePoint.y + (originalPosition.y - probePoint.y) * 0.01f,
+								probePoint.z + (originalPosition.z - probePoint.z) * 0.01f
+						);
+						object.getPenetration(probePoint, originalPosition, originalRotation, worldTime, probeTemp, probePen);
+						if (!probePen.isZero()) {
+							s2Min = Math.min(s2Min, -s2Ov);
+							s2Max = Math.max(s2Max, -s2Ov);
+						}
+					}
+				}
+				if (Math.abs(s1Ov) > 0.01f && (s1Min > 0.001f || s1Max < -0.001f)) {
+					probePoint.set(
+							overlapPoint.x - 2.0f * s1Ov * t1.x,
+							overlapPoint.y - 2.0f * s1Ov * t1.y,
+							overlapPoint.z - 2.0f * s1Ov * t1.z
+					);
+					object2.getPenetration(probePoint, position2, rotation2, worldTime, probeTemp, probePen);
+					if (probePen.length() >= penThresh) {
+						probePoint.set(
+								probePoint.x + (originalPosition.x - probePoint.x) * 0.01f,
+								probePoint.y + (originalPosition.y - probePoint.y) * 0.01f,
+								probePoint.z + (originalPosition.z - probePoint.z) * 0.01f
+						);
+						object.getPenetration(probePoint, originalPosition, originalRotation, worldTime, probeTemp, probePen);
+						if (!probePen.isZero()) {
+							s1Min = Math.min(s1Min, -s1Ov);
+							s1Max = Math.max(s1Max, -s1Ov);
+						}
+					}
+				}
+			}
+		}
+
+		// Anchor point on the support patch closest to the center-of-mass projection
+		float s1Zero = Math.max(s1Min, Math.min(s1Max, 0.0f));
+		float s2Zero = Math.max(s2Min, Math.min(s2Max, 0.0f));
+		rAnchor.set(
+				unitOverlapVector.x * dMax + t1.x * s1Zero + t2.x * s2Zero,
+				unitOverlapVector.y * dMax + t1.y * s1Zero + t2.y * s2Zero,
+				unitOverlapVector.z * dMax + t1.z * s1Zero + t2.z * s2Zero
+		);
+
+		// 3. Multi-point Projected Gauss-Seidel normal impact / bounce solver over support patch extremes
+		float invDeg = 1.0f / FastMath.TODEGREES;
+		w1Rad.set(angularVelocity).scale(invDeg);
+		obj2Velocity.set(object2.getVelocity());
+		obj2AngularVelocity.set(object2.getAngularVelocity());
+		w2Rad.set(obj2AngularVelocity).scale(invDeg);
+		obj2SpinVel.set(w2Rad).cross(r2);
+		v2Contact.set(obj2Velocity).add(obj2SpinVel);
+
+		float mass1 = Math.max(object.density * object.size.x * object.size.y * object.size.z, 0.0001f);
+		float mass2 = object2.physical ? Math.max(object2.density * object2.size.x * object2.size.y * object2.size.z, 0.0001f) : 0.0f;
+		float invMass1 = 1.0f / mass1;
+		float invMass2 = object2.physical ? (1.0f / mass2) : 0.0f;
+		boolean obj2VelModified = false;
+
+		float avgElasticity = FastMath.avg(object.elasticity, object2.elasticity);
+		float restitution = (avgElasticity > 0.0f) ? Math.min(1.0f, Math.max(object.elasticity, object2.elasticity)) : 0.0f;
+		float bounceThreshold = 1.5f * world.getGravity() * deltaTime;
+
+		boolean pitchRollLocked = !object.freedomRotateX && !object.freedomRotateY;
+
+		// Build distinct support patch extreme points (1 for sphere/point, 2 for edge/cylinder, 4 for flat face).
+		// When pitch and roll are locked, resolve normal impact at the centroid without tipping torque.
+		boolean span1 = (s1Max - s1Min) > 0.001f;
+		boolean span2 = (s2Max - s2Min) > 0.001f;
+		int numPts;
+		if (pitchRollLocked) {
+			numPts = 1;
+			pgsS1[0] = 0.0f;
+			pgsS2[0] = 0.0f;
+		} else if (!span1 && !span2) {
+			numPts = 1;
+			pgsS1[0] = s1Zero;
+			pgsS2[0] = s2Zero;
+		} else if (span1 && !span2) {
+			numPts = 2;
+			pgsS1[0] = s1Min; pgsS2[0] = s2Zero;
+			pgsS1[1] = s1Max; pgsS2[1] = s2Zero;
+		} else if (!span1) {
+			numPts = 2;
+			pgsS1[0] = s1Zero; pgsS2[0] = s2Min;
+			pgsS1[1] = s1Zero; pgsS2[1] = s2Max;
+		} else {
+			numPts = 4;
+			pgsS1[0] = s1Min; pgsS2[0] = s2Min;
+			pgsS1[1] = s1Max; pgsS2[1] = s2Min;
+			pgsS1[2] = s1Min; pgsS2[2] = s2Max;
+			pgsS1[3] = s1Max; pgsS2[3] = s2Max;
+		}
+
+		float vCmNInit = (velocity.x - v2Contact.x) * unitOverlapVector.x
+				+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+				+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+		float c1Init = -w1Rad.dot(t2);
+		float c2Init = w1Rad.dot(t1);
+		boolean anyApproaching = false;
+		float minNeeded = Float.MAX_VALUE;
+		for (int k = 0; k < numPts; k++) {
+			float v0 = vCmNInit + c1Init * pgsS1[k] + c2Init * pgsS2[k];
+			pgsTarget[k] = (v0 > bounceThreshold) ? (-restitution * v0) : 0.0f;
+			pgsAcc[k] = 0.0f;
+			float needed = v0 - pgsTarget[k];
+			if (needed < minNeeded) {
+				minNeeded = needed;
+			}
+			if (v0 > 0.0f) {
+				anyApproaching = true;
+			}
+		}
+
+		if (anyApproaching) {
+			// Symmetric centroid pre-impulse for multi-point contacts so symmetric flat impacts resolve
+			// without Gauss-Seidel ordering asymmetry.
+			if (numPts > 1 && minNeeded > 0.00001f) {
+				float s1Avg = 0.0f;
+				float s2Avg = 0.0f;
+				for (int k = 0; k < numPts; k++) {
+					s1Avg += pgsS1[k];
+					s2Avg += pgsS2[k];
+				}
+				s1Avg /= numPts;
+				s2Avg /= numPts;
+				rLead.set(
+						unitOverlapVector.x * dMax + t1.x * s1Avg + t2.x * s2Avg,
+						unitOverlapVector.y * dMax + t1.y * s1Avg + t2.y * s2Avg,
+						unitOverlapVector.z * dMax + t1.z * s1Avg + t2.z * s2Avg
+				);
+				tempCross.set(rLead).cross(unitOverlapVector);
+				applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+				float rotTerm1 = tempCross.dot(tempInvInertia);
+
+				float rotTerm2 = 0.0f;
+				if (object2.physical) {
+					tempCross2.set(r2).cross(unitOverlapVector);
+					applyInverseInertia(tempCross2, object2, rotation2, tempInvInertia2);
+					rotTerm2 = tempCross2.dot(tempInvInertia2);
+				}
+
+				float denom = invMass1 * (1.0f + rotTerm1) + invMass2 * (1.0f + rotTerm2);
+				if (denom > 0.00001f) {
+					float jSym = (minNeeded / denom) * invMass1;
+					float jEach = jSym / numPts;
+					for (int k = 0; k < numPts; k++) {
+						pgsAcc[k] = jEach;
+					}
+					velocity.x -= jSym * unitOverlapVector.x;
+					velocity.y -= jSym * unitOverlapVector.y;
+					velocity.z -= jSym * unitOverlapVector.z;
+					if (rotTerm1 > 0.0f) {
+						angularVelocity.x -= jSym * tempInvInertia.x * FastMath.TODEGREES;
+						angularVelocity.y -= jSym * tempInvInertia.y * FastMath.TODEGREES;
+						angularVelocity.z -= jSym * tempInvInertia.z * FastMath.TODEGREES;
+						w1Rad.set(angularVelocity).scale(invDeg);
+					}
+					if (object2.physical) {
+						float jSym2 = jSym * mass1 * invMass2;
+						obj2Velocity.x += jSym2 * unitOverlapVector.x;
+						obj2Velocity.y += jSym2 * unitOverlapVector.y;
+						obj2Velocity.z += jSym2 * unitOverlapVector.z;
+						if (rotTerm2 > 0.0f) {
+							obj2AngularVelocity.x += jSym2 * tempInvInertia2.x * FastMath.TODEGREES;
+							obj2AngularVelocity.y += jSym2 * tempInvInertia2.y * FastMath.TODEGREES;
+							obj2AngularVelocity.z += jSym2 * tempInvInertia2.z * FastMath.TODEGREES;
+							w2Rad.set(obj2AngularVelocity).scale(invDeg);
+							obj2SpinVel.set(w2Rad).cross(r2);
+						}
+						v2Contact.set(obj2Velocity).add(obj2SpinVel);
+						obj2VelModified = true;
+					}
+				}
+			}
+
+			int passes = (numPts == 1) ? 1 : 8;
+			for (int pass = 0; pass < passes; pass++) {
+				for (int idx = 0; idx < numPts; idx++) {
+					int k = ((pass & 1) == 0) ? idx : (numPts - 1 - idx);
+					float sk1 = pgsS1[k];
+					float sk2 = pgsS2[k];
+					float vCmNNow = (velocity.x - v2Contact.x) * unitOverlapVector.x
+							+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+							+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+					float vKn = vCmNNow + (-w1Rad.dot(t2)) * sk1 + (w1Rad.dot(t1)) * sk2;
+
+					float rotTerm1 = 0.0f;
+					if (!pitchRollLocked) {
+						rLead.set(
+								unitOverlapVector.x * dMax + t1.x * sk1 + t2.x * sk2,
+								unitOverlapVector.y * dMax + t1.y * sk1 + t2.y * sk2,
+								unitOverlapVector.z * dMax + t1.z * sk1 + t2.z * sk2
+						);
+						tempCross.set(rLead).cross(unitOverlapVector);
+						applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+						rotTerm1 = tempCross.dot(tempInvInertia);
+					}
+
+					float rotTerm2 = 0.0f;
+					if (object2.physical) {
+						tempCross2.set(r2).cross(unitOverlapVector);
+						applyInverseInertia(tempCross2, object2, rotation2, tempInvInertia2);
+						rotTerm2 = tempCross2.dot(tempInvInertia2);
+					}
+
+					float denom = invMass1 * (1.0f + rotTerm1) + invMass2 * (1.0f + rotTerm2);
+					if (denom <= 0.00001f) {
+						continue;
+					}
+					float dj1 = ((vKn - pgsTarget[k]) / denom) * invMass1;
+					float oldJ = pgsAcc[k];
+					float newJ = Math.max(0.0f, oldJ + dj1);
+					float appliedJ1 = newJ - oldJ;
+					if (Math.abs(appliedJ1) <= 0.000001f) {
+						continue;
+					}
+					pgsAcc[k] = newJ;
+
+					velocity.x -= appliedJ1 * unitOverlapVector.x;
+					velocity.y -= appliedJ1 * unitOverlapVector.y;
+					velocity.z -= appliedJ1 * unitOverlapVector.z;
+
+					if (rotTerm1 > 0.0f) {
+						angularVelocity.x -= appliedJ1 * tempInvInertia.x * FastMath.TODEGREES;
+						angularVelocity.y -= appliedJ1 * tempInvInertia.y * FastMath.TODEGREES;
+						angularVelocity.z -= appliedJ1 * tempInvInertia.z * FastMath.TODEGREES;
+						w1Rad.set(angularVelocity).scale(invDeg);
+					}
+
+					if (object2.physical) {
+						float appliedJ2 = appliedJ1 * mass1 * invMass2;
+						obj2Velocity.x += appliedJ2 * unitOverlapVector.x;
+						obj2Velocity.y += appliedJ2 * unitOverlapVector.y;
+						obj2Velocity.z += appliedJ2 * unitOverlapVector.z;
+						if (rotTerm2 > 0.0f) {
+							obj2AngularVelocity.x += appliedJ2 * tempInvInertia2.x * FastMath.TODEGREES;
+							obj2AngularVelocity.y += appliedJ2 * tempInvInertia2.y * FastMath.TODEGREES;
+							obj2AngularVelocity.z += appliedJ2 * tempInvInertia2.z * FastMath.TODEGREES;
+							w2Rad.set(obj2AngularVelocity).scale(invDeg);
+							obj2SpinVel.set(w2Rad).cross(r2);
+						}
+						v2Contact.set(obj2Velocity).add(obj2SpinVel);
+						obj2VelModified = true;
+					}
+				}
+			}
+		}
+
+		float jnImpact = 0.0f;
+		float mImpact1 = 0.0f;
+		float mImpact2 = 0.0f;
+		for (int k = 0; k < numPts; k++) {
+			jnImpact += pgsAcc[k];
+			mImpact1 += pgsS1[k] * pgsAcc[k];
+			mImpact2 += pgsS2[k] * pgsAcc[k];
+		}
+
+		// 4 & 5. Coupled Coulomb Friction and Support-Patch Normal Torque (Zero Moment Point + 2x2 Pivot Solver)
+		float friction = FastMath.min(object.friction, object2.friction);
+		float jnForce = normalAccel * deltaTime;
+		float jnTotal = jnImpact + jnForce;
+		boolean appliedSlipAndNormal = false;
+
+		if (friction > 0.0f) {
+			// Dampen twisting spin around the contact normal without affecting rolling spin
+			float normalSpin = angularVelocity.dot(unitOverlapVector);
+			float spinScale = Math.max(0.0f, 1.0f - 10.0f * friction * deltaTime);
+			float spinReduction = (1.0f - spinScale) * normalSpin;
+			angularVelocity.x -= spinReduction * unitOverlapVector.x;
+			angularVelocity.y -= spinReduction * unitOverlapVector.y;
+			angularVelocity.z -= spinReduction * unitOverlapVector.z;
+			w1Rad.set(angularVelocity).scale(invDeg);
+
+			if (jnTotal > 0.0f) {
+				// Predicted post-force velocity at the contact anchor in the tangent plane
+				vPred.set(
+						velocity.x + totalForce.x * deltaTime,
+						velocity.y + totalForce.y * deltaTime,
+						velocity.z + totalForce.z * deltaTime
+				);
+				wPredRad.set(
+						w1Rad.x + totalTorque.x * invDeg * deltaTime,
+						w1Rad.y + totalTorque.y * invDeg * deltaTime,
+						w1Rad.z + totalTorque.z * invDeg * deltaTime
+				);
+				if (pitchRollLocked) {
+					surfaceVelocity.set(vPred);
+				} else {
+					spinVel.set(wPredRad).cross(rAnchor);
+					surfaceVelocity.set(vPred).add(spinVel);
+				}
+
+				relativeSurfaceVelocity.set(surfaceVelocity).subtract(v2Contact);
+				float relNormal = relativeSurfaceVelocity.dot(unitOverlapVector);
+				vTangential.set(
+						relativeSurfaceVelocity.x - relNormal * unitOverlapVector.x,
+						relativeSurfaceVelocity.y - relNormal * unitOverlapVector.y,
+						relativeSurfaceVelocity.z - relNormal * unitOverlapVector.z
+				);
+
+				float slipSpeed = vTangential.length();
+				if (slipSpeed > 0.0001f) {
+					appliedSlipAndNormal = true;
+					slipDir.set(vTangential).scale(1.0f / slipSpeed);
+					slipPerp.set(unitOverlapVector).cross(slipDir).normalize();
+
+					// Project support rectangle [s1Min, s1Max] x [s2Min, s2Max] onto slipDir and slipPerp
+					float a1 = slipDir.dot(t1);
+					float a2 = slipDir.dot(t2);
+					float sSlipMax = Math.max(a1 * s1Min, a1 * s1Max) + Math.max(a2 * s2Min, a2 * s2Max);
+					float sSlipMin = Math.min(a1 * s1Min, a1 * s1Max) + Math.min(a2 * s2Min, a2 * s2Max);
+
+					float b1 = slipPerp.dot(t1);
+					float b2 = slipPerp.dot(t2);
+					float sPerpMax = Math.max(b1 * s1Min, b1 * s1Max) + Math.max(b2 * s2Min, b2 * s2Max);
+					float sPerpMin = Math.min(b1 * s1Min, b1 * s1Max) + Math.min(b2 * s2Min, b2 * s2Max);
+
+					// Exact remaining normal-reaction moment budget along slipDir after Step 3
+					float mAlready = a1 * mImpact1 + a2 * mImpact2;
+					float dMMin = sSlipMin * jnTotal - mAlready;
+					float dMMax = sSlipMax * jnTotal - mAlready;
+
+					float maxFrictionImpulse = friction * jnTotal;
+					float jtTrans = Math.min(slipSpeed, maxFrictionImpulse);
+					float dMReq = dMax * jtTrans;
+
+					boolean offCenterPivot = (sSlipMin > 0.0001f || sSlipMax < -0.0001f);
+
+					if (pitchRollLocked || (!offCenterPivot && dMReq >= dMMin && dMReq <= dMMax)) {
+						// Pitch/roll locked or flat support base balances friction's tipping torque: pure static hold or non-rolling slide
+						velocity.x -= jtTrans * slipDir.x;
+						velocity.y -= jtTrans * slipDir.y;
+						velocity.z -= jtTrans * slipDir.z;
+					} else {
+						rollAxis.set(slipDir).cross(unitOverlapVector);
+						float rollAxisLen = rollAxis.length();
+						if (rollAxisLen > 0.0001f) {
+							rollAxis.scale(1.0f / rollAxisLen);
+							applyInverseInertia(rollAxis, object, originalRotation, tempInvInertia);
+							float invI = rollAxis.dot(tempInvInertia);
+
+							float deltaJn = 0.0f;
+							float jt;
+							float netAngImpulse;
+
+							if (offCenterPivot) {
+								// Exact coupled 2x2 normal + friction pivot solver at off-center edge/corner sEff
+								float sEff = (sSlipMin > 0.0001f) ? sSlipMin : sSlipMax;
+								float vPnFree = relNormal + jnForce;
+								float jnEdge;
+								if (vPnFree <= 0.0f) {
+									jnEdge = 0.0f;
+									float maxF0 = friction * jnImpact;
+									float wt0 = 1.0f + dMax * dMax * invI;
+									jt = Math.max(-maxF0, Math.min(maxF0, slipSpeed / wt0));
+								} else {
+									float aNN = 1.0f + sEff * sEff * invI;
+									float aTT = 1.0f + dMax * dMax * invI;
+									float aNT = sEff * dMax * invI;
+									float det = 1.0f + (sEff * sEff + dMax * dMax) * invI;
+									jnEdge = (aTT * vPnFree + aNT * slipSpeed) / det;
+									jt = (aNT * vPnFree + aNN * slipSpeed) / det;
+
+									if (jnEdge < 0.0f) {
+										jnEdge = 0.0f;
+										float maxF0 = friction * jnImpact;
+										jt = Math.max(-maxF0, Math.min(maxF0, slipSpeed / aTT));
+									} else {
+										float maxF = friction * (jnImpact + jnEdge);
+										if (jt > maxF) {
+											float slipDenom = aNN - friction * aNT;
+											if (slipDenom > 0.1f) {
+												jnEdge = Math.max(0.0f, (vPnFree + friction * aNT * jnImpact) / slipDenom);
+												jt = friction * (jnImpact + jnEdge);
+											} else {
+												jnEdge = vPnFree / aNN;
+												jt = Math.min(slipSpeed, friction * (jnImpact + jnEdge));
+											}
+										} else if (jt < -maxF) {
+											float slipDenom = aNN + friction * aNT;
+											if (slipDenom > 0.1f) {
+												jnEdge = Math.max(0.0f, (vPnFree - friction * aNT * jnImpact) / slipDenom);
+												jt = -friction * (jnImpact + jnEdge);
+											} else {
+												jnEdge = vPnFree / aNN;
+												jt = -Math.min(Math.abs(slipSpeed), friction * (jnImpact + jnEdge));
+											}
+										}
+									}
+								}
+								// Adjust normal velocity relative to Step 1's pre-cancelled jnForce
+								deltaJn = jnEdge - jnForce;
+								netAngImpulse = dMax * jt - sEff * jnEdge;
+							} else {
+								// Rolling curved surface (dM = 0) or flat base exceeding tipping limit (dM = dMMax)
+								float dM = Math.max(dMMin, Math.min(dMMax, dMReq));
+								float wt = 1.0f + dMax * dMax * invI;
+								float jtRoll = (slipSpeed + dMax * invI * dM) / wt;
+								jt = Math.max(0.0f, Math.min(jtRoll, maxFrictionImpulse));
+								netAngImpulse = dMax * jt - dM;
+							}
+
+							velocity.x -= deltaJn * unitOverlapVector.x + jt * slipDir.x;
+							velocity.y -= deltaJn * unitOverlapVector.y + jt * slipDir.y;
+							velocity.z -= deltaJn * unitOverlapVector.z + jt * slipDir.z;
+
+							if (Math.abs(netAngImpulse) > 0.00001f && invI > 0.0f) {
+								tempAngImpulse.set(rollAxis).scale(netAngImpulse);
+								applyInverseInertia(tempAngImpulse, object, originalRotation, tempAngDelta);
+								if (dRay > 0.0f) {
+									clampFlatFaceSettling(tempAngDelta, w1Rad, faceNormalDot, deltaTime);
+								}
+								angularVelocity.x += tempAngDelta.x * FastMath.TODEGREES;
+								angularVelocity.y += tempAngDelta.y * FastMath.TODEGREES;
+								angularVelocity.z += tempAngDelta.z * FastMath.TODEGREES;
+								w1Rad.set(angularVelocity).scale(invDeg);
+							}
+						} else {
+							velocity.x -= jtTrans * slipDir.x;
+							velocity.y -= jtTrans * slipDir.y;
+							velocity.z -= jtTrans * slipDir.z;
+						}
+					}
+
+					// Apply orthogonal off-center resting normal torque along slipPerp if CM lies outside [sPerpMin, sPerpMax]
+					if (!pitchRollLocked) {
+						float sPerpZero = Math.max(sPerpMin, Math.min(sPerpMax, 0.0f));
+						if (jnForce > 0.0f && Math.abs(sPerpZero) > 0.0001f) {
+							rNormalOffset.set(slipPerp).scale(sPerpZero);
+							tempCross.set(rNormalOffset).cross(unitOverlapVector);
+							applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+							float rotTerm = tempCross.dot(tempInvInertia);
+							float jnCorner = jnForce / (1.0f + rotTerm);
+							tempAngDelta.set(tempInvInertia).scale(-jnCorner);
+							if (dRay > 0.0f) {
+								clampFlatFaceSettling(tempAngDelta, w1Rad, faceNormalDot, deltaTime);
+							}
+							angularVelocity.x += tempAngDelta.x * FastMath.TODEGREES;
+							angularVelocity.y += tempAngDelta.y * FastMath.TODEGREES;
+							angularVelocity.z += tempAngDelta.z * FastMath.TODEGREES;
+							w1Rad.set(angularVelocity).scale(invDeg);
+						}
+					}
+				}
+			}
+		}
+
+		// If friction/slip path did not run, still apply off-center resting normal torque (e.g. tilted box on a frictionless floor)
+		if (!pitchRollLocked && !appliedSlipAndNormal && jnForce > 0.0f && (Math.abs(s1Zero) > 0.0001f || Math.abs(s2Zero) > 0.0001f)) {
+			rNormalOffset.set(
+					t1.x * s1Zero + t2.x * s2Zero,
+					t1.y * s1Zero + t2.y * s2Zero,
+					t1.z * s1Zero + t2.z * s2Zero
+			);
+			tempCross.set(rNormalOffset).cross(unitOverlapVector);
+			applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+			float rotTerm = tempCross.dot(tempInvInertia);
+			float jnCorner = jnForce / (1.0f + rotTerm);
+			float deltaJn = jnCorner - jnForce;
+			velocity.x -= deltaJn * unitOverlapVector.x;
+			velocity.y -= deltaJn * unitOverlapVector.y;
+			velocity.z -= deltaJn * unitOverlapVector.z;
+			tempAngDelta.set(tempInvInertia).scale(-jnCorner);
+			if (dRay > 0.0f) {
+				clampFlatFaceSettling(tempAngDelta, w1Rad, faceNormalDot, deltaTime);
+			}
+			angularVelocity.x += tempAngDelta.x * FastMath.TODEGREES;
+			angularVelocity.y += tempAngDelta.y * FastMath.TODEGREES;
+			angularVelocity.z += tempAngDelta.z * FastMath.TODEGREES;
+		}
+
+		// Snap sub-noise angular velocity dust to exact zero so WWQuaternion.prespin lookup quantization
+		// cannot introduce phantom rotational drift on resting objects.
+		if (totalTorque.isZero() && angularVelocity.length() < 0.01f) {
+			angularVelocity.zero();
+		}
+
+		if (obj2VelModified) {
+			applyMovementFreedom(obj2Velocity, object2, rotation2);
+			applyRotationFreedom(obj2AngularVelocity, object2, rotation2);
+			object2.setOrientation(position2, rotation2, obj2Velocity, obj2AngularVelocity, worldTime);
+		}
+	}
+}

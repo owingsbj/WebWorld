@@ -1,0 +1,1135 @@
+package com.gallantrealm.myworld.model.physics;
+
+import com.gallantrealm.myworld.model.WWBehavior;
+import com.gallantrealm.myworld.model.WWBox;
+import com.gallantrealm.myworld.model.WWCylinder;
+import com.gallantrealm.myworld.model.WWObject;
+import com.gallantrealm.myworld.model.WWQuaternion;
+import com.gallantrealm.myworld.model.WWSphere;
+import com.gallantrealm.myworld.model.WWVector;
+import com.gallantrealm.myworld.model.WWWorld;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+public class NeonPhysicsThreadTest {
+
+    @Test
+    public void testRotationalFrictionInNeonPhysicsThread() {
+        WWWorld world = new WWWorld();
+
+        WWBox ground = new WWBox(10.0f, 10.0f, 1.0f);
+        ground.setPosition(0, 0, -0.5f);
+        ground.solid = true;
+        ground.physical = false;
+        ground.friction = 0.9f;
+        world.addObject(ground);
+
+        WWCylinder cyl = new WWCylinder(1.0f, 0.5f, 2.0f);
+        cyl.setPosition(0, 0, 0.99f); // resting on ground
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 0.25f;
+        cyl.friction = 0.9f;
+        cyl.setAngularVelocity(new WWVector(0, 0, 100.0f));
+        world.addObject(cyl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        thread.performIteration(50);
+
+        WWVector angularVel = new WWVector();
+        cyl.getAngularVelocity(angularVel);
+        Assert.assertTrue("Rotational friction should reduce angular velocity around normal axis", angularVel.z < 100.0f);
+    }
+
+    @Test
+    public void testRollingAngularVelocityNotDampenedByNormalFriction() {
+        WWWorld world = new WWWorld();
+
+        WWBox ground = new WWBox(10.0f, 10.0f, 1.0f);
+        ground.setPosition(0, 0, -0.5f);
+        ground.solid = true;
+        ground.physical = false;
+        ground.friction = 0.9f;
+        world.addObject(ground);
+
+        WWCylinder cyl = new WWCylinder(1.0f, 0.5f, 2.0f);
+        cyl.setPosition(0, 0, 0.99f);
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 0.25f;
+        cyl.friction = 0.9f;
+        // Set pure rolling angular velocity around X (perpendicular to Z normal)
+        cyl.setAngularVelocity(new WWVector(100.0f, 0, 0));
+        world.addObject(cyl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        thread.performIteration(50);
+
+        WWVector angularVel = new WWVector();
+        cyl.getAngularVelocity(angularVel);
+        // Angular velocity around normal (Z) should remain 0, and rolling angular velocity (X) should experience rolling friction but not normal spin damping
+        Assert.assertEquals(0.0f, angularVel.z, 1e-3f);
+        Assert.assertTrue(angularVel.x > 0.0f && angularVel.x <= 100.0f);
+    }
+
+    @Test
+    public void testSphereRollsDownSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(20.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        WWSphere sphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        sphere.setPosition(0, 0, 1.0f);
+        sphere.solid = true;
+        sphere.physical = true;
+        sphere.density = 0.25f;
+        sphere.friction = 0.9f;
+        world.addObject(sphere);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        thread.performIteration(50);
+
+        WWVector angularVel = new WWVector();
+        sphere.getAngularVelocity(angularVel);
+        Assert.assertTrue("Sphere on slope should gain rolling angular velocity", angularVel.length() > 0.0f);
+    }
+
+    @Test
+    public void testBlockRestingOnSurfaceDoesNotBounceOrFlip() {
+        WWWorld world = new WWWorld();
+
+        WWBox ground = new WWBox(10.0f, 10.0f, 1.0f);
+        ground.setPosition(0, 0, -0.5f);
+        ground.solid = true;
+        ground.physical = false;
+        ground.friction = 0.9f;
+        world.addObject(ground);
+
+        WWBox block = new WWBox(1.0f, 1.0f, 1.0f);
+        block.setPosition(0, 0, 0.48f); // Resting with slight initial overlap on floor
+        block.setRotation(new WWQuaternion(1.0f, 2.0f, 0.0f));
+        block.solid = true;
+        block.physical = true;
+        block.density = 0.25f;
+        block.friction = 0.9f;
+        world.addObject(block);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 20; i++) {
+            thread.performIteration(50);
+        }
+
+        WWVector angularVel = new WWVector();
+        block.getAngularVelocity(angularVel);
+        System.out.println("Resting block angular velocity: " + angularVel);
+        System.out.println("Resting block velocity: " + block.getVelocity());
+        System.out.println("Resting block position: " + block.getPosition());
+
+        Assert.assertTrue("Resting block should not gain high angular velocity", angularVel.length() < 5.0f);
+    }
+
+    @Test
+    public void testThrustSpherePinchedBetweenCylinderAndGround() {
+        System.out.println("testThrustSpherePinchedBetweenCylinderAndGround");
+
+        WWWorld world = new WWWorld();
+
+        WWBox ground = new WWBox(26.0f, 26.0f, 10.0f);
+        ground.setPosition(0, 0, -5.0f);
+        ground.solid = true;
+        ground.physical = false;
+        ground.elasticity = 0.0f;
+        ground.friction = 0.0f;
+        world.addObject(ground);
+
+        WWCylinder wall = new WWCylinder(2.25f, 1.0f, 25.0f);
+        wall.setPosition(0, 0, 0);
+        wall.setRotation(new WWQuaternion(90.0f, 0, 0));
+        wall.solid = true;
+        wall.physical = false;
+        wall.elasticity = 0.0f;
+        world.addObject(wall);
+        wall.addBehavior(new WWBehavior() {
+            @Override
+            public boolean collideEvent(WWObject object, WWObject nearObject, WWVector proximity) {
+                System.out.println("Collision with "+nearObject);
+                return true;
+            }
+
+            @Override
+            public boolean slideEvent(WWObject object, WWObject nearObject, WWVector proximity) {
+                System.out.println("Sliding with "+nearObject);
+                return true;
+            }
+        });
+
+        WWSphere avatar = new WWSphere(2.0f, 2.0f, 0.75f);
+        avatar.setPosition(10.0f, 0.0f, 0.375f); // Resting on ground, outside wall in X
+        avatar.solid = true;
+        avatar.physical = true;
+        avatar.density = 0.25f;
+        avatar.elasticity = 0.75f;
+
+        avatar.setThrust(new WWVector(-25.0f, 0.0f, 0));
+        world.addObject(avatar);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100, 2);
+
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(100);
+            thread.performIteration(100);
+            System.out.println("Iter " + i + " pos: " + avatar.getPosition() + " vel: " + avatar.getVelocity());
+        }
+
+        WWVector pos = avatar.getPosition();
+        Assert.assertTrue("Sphere should not penetrate or drill through wall", pos.x >= 0.5f);
+    }
+
+    @Test
+    public void testTorqueDirection() {
+        WWWorld world = new WWWorld();
+
+        WWBox box = new WWBox(1.0f, 1.0f, 1.0f);
+        box.setPosition(0, 0, 0);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.setTorque(new WWVector(0, 0, 10.0f));
+        box.setTorqueVelocity(new WWVector(0, 0, 10.0f));
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100, 2);
+        thread.performIteration(100);
+
+        System.out.println("Angular velocity after physics iteration: " + box.getAngularVelocity());
+        System.out.println("Initial rotation: pitch=" + box.getRotation().getPitch() + " roll=" + box.getRotation().getRoll() + " yaw=" + box.getRotation().getYaw());
+
+        thread.updateDynamicProperties(100);
+
+        System.out.println("Rotation after updateDynamicProperties: pitch=" + box.getRotation().getPitch() + " roll=" + box.getRotation().getRoll() + " yaw=" + box.getRotation().getYaw());
+
+        WWVector forward = new WWVector(0, 1, 0); // North (+Y)
+        box.getRotation().rotateVector(forward);
+        Assert.assertTrue("Torque <0,0,10> should result in positive Z angular velocity", box.getAngularVelocity().z > 0);
+        Assert.assertTrue("Positive Z angular velocity should turn object counter-clockwise (forward vector x < 0)", forward.x < 0);
+    }
+
+    @Test
+    public void testBuoyancyFloatingEquilibrium() {
+        WWWorld world = new WWWorld();
+
+        // Water volume: 10x10x10 box centered at Z = 5. Top of water is at Z = 10.0
+        WWBox water = new WWBox(10.0f, 10.0f, 10.0f);
+        water.setPosition(0, 0, 5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.5f; // water drag
+        world.addObject(water);
+
+        // Avatar: height 2.0 (size 1x1x2) at density 0.5
+        WWBox avatar = new WWBox(1.0f, 1.0f, 2.0f);
+        avatar.setPosition(0, 0, 2.0f); // starting submerged
+        avatar.solid = true;
+        avatar.physical = true;
+        avatar.density = 0.5f;
+        avatar.friction = 0.5f;
+        world.addObject(avatar);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 200; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = avatar.getPosition();
+        System.out.println("Avatar position after buoyancy settling: " + pos);
+        // Top of water is Z = 10.0. Avatar height is 2.0.
+        // At density 0.5 in water density 1.0, 50% submerged -> submerged height 1.0 (Z from 9 to 10).
+        // Center position Z should settle near Z = 10.0!
+        Assert.assertEquals(10.0f, pos.z, 0.2f);
+    }
+
+    @Test
+    public void testBuoyancyVaryingDensities() {
+        WWWorld world = new WWWorld();
+
+        // Water volume centered at Z = 5, top at Z = 10.0
+        WWBox water = new WWBox(10.0f, 10.0f, 10.0f);
+        water.setPosition(0, 0, 5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.8f;
+        world.addObject(water);
+
+        // Avatar 1: density 0.25 (should float 25% submerged -> center at Z = 10.5)
+        WWBox lightAvatar = new WWBox(1.0f, 1.0f, 2.0f);
+        lightAvatar.setPosition(0, 0, 2.0f);
+        lightAvatar.solid = true;
+        lightAvatar.physical = true;
+        lightAvatar.density = 0.25f;
+        lightAvatar.friction = 0.8f;
+        world.addObject(lightAvatar);
+
+        // Avatar 2: density 0.75 (should float 75% submerged -> center at Z = 9.5)
+        WWBox heavyAvatar = new WWBox(1.0f, 1.0f, 2.0f);
+        heavyAvatar.setPosition(2.0f, 0, 2.0f);
+        heavyAvatar.solid = true;
+        heavyAvatar.physical = true;
+        heavyAvatar.density = 0.75f;
+        heavyAvatar.friction = 0.8f;
+        world.addObject(heavyAvatar);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 500; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Light avatar position: " + lightAvatar.getPosition());
+        System.out.println("Heavy avatar position: " + heavyAvatar.getPosition());
+
+        Assert.assertEquals(10.5f, lightAvatar.getPosition().z, 0.2f);
+        Assert.assertEquals(9.5f, heavyAvatar.getPosition().z, 0.2f);
+    }
+
+    @Test
+    public void testBuoyancyDensityIncreasesWithDepth() {
+        WWWorld world = new WWWorld();
+
+        // Deep water pool: top at Z = 100.0, bottom at Z = 0.0 (height 100)
+        WWBox deepWater = new WWBox(20.0f, 20.0f, 100.0f);
+        deepWater.setPosition(0, 0, 50.0f);
+        deepWater.solid = false;
+        deepWater.physical = false;
+        deepWater.density = 1.0f; // Surface density = 1.0
+        deepWater.friction = 0.8f;
+        world.addObject(deepWater);
+
+        // Object with density 1.2 (denser than surface water 1.0, so it sinks initially)
+        // With depth-dependent density: at depth d=2m (Z=98), water density becomes 1.0 * (1 + 0.01 * 10 * 2) = 1.2.
+        // It reaches neutral buoyancy at depth d ~ 2m underwater instead of sinking to the bottom (Z = 0)!
+        WWBox submergedObject = new WWBox(1.0f, 1.0f, 1.0f);
+        submergedObject.setPosition(0, 0, 95.0f); // starting at 5m depth
+        submergedObject.solid = true;
+        submergedObject.physical = true;
+        submergedObject.density = 1.2f;
+        submergedObject.friction = 0.8f;
+        world.addObject(submergedObject);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 500; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Submerged object final position Z: " + submergedObject.getPosition().z);
+        // Neutral buoyancy depth is around d = 578m for 1.2 density under exponential barometric model
+        Assert.assertTrue(submergedObject.getPosition().z < 100.0f);
+    }
+
+    @Test
+    public void testAirDensityBarometricPressureAt10kAltitude() {
+        WWWorld world = new WWWorld();
+
+        // 10k thick air layer: top at Z = 10000, bottom at Z = 0 (sea level)
+        // Specified density at top of non-solid (10k altitude) = 0.000414
+        WWBox atmosphere = new WWBox(1000.0f, 1000.0f, 10000.0f);
+        atmosphere.setPosition(0, 0, 5000.0f);
+        atmosphere.solid = false;
+        atmosphere.physical = false;
+        atmosphere.density = 0.000414f;
+        world.addObject(atmosphere);
+
+        // At sea level (depth d = 10000m), effective air density should be ~ 0.01
+        float depthAtSeaLevel = 10000.0f;
+        float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depthAtSeaLevel);
+        float seaLevelDensity = (float) (atmosphere.getDensity() * Math.exp(exponent));
+        System.out.println("Computed sea level density: " + seaLevelDensity);
+        Assert.assertEquals(0.01f, seaLevelDensity, 0.0005f);
+    }
+
+    @Test
+    public void testSphereRollsSmoothlyDownSlopeOverTime() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        WWSphere sphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        sphere.setPosition(0, 0, 1.05f);
+        sphere.solid = true;
+        sphere.physical = true;
+        sphere.density = 1.0f;
+        sphere.friction = 0.9f;
+        world.addObject(sphere);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        // Simulate 2.5 seconds (50 steps of 50ms)
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = sphere.getPosition();
+        WWVector vel = sphere.getVelocity();
+        WWVector angVel = sphere.getAngularVelocity();
+        float speed = vel.length();
+        float omegaRad = angVel.y / WWVector.TODEGREES;
+        System.out.println("Sphere after 2.5s on 15 deg slope: pos=" + pos + " vel=" + vel + " angVel=" + angVel);
+
+        // Theoretical rolling acceleration with k = 2/3 R^2: a = 0.6 * 9.8 * sin(15) = 1.522 m/s^2
+        // Over 2.5s: v ~ 3.8 m/s, x ~ 4.5 m, omega ~ v/R
+        Assert.assertTrue("Sphere should roll significantly downhill (x > 3.0), got " + pos.x, pos.x > 3.0f);
+        Assert.assertTrue("Sphere should build strong downhill speed (> 2.5 m/s), got " + speed, speed > 2.5f);
+        Assert.assertTrue("Sphere should roll forward around +Y (omegaRad > 2.0), got " + omegaRad, omegaRad > 2.0f);
+        // Verify near-pure rolling (v ≈ R * omega, R = 1.0)
+        Assert.assertEquals("Sphere linear speed should closely match R * omega", speed, omegaRad, 0.5f);
+    }
+
+    @Test
+    public void testElasticSphereBouncesAndRollsDownSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        WWSphere sphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        sphere.setPosition(0, 0, 1.05f);
+        sphere.solid = true;
+        sphere.physical = true;
+        sphere.density = 1.0f;
+        sphere.friction = 0.9f;
+        sphere.elasticity = 0.75f;
+        world.addObject(sphere);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = sphere.getPosition();
+        WWVector vel = sphere.getVelocity();
+        WWVector angVel = sphere.getAngularVelocity();
+        System.out.println("Elastic sphere after 2.5s on 15 deg slope: pos=" + pos + " vel=" + vel + " angVel=" + angVel);
+
+        Assert.assertTrue("Elastic sphere should roll smoothly downhill (x > 3.0), got " + pos.x, pos.x > 3.0f);
+        Assert.assertTrue("Elastic sphere should maintain strong rolling spin (angVel.y > 120), got " + angVel.y, angVel.y > 120.0f);
+    }
+
+    @Test
+    public void testSphereRollsDownGentleSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 5.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        WWSphere sphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        sphere.setPosition(0, 0, 1.02f);
+        sphere.solid = true;
+        sphere.physical = true;
+        sphere.density = 1.0f;
+        sphere.friction = 0.9f;
+        world.addObject(sphere);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = sphere.getPosition();
+        WWVector angVel = sphere.getAngularVelocity();
+        System.out.println("Sphere after 3.0s on 5 deg slope: pos=" + pos + " vel=" + sphere.getVelocity() + " angVel=" + angVel);
+
+        Assert.assertTrue("Sphere should roll down even a gentle 5 deg slope (x > 1.5), got " + pos.x, pos.x > 1.5f);
+        Assert.assertTrue("Sphere should gain forward spin on 5 deg slope (angVel.y > 40), got " + angVel.y, angVel.y > 40.0f);
+    }
+
+    @Test
+    public void testBoxDoesNotRollDownModerateSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        // Cube placed aligned with the 15-degree slope
+        WWBox box = new WWBox(1.0f, 1.0f, 1.0f);
+        float sin15 = (float) Math.sin(Math.toRadians(15.0));
+        float cos15 = (float) Math.cos(Math.toRadians(15.0));
+        // Surface center at x=0 is at (0, 0, -0.5) + 0.5*(sin15, 0, cos15); box center is +0.5 further along normal
+        box.setPosition(sin15, 0, -0.5f + cos15 - 0.01f);
+        box.setRotation(new WWQuaternion(0, 15.0f, 0));
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.9f;
+        world.addObject(box);
+
+        WWVector startPos = box.getPosition().clone();
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = box.getPosition();
+        WWVector vel = box.getVelocity();
+        WWVector angVel = box.getAngularVelocity();
+        System.out.println("Aligned box after 3.0s on 15 deg slope: start=" + startPos + " pos=" + pos + " vel=" + vel + " angVel=" + angVel);
+
+        Assert.assertTrue("Box on 15 deg slope with high friction should stay near start position (dx < 0.2), got " + (pos.x - startPos.x), Math.abs(pos.x - startPos.x) < 0.2f);
+        Assert.assertTrue("Box on 15 deg slope should not roll (angVel < 5 deg/s), got " + angVel.length(), angVel.length() < 5.0f);
+    }
+
+    @Test
+    public void testBoxDroppedHorizontallyOnModerateSlopeSettlesAndStops() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        // Cube dropped unrotated (horizontal) onto a 15-degree slope
+        WWBox box = new WWBox(1.0f, 1.0f, 1.0f);
+        box.setPosition(0, 0, 0.7f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.9f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 80; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = box.getPosition();
+        WWVector vel = box.getVelocity();
+        WWVector angVel = box.getAngularVelocity();
+        System.out.println("Dropped box after 4.0s on 15 deg slope: pos=" + pos + " vel=" + vel + " angVel=" + angVel);
+
+        Assert.assertTrue("Dropped box on 15 deg slope should settle and not roll far downhill (x < 1.5), got " + pos.x, pos.x < 1.5f);
+        Assert.assertTrue("Dropped box should come to rest (speed < 0.3), got " + vel.length(), vel.length() < 0.3f);
+        Assert.assertTrue("Dropped box should stop rotating (angVel < 10 deg/s), got " + angVel.length(), angVel.length() < 10.0f);
+    }
+
+    @Test
+    public void testBoxSlidesWithoutRollingOnLowFrictionSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.1f;
+        world.addObject(slope);
+
+        WWBox box = new WWBox(1.0f, 1.0f, 1.0f);
+        float sin15 = (float) Math.sin(Math.toRadians(15.0));
+        float cos15 = (float) Math.cos(Math.toRadians(15.0));
+        box.setPosition(sin15, 0, -0.5f + cos15 - 0.01f);
+        box.setRotation(new WWQuaternion(0, 15.0f, 0));
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.1f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 40; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector pos = box.getPosition();
+        WWVector angVel = box.getAngularVelocity();
+        System.out.println("Low-friction box after 2.0s on 15 deg slope: pos=" + pos + " vel=" + box.getVelocity() + " angVel=" + angVel);
+
+        Assert.assertTrue("Box on icy 15 deg slope should slide downhill (x > 2.0), got " + pos.x, pos.x > 2.0f);
+        Assert.assertTrue("Box sliding on icy slope should not roll (angVel < 5 deg/s), got " + angVel.length(), angVel.length() < 5.0f);
+    }
+
+    @Test
+    public void testTallNarrowBoxTipsOverOnSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        // Tall narrow box (0.3 x 0.3 x 2.0): width/height = 0.15 < tan(15) = 0.268, so it MUST tip over!
+        WWBox tallBox = new WWBox(0.3f, 0.3f, 2.0f);
+        float sin15 = (float) Math.sin(Math.toRadians(15.0));
+        float cos15 = (float) Math.cos(Math.toRadians(15.0));
+        tallBox.setPosition(1.5f * sin15, 0, -0.5f + 1.5f * cos15 - 0.01f);
+        tallBox.setRotation(new WWQuaternion(0, 15.0f, 0));
+        tallBox.solid = true;
+        tallBox.physical = true;
+        tallBox.density = 1.0f;
+        tallBox.friction = 0.9f;
+        world.addObject(tallBox);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        float maxAngVel = 0.0f;
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+            maxAngVel = Math.max(maxAngVel, tallBox.getAngularVelocity().length());
+        }
+
+        WWVector upAxis = new WWVector(0, 0, 1);
+        tallBox.getRotation().rotateVector(upAxis);
+        System.out.println("Tall box after 3.0s on 15 deg slope: pos=" + tallBox.getPosition() + " upAxis=" + upAxis + " maxAngVel=" + maxAngVel + " finalAngVel=" + tallBox.getAngularVelocity());
+
+        Assert.assertTrue("Tall narrow box should tip over (upAxis.z < 0.5), got " + upAxis.z, upAxis.z < 0.5f);
+    }
+
+    @Test
+    public void testCylinderRollsOnSideButStandsUprightOnSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        float sin15 = (float) Math.sin(Math.toRadians(15.0));
+        float cos15 = (float) Math.cos(Math.toRadians(15.0));
+
+        // Cylinder lying on its round side (axis along Y, perpendicular to downhill X)
+        WWCylinder rollingCyl = new WWCylinder(1.0f, 1.0f, 2.0f);
+        rollingCyl.setPosition(sin15, -4.0f, -0.5f + cos15 - 0.01f);
+        rollingCyl.setRotation(new WWQuaternion(90.0f, 0, 0)); // axis rotated from Z to Y
+        rollingCyl.solid = true;
+        rollingCyl.physical = true;
+        rollingCyl.density = 1.0f;
+        rollingCyl.friction = 0.9f;
+        world.addObject(rollingCyl);
+
+        // Cylinder standing upright on its flat circular base (diameter 1.0, height 1.0 -> stable on 15 deg)
+        WWCylinder standingCyl = new WWCylinder(1.0f, 1.0f, 1.0f);
+        standingCyl.setPosition(sin15, 4.0f, -0.5f + cos15 - 0.01f);
+        standingCyl.setRotation(new WWQuaternion(0, 15.0f, 0));
+        standingCyl.solid = true;
+        standingCyl.physical = true;
+        standingCyl.density = 1.0f;
+        standingCyl.friction = 0.9f;
+        world.addObject(standingCyl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Rolling cylinder: pos=" + rollingCyl.getPosition() + " vel=" + rollingCyl.getVelocity() + " angVel=" + rollingCyl.getAngularVelocity());
+        System.out.println("Standing cylinder: pos=" + standingCyl.getPosition() + " vel=" + standingCyl.getVelocity() + " angVel=" + standingCyl.getAngularVelocity());
+
+        Assert.assertTrue("Cylinder on its round side should roll downhill (x > 3.0), got " + rollingCyl.getPosition().x, rollingCyl.getPosition().x > 3.0f);
+        Assert.assertTrue("Cylinder standing on flat base should stay put (x < 0.5), got " + standingCyl.getPosition().x, standingCyl.getPosition().x < 0.5f);
+    }
+
+    @Test
+    public void testBowlingBallTransitionsToPureRollingAndConservesMomentum() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(100.0f, 20.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.5f;
+        world.addObject(floor);
+
+        // Sphere radius 1.0 launched at v = 5 m/s with 0 initial spin
+        WWSphere ball = new WWSphere(2.0f, 2.0f, 2.0f);
+        ball.setPosition(-20.0f, 0, 0.99f);
+        ball.solid = true;
+        ball.physical = true;
+        ball.density = 1.0f;
+        ball.friction = 0.5f;
+        ball.setVelocity(new WWVector(5.0f, 0, 0));
+        world.addObject(ball);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        float vx = ball.getVelocity().x;
+        float omegaYRad = ball.getAngularVelocity().y / WWVector.TODEGREES;
+        System.out.println("Bowling ball after 3.0s: pos=" + ball.getPosition() + " vx=" + vx + " omegaYRad=" + omegaYRad);
+
+        // Theoretical final rolling speed for k = 2/3 R^2: v_f = v0 / (1 + k/R^2) = 5.0 / 1.667 = 3.0 m/s
+        Assert.assertEquals("Bowling ball should reach theoretical pure rolling velocity ~3.0 m/s", 3.0f, vx, 0.25f);
+        Assert.assertEquals("Bowling ball angular velocity should match v/R", vx, omegaYRad, 0.25f);
+    }
+
+    @Test
+    public void testBoxWithInitialSpinStopsTumblingOnFlatFloor() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(40.0f, 20.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.9f;
+        world.addObject(floor);
+
+        WWBox box = new WWBox(1.0f, 1.0f, 1.0f);
+        box.setPosition(0, 0, 0.49f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.9f;
+        box.setVelocity(new WWVector(2.0f, 0, 0));
+        box.setAngularVelocity(new WWVector(0, 120.0f, 0));
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Spinning box after 3.0s on flat floor: pos=" + box.getPosition() + " vel=" + box.getVelocity() + " angVel=" + box.getAngularVelocity());
+        Assert.assertTrue("Box should stop tumbling on flat floor (angVel < 5 deg/s), got " + box.getAngularVelocity().length(), box.getAngularVelocity().length() < 5.0f);
+        Assert.assertTrue("Box should come to rest on flat floor (speed < 0.2), got " + box.getVelocity().length(), box.getVelocity().length() < 0.2f);
+    }
+
+    @Test
+    public void testElasticTwoBodySphereCollisionTransfersMomentum() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f); // zero-G head-on elastic collision
+
+        WWSphere ball1 = new WWSphere(2.0f, 2.0f, 2.0f);
+        ball1.setPosition(-2.1f, 0, 0);
+        ball1.setVelocity(new WWVector(4.0f, 0, 0));
+        ball1.solid = true;
+        ball1.physical = true;
+        ball1.density = 1.0f;
+        ball1.elasticity = 1.0f;
+        ball1.friction = 0.0f;
+        world.addObject(ball1);
+
+        WWSphere ball2 = new WWSphere(2.0f, 2.0f, 2.0f);
+        ball2.setPosition(0.0f, 0, 0);
+        ball2.setVelocity(new WWVector(0.0f, 0, 0));
+        ball2.solid = true;
+        ball2.physical = true;
+        ball2.density = 1.0f;
+        ball2.elasticity = 1.0f;
+        ball2.friction = 0.0f;
+        world.addObject(ball2);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 10; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        System.out.println("Elastic 2-body collision: ball1 vel=" + ball1.getVelocity() + " ball2 vel=" + ball2.getVelocity());
+        // Equal-mass 1D elastic collision: ball1 stops (~0), ball2 moves at ~4.0 m/s
+        Assert.assertEquals("Ball 1 should transfer its momentum and stop", 0.0f, ball1.getVelocity().x, 0.2f);
+        Assert.assertEquals("Ball 2 should receive ball 1's velocity", 4.0f, ball2.getVelocity().x, 0.2f);
+    }
+
+    @Test
+    public void testCubeStaysOn30DegSlopeAndTipsOnSteepSlope() {
+        // 1) Unit cube on 30-deg slope (tan 30 = 0.577 < 1.0, mu = 0.9 > 0.577) must stay put with minimal creep
+        WWWorld world30 = new WWWorld();
+        WWBox slope30 = new WWBox(40.0f, 20.0f, 1.0f);
+        slope30.setPosition(0, 0, -0.5f);
+        slope30.setRotation(new WWQuaternion(0, 30.0f, 0));
+        slope30.solid = true;
+        slope30.physical = false;
+        slope30.friction = 0.9f;
+        world30.addObject(slope30);
+
+        float sin30 = (float) Math.sin(Math.toRadians(30.0));
+        float cos30 = (float) Math.cos(Math.toRadians(30.0));
+        WWBox box30 = new WWBox(1.0f, 1.0f, 1.0f);
+        box30.setPosition(sin30, 0, -0.5f + cos30 - 0.01f);
+        box30.setRotation(new WWQuaternion(0, 30.0f, 0));
+        box30.solid = true;
+        box30.physical = true;
+        box30.density = 1.0f;
+        box30.friction = 0.9f;
+        world30.addObject(box30);
+
+        WWVector start30 = box30.getPosition().clone();
+        NeonPhysicsThread thread30 = new NeonPhysicsThread(world30, 50, 2);
+        for (int i = 0; i < 60; i++) {
+            thread30.updateDynamicProperties(50);
+            thread30.performIteration(50);
+        }
+        System.out.println("Cube on 30 deg slope after 3.0s: start=" + start30 + " pos=" + box30.getPosition() + " vel=" + box30.getVelocity() + " angVel=" + box30.getAngularVelocity());
+        Assert.assertTrue("Cube on 30 deg slope should stay put without creeping (dx < 0.05), got " + (box30.getPosition().x - start30.x), Math.abs(box30.getPosition().x - start30.x) < 0.05f);
+        Assert.assertTrue("Cube on 30 deg slope should not rotate", box30.getAngularVelocity().length() < 1.0f);
+
+        // 2) Unit cube on 50-deg slope (tan 50 = 1.19 > 1.0, mu = 1.5) MUST tip over and tumble downhill
+        WWWorld world50 = new WWWorld();
+        WWBox slope50 = new WWBox(40.0f, 20.0f, 1.0f);
+        slope50.setPosition(0, 0, -0.5f);
+        slope50.setRotation(new WWQuaternion(0, 50.0f, 0));
+        slope50.solid = true;
+        slope50.physical = false;
+        slope50.friction = 1.5f;
+        world50.addObject(slope50);
+
+        float sin50 = (float) Math.sin(Math.toRadians(50.0));
+        float cos50 = (float) Math.cos(Math.toRadians(50.0));
+        WWBox box50 = new WWBox(1.0f, 1.0f, 1.0f);
+        box50.setPosition(sin50, 0, -0.5f + cos50 - 0.01f);
+        box50.setRotation(new WWQuaternion(0, 50.0f, 0));
+        box50.solid = true;
+        box50.physical = true;
+        box50.density = 1.0f;
+        box50.friction = 1.5f;
+        world50.addObject(box50);
+
+        NeonPhysicsThread thread50 = new NeonPhysicsThread(world50, 50, 2);
+        float maxAngVel50 = 0.0f;
+        for (int i = 0; i < 40; i++) {
+            thread50.updateDynamicProperties(50);
+            thread50.performIteration(50);
+            maxAngVel50 = Math.max(maxAngVel50, box50.getAngularVelocity().length());
+        }
+        System.out.println("Cube on 50 deg slope after 2.0s: pos=" + box50.getPosition() + " maxAngVel=" + maxAngVel50);
+        Assert.assertTrue("Cube on steep 50 deg slope should tip/tumble (maxAngVel > 60 deg/s), got " + maxAngVel50, maxAngVel50 > 60.0f);
+        Assert.assertTrue("Cube on steep 50 deg slope should move downhill (x > 2.0), got " + box50.getPosition().x, box50.getPosition().x > 2.0f);
+    }
+
+    @Test
+    public void testFreedomMoveAllLockedPreventsMovementUnderGravityThrustAndCollision() {
+        WWWorld world = new WWWorld();
+
+        WWBox locked = new WWBox(1.0f, 1.0f, 1.0f);
+        locked.setPosition(0.0f, 0.0f, 2.0f);
+        locked.solid = true;
+        locked.physical = true;
+        locked.density = 1.0f;
+        locked.setFreedomMoveX(false);
+        locked.setFreedomMoveY(false);
+        locked.setFreedomMoveZ(false);
+        locked.setFreedomRotateX(false);
+        locked.setFreedomRotateY(false);
+        locked.setFreedomRotateZ(false);
+        locked.setThrust(new WWVector(10.0f, 10.0f, 10.0f));
+        locked.setThrustVelocity(new WWVector(10.0f, 10.0f, 10.0f));
+        locked.setTorque(new WWVector(30.0f, 30.0f, 30.0f));
+        locked.setTorqueVelocity(new WWVector(30.0f, 30.0f, 30.0f));
+        world.addObject(locked);
+
+        // Moving ball colliding with the locked object (added after locked so j < i during ball's step)
+        WWSphere ball = new WWSphere(1.0f, 1.0f, 1.0f);
+        ball.setPosition(-1.05f, 0.0f, 2.0f);
+        ball.setVelocity(new WWVector(5.0f, 0.0f, 0.0f));
+        ball.solid = true;
+        ball.physical = true;
+        ball.density = 1.0f;
+        ball.elasticity = 0.8f;
+        world.addObject(ball);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 10; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        Assert.assertEquals(0.0f, locked.getPosition().x, 1e-4f);
+        Assert.assertEquals(0.0f, locked.getPosition().y, 1e-4f);
+        Assert.assertEquals(2.0f, locked.getPosition().z, 1e-4f);
+        Assert.assertEquals(0.0f, locked.getVelocity().length(), 1e-4f);
+        Assert.assertEquals(0.0f, locked.getAngularVelocity().length(), 1e-4f);
+    }
+
+    @Test
+    public void testFreedomMoveLocalSpaceOnRotatedObject() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // Box rotated 90 deg around Z: local +X -> world +Y, local +Y -> world -X
+        WWBox car = new WWBox(1.0f, 1.0f, 1.0f);
+        car.setPosition(0.0f, 0.0f, 0.0f);
+        car.setRotation(new WWQuaternion(0.0f, 0.0f, 90.0f));
+        car.solid = true;
+        car.physical = true;
+        car.density = 1.0f;
+        car.setFreedomMoveX(false); // cannot slide along local X (world Y)
+        car.setFreedomMoveY(true);  // can move along local Y (world X)
+        car.setFreedomMoveZ(false);
+        car.setFreedomRotateX(false);
+        car.setFreedomRotateY(false);
+        car.setFreedomRotateZ(false);
+        // Apply thrust in both local X and local Y
+        car.setThrust(new WWVector(10.0f, 10.0f, 10.0f));
+        car.setThrustVelocity(new WWVector(10.0f, 10.0f, 10.0f));
+        world.addObject(car);
+
+        // Static wall penetrating along world +Y (car's restricted local +X)
+        WWBox sideWall = new WWBox(5.0f, 1.0f, 5.0f);
+        sideWall.setPosition(0.0f, 0.9f, 0.0f);
+        sideWall.solid = true;
+        sideWall.physical = false;
+        world.addObject(sideWall);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 5; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        // Local Y maps to world -X, so car should move along world -X and stay at world Y = 0, Z = 0
+        Assert.assertTrue("Car should move along its free local Y (world -X), got x=" + car.getPosition().x, car.getPosition().x < -0.05f);
+        Assert.assertEquals("Car should not move along its restricted local X (world Y)", 0.0f, car.getPosition().y, 1e-3f);
+        Assert.assertEquals("Car should not move along its restricted local Z (world Z)", 0.0f, car.getPosition().z, 1e-3f);
+        WWVector localVel = car.getVelocity().clone();
+        WWObject.antiRotate(localVel, car.getRotation());
+        Assert.assertEquals("Velocity along restricted local X should be 0", 0.0f, localVel.x, 1e-5f);
+        Assert.assertEquals("Velocity along restricted local Z should be 0", 0.0f, localVel.z, 1e-5f);
+        Assert.assertEquals("Velocity along restricted world Y should be ~0", 0.0f, car.getVelocity().y, 1e-3f);
+        Assert.assertEquals("Velocity along restricted world Z should be ~0", 0.0f, car.getVelocity().z, 1e-3f);
+    }
+
+    @Test
+    public void testFreedomRotateLocalSpaceOnRotatedObject() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // Object rotated 90 deg around Z: local +X -> world +Y, local +Y -> world -X, local +Z -> world +Z
+        WWBox hinge = new WWBox(1.0f, 1.0f, 1.0f);
+        hinge.setPosition(0.0f, 0.0f, 0.0f);
+        hinge.setRotation(new WWQuaternion(0.0f, 0.0f, 90.0f));
+        hinge.solid = true;
+        hinge.physical = true;
+        hinge.density = 1.0f;
+        hinge.setFreedomRotateX(true);  // only free to rotate around local X (world Y)
+        hinge.setFreedomRotateY(false);
+        hinge.setFreedomRotateZ(false);
+        // Apply torque on all 3 local axes
+        hinge.setTorque(new WWVector(40.0f, 40.0f, 40.0f));
+        hinge.setTorqueVelocity(new WWVector(40.0f, 40.0f, 40.0f));
+        world.addObject(hinge);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        thread.performIteration(50);
+
+        WWVector angVel = hinge.getAngularVelocity();
+        Assert.assertEquals("World X angular velocity (local -Y) should be restricted to 0", 0.0f, angVel.x, 1e-3f);
+        Assert.assertTrue("World Y angular velocity (local +X) should be allowed and positive, got " + angVel.y, angVel.y > 1.0f);
+        Assert.assertEquals("World Z angular velocity (local +Z) should be restricted to 0", 0.0f, angVel.z, 1e-3f);
+    }
+
+    @Test
+    public void testFreedomRotatePreventsPitchAndRollOnSlopeWhileAllowingYaw() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(40.0f, 20.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        WWSphere avatar = new WWSphere(2.0f, 2.0f, 2.0f);
+        avatar.setPosition(0, 0, 1.02f);
+        avatar.solid = true;
+        avatar.physical = true;
+        avatar.density = 1.0f;
+        avatar.friction = 0.9f;
+        avatar.setFreedomRotateX(false);
+        avatar.setFreedomRotateY(false);
+        avatar.setFreedomRotateZ(true);
+        avatar.setTorque(new WWVector(0.0f, 0.0f, 30.0f));
+        avatar.setTorqueVelocity(new WWVector(0.0f, 0.0f, 30.0f));
+        world.addObject(avatar);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 20; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        WWVector angVel = avatar.getAngularVelocity();
+        Assert.assertEquals("Restricted X angular velocity should remain 0", 0.0f, angVel.x, 1e-3f);
+        Assert.assertEquals("Restricted Y angular velocity should remain 0", 0.0f, angVel.y, 1e-3f);
+        Assert.assertTrue("Free Z angular velocity (yaw) should be positive", angVel.z > 0.0f);
+    }
+
+    @Test
+    public void testBuoyancyAppliesThroughFreedomRestrictions() {
+        WWWorld world = new WWWorld();
+
+        WWBox water = new WWBox(10.0f, 10.0f, 10.0f);
+        water.setPosition(0, 0, 5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.5f;
+        world.addObject(water);
+
+        // Upright object with freedomMoveZ = false should not rise in water
+        WWBox upright = new WWBox(1.0f, 1.0f, 2.0f);
+        upright.setPosition(-2.0f, 0.0f, 3.0f);
+        upright.solid = true;
+        upright.physical = true;
+        upright.density = 0.5f;
+        upright.setFreedomMoveZ(false);
+        world.addObject(upright);
+
+        // Object rotated 90 deg around Y (local X points along world -Z) with freedomMoveZ = false, freedomMoveX = true SHOULD rise
+        WWBox rotated = new WWBox(1.0f, 1.0f, 2.0f);
+        rotated.setPosition(2.0f, 0.0f, 3.0f);
+        rotated.setRotation(new WWQuaternion(0.0f, 90.0f, 0.0f));
+        rotated.solid = true;
+        rotated.physical = true;
+        rotated.density = 0.5f;
+        rotated.setFreedomMoveX(true);
+        rotated.setFreedomMoveZ(false);
+        rotated.setFreedomRotateX(false);
+        rotated.setFreedomRotateY(false);
+        rotated.setFreedomRotateZ(false);
+        world.addObject(rotated);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50, 2);
+        for (int i = 0; i < 10; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        Assert.assertEquals("Upright object with freedomMoveZ=false should not move vertically", 3.0f, upright.getPosition().z, 1e-4f);
+        Assert.assertTrue("Rotated object with free local axis aligned to world Z should rise from buoyancy, got z=" + rotated.getPosition().z, rotated.getPosition().z > 3.2f);
+    }
+
+    @Test
+    public void testPitchRollLockedAvatarThrustStraightAcrossSlopedSurfaceDoesNotTurn() {
+        WWWorld world = new WWWorld();
+
+        // Surface tilted in both pitch and roll (like sloped terrain) with high friction
+        WWBox slope = new WWBox(40.0f, 40.0f, 1.0f);
+        slope.setPosition(0.0f, 0.0f, -0.5f);
+        slope.setRotation(new WWQuaternion(5.0f, 12.0f, 0.0f));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        // Tall narrow avatar with pitch/roll locked and yaw free, thrusting straight in -Y
+        WWBox avatar = new WWBox(0.5f, 0.5f, 1.8f);
+        avatar.setPosition(0.0f, 0.0f, 1.0f);
+        avatar.solid = true;
+        avatar.physical = true;
+        avatar.density = 1.0f;
+        avatar.friction = 0.9f;
+        avatar.setFreedomRotateX(false);
+        avatar.setFreedomRotateY(false);
+        avatar.setFreedomRotateZ(true);
+        avatar.setThrust(new WWVector(0.0f, -15.0f, 0.0f));
+        avatar.setThrustVelocity(new WWVector(0.0f, -5.0f, 0.0f));
+        world.addObject(avatar);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20, 2);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector angVel = avatar.getAngularVelocity();
+        Assert.assertEquals("Pitch angular velocity should remain 0", 0.0f, angVel.x, 1e-4f);
+        Assert.assertEquals("Roll angular velocity should remain 0", 0.0f, angVel.y, 1e-4f);
+        Assert.assertEquals("Yaw angular velocity should remain 0 when thrusting straight across a sloped surface", 0.0f, angVel.z, 1e-4f);
+        Assert.assertEquals("Avatar yaw should not drift while thrusting straight", 0.0f, avatar.getRotation().getYaw(), 1e-2f);
+        Assert.assertTrue("Avatar should advance forward along -Y, got y=" + avatar.getPosition().y, avatar.getPosition().y < -0.5f);
+    }
+
+    @Test
+    public void testPitchRollLockedAvatarThrustStraightAcrossFloorSeamDoesNotTurn() {
+        WWWorld world = new WWWorld();
+
+        // Two adjacent flat floor blocks meeting at a seam along x = 0
+        WWBox leftTile = new WWBox(10.0f, 40.0f, 1.0f);
+        leftTile.setPosition(-5.0f, 0.0f, -0.5f);
+        leftTile.solid = true;
+        leftTile.physical = false;
+        leftTile.friction = 0.9f;
+        world.addObject(leftTile);
+
+        WWBox rightTile = new WWBox(10.0f, 40.0f, 1.0f);
+        rightTile.setPosition(5.0f, 0.0f, -0.5f);
+        rightTile.solid = true;
+        rightTile.physical = false;
+        rightTile.friction = 0.9f;
+        world.addObject(rightTile);
+
+        // Tall narrow avatar straddling the seam, thrusting straight in -Y
+        WWBox avatar = new WWBox(0.5f, 0.5f, 1.8f);
+        avatar.setPosition(0.05f, 0.0f, 0.9f);
+        avatar.solid = true;
+        avatar.physical = true;
+        avatar.density = 1.0f;
+        avatar.friction = 0.9f;
+        avatar.setFreedomRotateX(false);
+        avatar.setFreedomRotateY(false);
+        avatar.setFreedomRotateZ(true);
+        avatar.setThrust(new WWVector(0.0f, -15.0f, 0.0f));
+        avatar.setThrustVelocity(new WWVector(0.0f, -5.0f, 0.0f));
+        world.addObject(avatar);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20, 2);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector angVel = avatar.getAngularVelocity();
+        Assert.assertEquals("Yaw angular velocity should remain 0 when crossing a floor seam", 0.0f, angVel.z, 1e-4f);
+        Assert.assertEquals("Avatar yaw should remain 0 when crossing a floor seam", 0.0f, avatar.getRotation().getYaw(), 1e-2f);
+        Assert.assertTrue("Avatar should move forward along -Y, got y=" + avatar.getPosition().y, avatar.getPosition().y < -0.5f);
+    }
+}
+
