@@ -25,7 +25,8 @@ public class WWSphere extends WWSimpleShape {
 	}
 
 	/**
-	 * Returns an array of points describing the edges of the sphere
+	 * Returns an array of points on the surface of the sphere
+	 * (This particular implementation maps a truncated icosahedron / soccer ball.)
 	 */
 	@Override
 	protected WWVector[] getEdgePoints() {
@@ -33,15 +34,44 @@ public class WWSphere extends WWSimpleShape {
 			float sx2 = size.x / 2.0f;
 			float sy2 = size.y / 2.0f;
 			float sz2 = size.z / 2.0f;
-			float invSqrt3 = 0.57735027f; // 1 / sqrt(3)
-			float invSqrt2 = 0.70710678f; // 1 / sqrt(2)
-			edgePoints = new WWVector[] {
-					// - six center side points, starting with base, then front (for speed)
-					new WWVector(0, 0, -sz2), new WWVector(0, -sy2, 0), new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, 0, sz2),
-					// - eight corners
-					new WWVector(invSqrt3 * sx2, invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(invSqrt3 * sx2, -invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, -invSqrt3 * sy2, invSqrt3 * sz2), new WWVector(invSqrt3 * sx2, invSqrt3 * sy2, -invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, invSqrt3 * sy2, -invSqrt3 * sz2), new WWVector(invSqrt3 * sx2, -invSqrt3 * sy2, -invSqrt3 * sz2), new WWVector(-invSqrt3 * sx2, -invSqrt3 * sy2, -invSqrt3 * sz2),
-					// - twelve half edge points
-					new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, 0, invSqrt2 * sz2), new WWVector(-invSqrt2 * sx2, 0, invSqrt2 * sz2), new WWVector(invSqrt2 * sx2, 0, -invSqrt2 * sz2), new WWVector(-invSqrt2 * sx2, 0, -invSqrt2 * sz2), new WWVector(0, invSqrt2 * sy2, invSqrt2 * sz2), new WWVector(0, -invSqrt2 * sy2, invSqrt2 * sz2), new WWVector(0, invSqrt2 * sy2, -invSqrt2 * sz2), new WWVector(0, -invSqrt2 * sy2, -invSqrt2 * sz2) };
+			double phi = (1.0 + Math.sqrt(5.0)) / 2.0;
+			double norm = 1.0 / Math.sqrt(9.0 * phi + 10.0);
+			float c1 = (float) norm;
+			float c2 = (float) (2.0 * norm);
+			float cPhi = (float) (phi * norm);
+			float c2Phi = (float) (2.0 * phi * norm);
+			float c2PlusPhi = (float) ((2.0 + phi) * norm);
+			float c2PhiPlus1 = (float) ((2.0 * phi + 1.0) * norm);
+			float c3Phi = (float) (3.0 * phi * norm);
+
+			edgePoints = new WWVector[60];
+			int index = 0;
+			int[] signs = { -1, 1 };
+
+			// 12 vertices: even permutations of (0, +/-1, +/-3*phi)
+			for (int s1 : signs) {
+				for (int s2 : signs) {
+					edgePoints[index++] = new WWVector(0, s1 * c1 * sy2, s2 * c3Phi * sz2);
+					edgePoints[index++] = new WWVector(s1 * c1 * sx2, s2 * c3Phi * sy2, 0);
+					edgePoints[index++] = new WWVector(s2 * c3Phi * sx2, 0, s1 * c1 * sz2);
+				}
+			}
+
+			// 24 vertices: even permutations of (+/-1, +/-(2+phi), +/-2*phi)
+			// 24 vertices: even permutations of (+/-phi, +/-2, +/-(2*phi+1))
+			for (int s1 : signs) {
+				for (int s2 : signs) {
+					for (int s3 : signs) {
+						edgePoints[index++] = new WWVector(s1 * c1 * sx2, s2 * c2PlusPhi * sy2, s3 * c2Phi * sz2);
+						edgePoints[index++] = new WWVector(s2 * c2PlusPhi * sx2, s3 * c2Phi * sy2, s1 * c1 * sz2);
+						edgePoints[index++] = new WWVector(s3 * c2Phi * sx2, s1 * c1 * sy2, s2 * c2PlusPhi * sz2);
+
+						edgePoints[index++] = new WWVector(s1 * cPhi * sx2, s2 * c2 * sy2, s3 * c2PhiPlus1 * sz2);
+						edgePoints[index++] = new WWVector(s2 * c2 * sx2, s3 * c2PhiPlus1 * sy2, s1 * cPhi * sz2);
+						edgePoints[index++] = new WWVector(s3 * c2PhiPlus1 * sx2, s1 * cPhi * sy2, s2 * c2 * sz2);
+					}
+				}
+			}
 		}
 		return edgePoints;
 	}
