@@ -1324,6 +1324,35 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
+	 * Combines the elasticity coefficients of two colliding bodies into an effective
+	 * coefficient of restitution in [0, 1].
+	 * <ul>
+	 *   <li>{@code elasticity == 0}: hard, reflective surface (like rock or glass) —
+	 *       neither adds bounce on its own nor absorbs energy from an elastic body.</li>
+	 *   <li>{@code elasticity < 0}: absorbing surface (like mud at {@code -1}) —
+	 *       dissipates fraction {@code |e|} of an elastic body's rebound ({@code -1} absorbs completely).</li>
+	 *   <li>{@code elasticity > 0}: elastic material (like rubber) —
+	 *       rebounds against reflective or other elastic surfaces up to {@code max(e1, e2)}.</li>
+	 * </ul>
+	 */
+	static float computeRestitution(float elasticity1, float elasticity2) {
+		if (Float.isNaN(elasticity1) || Float.isNaN(elasticity2)) {
+			return 0.0f;
+		}
+		float e1 = Math.max(-1.0f, Math.min(1.0f, elasticity1));
+		float e2 = Math.max(-1.0f, Math.min(1.0f, elasticity2));
+		if (e1 <= 0.0f && e2 <= 0.0f) {
+			return 0.0f;
+		}
+		if (e1 >= 0.0f && e2 >= 0.0f) {
+			return Math.max(e1, e2);
+		}
+		float elastic = Math.max(e1, e2);
+		float absorbing = Math.min(e1, e2); // in [-1, 0)
+		return elastic * (1.0f + absorbing);
+	}
+
+	/**
 	 * Resolves solid-vs-solid normal reaction, restitution, restoring support torque, and Coulomb friction
 	 * (both static and kinetic) in a coupled impulse-based formulation.
 	 */
@@ -1618,8 +1647,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 		float invMass2 = object2.physical ? (1.0f / mass2) : 0.0f;
 		boolean obj2VelModified = false;
 
-		float avgElasticity = FastMath.avg(object.elasticity, object2.elasticity);
-		float restitution = (avgElasticity > 0.0f) ? Math.min(1.0f, Math.max(object.elasticity, object2.elasticity)) : 0.0f;
+		float restitution = computeRestitution(object.elasticity, object2.elasticity);
 		float bounceThreshold = 1.5f * world.getGravity() * deltaTime;
 
 		boolean pitchRollLocked = !object.freedomRotateX && !object.freedomRotateY;

@@ -1915,5 +1915,196 @@ public class NeonPhysicsThreadTest {
                 boxUp.x > 0.3f && box.getPosition().z < 0.0f);
         Assert.assertEquals("Shifted-in-Y cliff overhang should not roll around X", 0.0f, boxUp.y, 0.05f);
     }
+
+    @Test
+    public void testComputeRestitutionCombination() {
+        // Hard reflective (0) vs hard reflective (0) or absorbing (< 0) does not bounce
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(0.0f, 0.0f), 1e-5f);
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(0.0f, -0.5f), 1e-5f);
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(-0.5f, -0.5f), 1e-5f);
+
+        // Elastic (> 0) vs hard reflective (0) reflects full elasticity symmetrically
+        Assert.assertEquals(0.9f, NeonPhysicsThread.computeRestitution(0.9f, 0.0f), 1e-5f);
+        Assert.assertEquals(0.5f, NeonPhysicsThread.computeRestitution(0.0f, 0.5f), 1e-5f);
+
+        // Elastic (> 0) vs elastic (> 0) preserves identical-material elasticity and takes max
+        Assert.assertEquals(0.8f, NeonPhysicsThread.computeRestitution(0.8f, 0.8f), 1e-5f);
+        Assert.assertEquals(1.0f, NeonPhysicsThread.computeRestitution(1.0f, 1.0f), 1e-5f);
+        Assert.assertEquals(0.9f, NeonPhysicsThread.computeRestitution(0.9f, 0.4f), 1e-5f);
+
+        // Absorbing (< 0) dissipates fraction |e| of rebound; -1 absorbs completely
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(0.9f, -1.0f), 1e-5f);
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(-1.0f, 0.9f), 1e-5f);
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(1.0f, -1.0f), 1e-5f);
+        Assert.assertEquals(0.45f, NeonPhysicsThread.computeRestitution(0.9f, -0.5f), 1e-5f);
+        Assert.assertEquals(0.45f, NeonPhysicsThread.computeRestitution(-0.5f, 0.9f), 1e-5f);
+        Assert.assertEquals(0.25f, NeonPhysicsThread.computeRestitution(0.5f, -0.5f), 1e-5f);
+        Assert.assertEquals(0.18f, NeonPhysicsThread.computeRestitution(0.9f, -0.8f), 1e-5f);
+
+        // Out-of-range clamping and NaN safety
+        Assert.assertEquals(1.0f, NeonPhysicsThread.computeRestitution(1.5f, 0.0f), 1e-5f);
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(0.8f, -2.0f), 1e-5f);
+        Assert.assertEquals(0.0f, NeonPhysicsThread.computeRestitution(Float.NaN, 0.8f), 1e-5f);
+    }
+
+    @Test
+    public void testBouncyBallReboundsOffHardReflectiveSurface() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        WWBox glassFloor = new WWBox(20.0f, 20.0f, 2.0f);
+        glassFloor.setPosition(0.0f, 0.0f, -1.0f);
+        glassFloor.solid = true;
+        glassFloor.physical = false;
+        glassFloor.elasticity = 0.0f; // hard, reflective surface
+        world.addObject(glassFloor);
+
+        WWSphere rubberBall = new WWSphere(1.0f, 1.0f, 1.0f);
+        rubberBall.setPosition(0.0f, 0.0f, 0.55f);
+        rubberBall.setVelocity(new WWVector(0.0f, 0.0f, -10.0f));
+        rubberBall.solid = true;
+        rubberBall.physical = true;
+        rubberBall.density = 1.0f;
+        rubberBall.elasticity = 0.9f;
+        world.addObject(rubberBall);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 5; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertEquals("Rubber ball (e=0.9) hitting hard reflective surface (e=0) should rebound at 9.0 m/s",
+                9.0f, rubberBall.getVelocity().z, 0.2f);
+    }
+
+    @Test
+    public void testBouncyBallAbsorbedByMudAndPartiallyAbsorbedBySand() {
+        // 1) Mud (e = -1.0) absorbs all rebound from rubber ball (e = 0.9)
+        WWWorld mudWorld = new WWWorld();
+        mudWorld.setGravity(0.0f);
+
+        WWBox mud = new WWBox(20.0f, 20.0f, 2.0f);
+        mud.setPosition(0.0f, 0.0f, -1.0f);
+        mud.solid = true;
+        mud.physical = false;
+        mud.elasticity = -1.0f;
+        mudWorld.addObject(mud);
+
+        WWSphere ballOnMud = new WWSphere(1.0f, 1.0f, 1.0f);
+        ballOnMud.setPosition(0.0f, 0.0f, 0.55f);
+        ballOnMud.setVelocity(new WWVector(0.0f, 0.0f, -10.0f));
+        ballOnMud.solid = true;
+        ballOnMud.physical = true;
+        ballOnMud.density = 1.0f;
+        ballOnMud.elasticity = 0.9f;
+        mudWorld.addObject(ballOnMud);
+
+        NeonPhysicsThread mudThread = new NeonPhysicsThread(mudWorld, 20);
+        for (int i = 0; i < 5; i++) {
+            mudThread.updateDynamicProperties(20);
+            mudThread.performIteration(20);
+        }
+
+        Assert.assertEquals("Bouncy ball hitting absorbing mud (e=-1.0) should not rebound",
+                0.0f, ballOnMud.getVelocity().z, 0.1f);
+
+        // 2) Soft sand (e = -0.5) absorbs 50% of rebound: effective e = 0.9 * (1 - 0.5) = 0.45 -> +4.5 m/s
+        WWWorld sandWorld = new WWWorld();
+        sandWorld.setGravity(0.0f);
+
+        WWBox sand = new WWBox(20.0f, 20.0f, 2.0f);
+        sand.setPosition(0.0f, 0.0f, -1.0f);
+        sand.solid = true;
+        sand.physical = false;
+        sand.elasticity = -0.5f;
+        sandWorld.addObject(sand);
+
+        WWSphere ballOnSand = new WWSphere(1.0f, 1.0f, 1.0f);
+        ballOnSand.setPosition(0.0f, 0.0f, 0.55f);
+        ballOnSand.setVelocity(new WWVector(0.0f, 0.0f, -10.0f));
+        ballOnSand.solid = true;
+        ballOnSand.physical = true;
+        ballOnSand.density = 1.0f;
+        ballOnSand.elasticity = 0.9f;
+        sandWorld.addObject(ballOnSand);
+
+        NeonPhysicsThread sandThread = new NeonPhysicsThread(sandWorld, 20);
+        for (int i = 0; i < 5; i++) {
+            sandThread.updateDynamicProperties(20);
+            sandThread.performIteration(20);
+        }
+
+        Assert.assertEquals("Bouncy ball (e=0.9) hitting partially absorbing sand (e=-0.5) should rebound at 4.5 m/s",
+                4.5f, ballOnSand.getVelocity().z, 0.2f);
+    }
+
+    @Test
+    public void testAbsorbingBlockAndHardRockCollisions() {
+        // 1) Absorbing clay block (e = -1.0) hitting elastic floor (e = 0.5) should not bounce
+        WWWorld world1 = new WWWorld();
+        world1.setGravity(0.0f);
+
+        WWBox rubberFloor = new WWBox(20.0f, 20.0f, 2.0f);
+        rubberFloor.setPosition(0.0f, 0.0f, -1.0f);
+        rubberFloor.solid = true;
+        rubberFloor.physical = false;
+        rubberFloor.elasticity = 0.5f;
+        world1.addObject(rubberFloor);
+
+        WWBox clayBlock = new WWBox(1.0f, 1.0f, 1.0f);
+        clayBlock.setPosition(0.0f, 0.0f, 0.55f);
+        clayBlock.setVelocity(new WWVector(0.0f, 0.0f, -10.0f));
+        clayBlock.solid = true;
+        clayBlock.physical = true;
+        clayBlock.density = 1.0f;
+        clayBlock.elasticity = -1.0f;
+        world1.addObject(clayBlock);
+
+        NeonPhysicsThread thread1 = new NeonPhysicsThread(world1, 20);
+        for (int i = 0; i < 5; i++) {
+            thread1.updateDynamicProperties(20);
+            thread1.performIteration(20);
+        }
+
+        Assert.assertEquals("Absorbing block (e=-1.0) hitting elastic floor (e=0.5) should not bounce",
+                0.0f, clayBlock.getVelocity().z, 0.1f);
+
+        // 2) Two equal-mass spheres (e1=0.8 elastic, e2=-0.5 partially absorbing) -> effective e = 0.4
+        // v1' = 10*(1-0.4)/2 = 3.0 m/s, v2' = 10*(1+0.4)/2 = 7.0 m/s
+        WWWorld world2 = new WWWorld();
+        world2.setGravity(0.0f);
+
+        WWSphere s1 = new WWSphere(2.0f, 2.0f, 2.0f);
+        s1.setPosition(-2.05f, 0.0f, 0.0f);
+        s1.setVelocity(new WWVector(10.0f, 0.0f, 0.0f));
+        s1.solid = true;
+        s1.physical = true;
+        s1.density = 1.0f;
+        s1.elasticity = 0.8f;
+        s1.friction = 0.0f;
+        world2.addObject(s1);
+
+        WWSphere s2 = new WWSphere(2.0f, 2.0f, 2.0f);
+        s2.setPosition(0.0f, 0.0f, 0.0f);
+        s2.setVelocity(new WWVector(0.0f, 0.0f, 0.0f));
+        s2.solid = true;
+        s2.physical = true;
+        s2.density = 1.0f;
+        s2.elasticity = -0.5f;
+        s2.friction = 0.0f;
+        world2.addObject(s2);
+
+        NeonPhysicsThread thread2 = new NeonPhysicsThread(world2, 20);
+        for (int i = 0; i < 5; i++) {
+            thread2.updateDynamicProperties(20);
+            thread2.performIteration(20);
+        }
+
+        Assert.assertEquals("Two-body elastic vs partial-absorber v1' should match e=0.4 (3.0 m/s)",
+                3.0f, s1.getVelocity().x, 0.2f);
+        Assert.assertEquals("Two-body elastic vs partial-absorber v2' should match e=0.4 (7.0 m/s)",
+                7.0f, s2.getVelocity().x, 0.2f);
+    }
 }
 
