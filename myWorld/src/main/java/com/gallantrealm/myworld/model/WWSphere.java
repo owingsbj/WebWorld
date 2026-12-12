@@ -25,55 +25,53 @@ public class WWSphere extends WWSimpleShape {
 	}
 
 	/**
-	 * Returns an array of points on the surface of the sphere
+	 * Creates the unmodified array of points on the surface of the sphere
 	 * (This particular implementation maps a truncated icosahedron / soccer ball.)
 	 */
 	@Override
-	protected WWVector[] getEdgePoints() {
-		if (edgePoints == null) {
-			float sx2 = size.x / 2.0f;
-			float sy2 = size.y / 2.0f;
-			float sz2 = size.z / 2.0f;
-			double phi = (1.0 + Math.sqrt(5.0)) / 2.0;
-			double norm = 1.0 / Math.sqrt(9.0 * phi + 10.0);
-			float c1 = (float) norm;
-			float c2 = (float) (2.0 * norm);
-			float cPhi = (float) (phi * norm);
-			float c2Phi = (float) (2.0 * phi * norm);
-			float c2PlusPhi = (float) ((2.0 + phi) * norm);
-			float c2PhiPlus1 = (float) ((2.0 * phi + 1.0) * norm);
-			float c3Phi = (float) (3.0 * phi * norm);
+	protected WWVector[] createBaseEdgePoints() {
+		float sx2 = size.x / 2.0f;
+		float sy2 = size.y / 2.0f;
+		float sz2 = size.z / 2.0f;
+		double phi = (1.0 + Math.sqrt(5.0)) / 2.0;
+		double norm = 1.0 / Math.sqrt(9.0 * phi + 10.0);
+		float c1 = (float) norm;
+		float c2 = (float) (2.0 * norm);
+		float cPhi = (float) (phi * norm);
+		float c2Phi = (float) (2.0 * phi * norm);
+		float c2PlusPhi = (float) ((2.0 + phi) * norm);
+		float c2PhiPlus1 = (float) ((2.0 * phi + 1.0) * norm);
+		float c3Phi = (float) (3.0 * phi * norm);
 
-			edgePoints = new WWVector[60];
-			int index = 0;
-			int[] signs = { -1, 1 };
+		WWVector[] points = new WWVector[60];
+		int index = 0;
+		int[] signs = { -1, 1 };
 
-			// 12 vertices: even permutations of (0, +/-1, +/-3*phi)
-			for (int s1 : signs) {
-				for (int s2 : signs) {
-					edgePoints[index++] = new WWVector(0, s1 * c1 * sy2, s2 * c3Phi * sz2);
-					edgePoints[index++] = new WWVector(s1 * c1 * sx2, s2 * c3Phi * sy2, 0);
-					edgePoints[index++] = new WWVector(s2 * c3Phi * sx2, 0, s1 * c1 * sz2);
-				}
+		// 12 vertices: even permutations of (0, +/-1, +/-3*phi)
+		for (int s1 : signs) {
+			for (int s2 : signs) {
+				points[index++] = new WWVector(0, s1 * c1 * sy2, s2 * c3Phi * sz2);
+				points[index++] = new WWVector(s1 * c1 * sx2, s2 * c3Phi * sy2, 0);
+				points[index++] = new WWVector(s2 * c3Phi * sx2, 0, s1 * c1 * sz2);
 			}
+		}
 
-			// 24 vertices: even permutations of (+/-1, +/-(2+phi), +/-2*phi)
-			// 24 vertices: even permutations of (+/-phi, +/-2, +/-(2*phi+1))
-			for (int s1 : signs) {
-				for (int s2 : signs) {
-					for (int s3 : signs) {
-						edgePoints[index++] = new WWVector(s1 * c1 * sx2, s2 * c2PlusPhi * sy2, s3 * c2Phi * sz2);
-						edgePoints[index++] = new WWVector(s2 * c2PlusPhi * sx2, s3 * c2Phi * sy2, s1 * c1 * sz2);
-						edgePoints[index++] = new WWVector(s3 * c2Phi * sx2, s1 * c1 * sy2, s2 * c2PlusPhi * sz2);
+		// 24 vertices: even permutations of (+/-1, +/-(2+phi), +/-2*phi)
+		// 24 vertices: even permutations of (+/-phi, +/-2, +/-(2*phi+1))
+		for (int s1 : signs) {
+			for (int s2 : signs) {
+				for (int s3 : signs) {
+					points[index++] = new WWVector(s1 * c1 * sx2, s2 * c2PlusPhi * sy2, s3 * c2Phi * sz2);
+					points[index++] = new WWVector(s2 * c2PlusPhi * sx2, s3 * c2Phi * sy2, s1 * c1 * sz2);
+					points[index++] = new WWVector(s3 * c2Phi * sx2, s1 * c1 * sy2, s2 * c2PlusPhi * sz2);
 
-						edgePoints[index++] = new WWVector(s1 * cPhi * sx2, s2 * c2 * sy2, s3 * c2PhiPlus1 * sz2);
-						edgePoints[index++] = new WWVector(s2 * c2 * sx2, s3 * c2PhiPlus1 * sy2, s1 * cPhi * sz2);
-						edgePoints[index++] = new WWVector(s3 * c2PhiPlus1 * sx2, s1 * cPhi * sy2, s2 * c2 * sz2);
-					}
+					points[index++] = new WWVector(s1 * cPhi * sx2, s2 * c2 * sy2, s3 * c2PhiPlus1 * sz2);
+					points[index++] = new WWVector(s2 * c2 * sx2, s3 * c2PhiPlus1 * sy2, s1 * cPhi * sz2);
+					points[index++] = new WWVector(s3 * c2PhiPlus1 * sx2, s1 * cPhi * sy2, s2 * c2 * sz2);
 				}
 			}
 		}
-		return edgePoints;
+		return points;
 	}
 
 	/**
@@ -88,6 +86,92 @@ public class WWSphere extends WWSimpleShape {
 		tempPoint.y = point.y;
 		tempPoint.z = point.z;
 		antiTransform(tempPoint, position, rotation, worldTime);
+
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			penetration.zero();
+			return;
+		}
+
+		if (hasTaperOrShear()) {
+			float w = tempPoint.z / size.z;
+			if (w > 0.5f || w < -0.5f) {
+				penetration.zero();
+				return;
+			}
+			float t = w + 0.5f;
+			float fx = 1.0f - taperX * t;
+			float fy = 1.0f - taperY * t;
+			if (Math.abs(fx) < 1e-6f || Math.abs(fy) < 1e-6f) {
+				penetration.zero();
+				return;
+			}
+			float u = (tempPoint.x / size.x - shearX * t) / fx;
+			float v = (tempPoint.y / size.y - shearY * t) / fy;
+			float rSq = u * u + v * v + w * w;
+			if (rSq > 0.25f) {
+				penetration.zero();
+				return;
+			}
+			float r = (float) Math.sqrt(rSq);
+			if (hollow > 0.0f && r < 0.5f * hollow) {
+				penetration.zero();
+				return;
+			}
+			if (cutoutStart != 0.0f || cutoutEnd != 1.0f) {
+				float theta = FastMath.atan2(u, v);
+				float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
+				if (cutPoint < cutoutStart || cutPoint > cutoutEnd) {
+					penetration.zero();
+					return;
+				}
+			}
+
+			float uDir, vDir, wDir;
+			if (r > 0.00001f) {
+				uDir = u / r;
+				vDir = v / r;
+				wDir = w / r;
+			} else {
+				uDir = 0.0f;
+				vDir = 0.0f;
+				wDir = 1.0f;
+			}
+
+			float uBound = 0.5f * uDir;
+			float vBound = 0.5f * vDir;
+			float nx = uDir / (size.x * fx);
+			float ny = vDir / (size.y * fy);
+			float nz = uDir * (taperX * uBound - shearX) / (size.z * fx)
+					+ vDir * (taperY * vBound - shearY) / (size.z * fy)
+					+ wDir / size.z;
+			float nLen = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+			float dOutside = (0.5f - r) / nLen;
+
+			if (hollow == 0.0f) {
+				float scale = -dOutside / nLen;
+				penetration.set(nx * scale, ny * scale, nz * scale);
+			} else {
+				float rIn = 0.5f * hollow;
+				float uIn = rIn * uDir;
+				float vIn = rIn * vDir;
+				float inx = -uDir / (size.x * fx);
+				float iny = -vDir / (size.y * fy);
+				float inz = -uDir * (taperX * uIn - shearX) / (size.z * fx)
+						- vDir * (taperY * vIn - shearY) / (size.z * fy)
+						- wDir / size.z;
+				float inLen = (float) Math.sqrt(inx * inx + iny * iny + inz * inz);
+				float dInside = (r - rIn) / inLen;
+				if (dInside < dOutside) {
+					float scale = -dInside / inLen;
+					penetration.set(inx * scale, iny * scale, inz * scale);
+				} else {
+					float scale = -dOutside / nLen;
+					penetration.set(nx * scale, ny * scale, nz * scale);
+				}
+			}
+			rotate(penetration, rotation);
+			return;
+		}
 
 		// Scale the point down to unit scale, just to make it easier
 		tempPoint.scale(1.0f / size.x, 1.0f / size.y, 1.0f / size.z);

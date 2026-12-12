@@ -65,6 +65,7 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 		roundedSides = is.readBoolean();
 		roundedTop = is.readBoolean();
 		roundedBottom = is.readBoolean();
+		invalidateEdgePoints();
 		super.receive(is);
 	}
 
@@ -74,6 +75,8 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 
 	public void setShearX(float shearX) {
 		this.shearX = shearX;
+		calculateExtents();
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
@@ -83,12 +86,16 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 
 	public void setShearY(float shearY) {
 		this.shearY = shearY;
+		calculateExtents();
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
 	public final void setShear(float[] dims) {
 		this.shearX = dims[0];
 		this.shearY = dims[1];
+		calculateExtents();
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
@@ -98,6 +105,8 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 
 	public void setTaperX(float taperX) {
 		this.taperX = taperX;
+		calculateExtents();
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
@@ -107,12 +116,16 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 
 	public void setTaperY(float taperY) {
 		this.taperY = taperY;
+		calculateExtents();
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
 	public final void setTaper(float taperX, float taperY) {
 		this.taperX = taperX;
 		this.taperY = taperY;
+		calculateExtents();
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
@@ -244,8 +257,81 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 	protected transient float cachedComX, cachedComY, cachedComZ;
 	protected transient float cachedUnitIx, cachedUnitIy, cachedUnitIz;
 
+	private transient float cacheEdgeSx, cacheEdgeSy, cacheEdgeSz;
+	private transient float cacheEdgeTaperX, cacheEdgeTaperY, cacheEdgeShearX, cacheEdgeShearY;
+
+	@Override
+	protected void calculateExtents() {
+		float maxHalfX = 0.5f * size.x;
+		float maxHalfY = 0.5f * size.y;
+		if (taperX != 0.0f || shearX != 0.0f) {
+			float topHalfX = (0.5f * Math.abs(1.0f - taperX) + Math.abs(shearX)) * size.x;
+			if (topHalfX > maxHalfX) {
+				maxHalfX = topHalfX;
+			}
+		}
+		if (taperY != 0.0f || shearY != 0.0f) {
+			float topHalfY = (0.5f * Math.abs(1.0f - taperY) + Math.abs(shearY)) * size.y;
+			if (topHalfY > maxHalfY) {
+				maxHalfY = topHalfY;
+			}
+		}
+		float halfZ = 0.5f * size.z;
+		extent = (float) Math.sqrt(maxHalfX * maxHalfX + maxHalfY * maxHalfY + halfZ * halfZ);
+		extentx = extent;
+		extenty = extent;
+		extentz = extent;
+	}
+
+	@Override
+	protected WWVector[] getEdgePoints() {
+		if (edgePoints == null
+				|| cacheEdgeSx != size.x || cacheEdgeSy != size.y || cacheEdgeSz != size.z
+				|| cacheEdgeTaperX != taperX || cacheEdgeTaperY != taperY
+				|| cacheEdgeShearX != shearX || cacheEdgeShearY != shearY) {
+			WWVector[] points = createBaseEdgePoints();
+			if (taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f) {
+				for (WWVector point : points) {
+					applyEdgePointModifiers(point);
+				}
+			}
+			edgePoints = points;
+			cacheEdgeSx = size.x;
+			cacheEdgeSy = size.y;
+			cacheEdgeSz = size.z;
+			cacheEdgeTaperX = taperX;
+			cacheEdgeTaperY = taperY;
+			cacheEdgeShearX = shearX;
+			cacheEdgeShearY = shearY;
+		}
+		return edgePoints;
+	}
+
+	@Override
+	protected final void applyEdgePointModifiers(WWVector point) {
+		if (taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f) {
+			float zoffset = (size.z != 0.0f) ? (point.z / size.z + 0.5f) : 0.5f;
+			if (taperX != 0.0f) {
+				point.x *= (1.0f - taperX * zoffset);
+			}
+			if (taperY != 0.0f) {
+				point.y *= (1.0f - taperY * zoffset);
+			}
+			if (shearX != 0.0f) {
+				point.x += shearX * zoffset * size.x;
+			}
+			if (shearY != 0.0f) {
+				point.y += shearY * zoffset * size.y;
+			}
+		}
+	}
+
+	protected final boolean hasTaperOrShear() {
+		return taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f;
+	}
+
 	protected final boolean hasShapeModifiers() {
-		return taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f
+		return hasTaperOrShear()
 				|| hollow != 0.0f || cutoutStart != 0.0f || cutoutEnd != 1.0f || twist != 0.0f;
 	}
 

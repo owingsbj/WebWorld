@@ -53,24 +53,21 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 	}
 
 	/**
-	 * Returns an array of points describing the edges of the cylinder
+	 * Creates the unmodified array of points describing the edges of the cylinder
 	 */
 	@Override
-	protected WWVector[] getEdgePoints() {
-		if (edgePoints == null) {
-			float sx2 = size.x / 2.0f;
-			float sy2 = size.y / 2.0f;
-			float sz2 = size.z / 2.0f;
-			float invSqrt2 = 0.70710678f; // 1 / sqrt(2)
-			edgePoints = new WWVector[] {
-					// - six center side points, starting with base, then front (for speed)
-					new WWVector(0, 0, -sz2), new WWVector(0, -sy2, 0), new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, 0, sz2),
-					// - eight corners
-					new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, sz2), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, sz2), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, sz2), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, sz2), new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, -sz2), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, -sz2), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, -sz2), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, -sz2),
-					// - twelve half edge points
-					new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(sx2, 0, -sz2), new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2) };
-		}
-		return edgePoints;
+	protected WWVector[] createBaseEdgePoints() {
+		float sx2 = size.x / 2.0f;
+		float sy2 = size.y / 2.0f;
+		float sz2 = size.z / 2.0f;
+		float invSqrt2 = 0.70710678f; // 1 / sqrt(2)
+		return new WWVector[] {
+				// - six center side points, starting with base, then front (for speed)
+				new WWVector(0, 0, -sz2), new WWVector(0, -sy2, 0), new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, 0, sz2),
+				// - eight corners
+				new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, sz2), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, sz2), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, sz2), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, sz2), new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, -sz2), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, -sz2), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, -sz2), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, -sz2),
+				// - twelve half edge points
+				new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(sx2, 0, -sz2), new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2) };
 	}
 
 	/**
@@ -85,6 +82,130 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 		tempPoint.y = point.y;
 		tempPoint.z = point.z;
 		antiTransform(tempPoint, position, rotation, worldTime);
+
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			penetration.zero();
+			return;
+		}
+
+		if (hasTaperOrShear()) {
+			float w = tempPoint.z / size.z;
+			if (w >= 0.5f || w <= -0.5f) {
+				penetration.zero();
+				return;
+			}
+			float t = w + 0.5f;
+			float fx = 1.0f - taperX * t;
+			float fy = 1.0f - taperY * t;
+			if (Math.abs(fx) < 1e-6f || Math.abs(fy) < 1e-6f) {
+				penetration.zero();
+				return;
+			}
+			float u = (tempPoint.x / size.x - shearX * t) / fx;
+			float v = (tempPoint.y / size.y - shearY * t) / fy;
+			float radiusDistanceSquared = u * u + v * v;
+			if (radiusDistanceSquared >= 0.25f) {
+				penetration.zero();
+				return;
+			}
+			float radiusDistance = (float) Math.sqrt(radiusDistanceSquared);
+			if (hollow > 0.0f && radiusDistance < hollow / 2.0f) {
+				penetration.zero();
+				return;
+			}
+			if (cutoutStart != 0.0f || cutoutEnd != 1.0f) {
+				float theta = FastMath.atan2(u, v);
+				float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
+				if (cutPoint < cutoutStart || cutPoint > cutoutEnd) {
+					penetration.zero();
+					return;
+				}
+			}
+
+			float bestD = Float.MAX_VALUE;
+			float bestPx = 0.0f;
+			float bestPy = 0.0f;
+			float bestPz = 0.0f;
+
+			// Top and bottom flat caps
+			if (!noTopPenetration) {
+				float dTop = (0.5f - w) * size.z;
+				if (dTop < bestD) {
+					bestD = dTop;
+					bestPx = 0.0f;
+					bestPy = 0.0f;
+					bestPz = -dTop;
+				}
+			}
+			if (!noBottomPenetration) {
+				float dBottom = (w + 0.5f) * size.z;
+				if (dBottom < bestD) {
+					bestD = dBottom;
+					bestPx = 0.0f;
+					bestPy = 0.0f;
+					bestPz = dBottom;
+				}
+			}
+
+			float uDir, vDir;
+			if (radiusDistance > 0.00001f) {
+				uDir = u / radiusDistance;
+				vDir = v / radiusDistance;
+			} else if (size.x * Math.abs(fx) <= size.y * Math.abs(fy)) {
+				uDir = 1.0f;
+				vDir = 0.0f;
+			} else {
+				uDir = 0.0f;
+				vDir = 1.0f;
+			}
+
+			// Outer tapered/sheared lateral surface
+			if (!noOutsidePenetration) {
+				float uBound = 0.5f * uDir;
+				float vBound = 0.5f * vDir;
+				float nx = uDir / (size.x * fx);
+				float ny = vDir / (size.y * fy);
+				float nz = uDir * (taperX * uBound - shearX) / (size.z * fx)
+						+ vDir * (taperY * vBound - shearY) / (size.z * fy);
+				float nLen = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+				float dOutside = (0.5f - radiusDistance) / nLen;
+				if (dOutside < bestD) {
+					bestD = dOutside;
+					float scale = -dOutside / nLen;
+					bestPx = nx * scale;
+					bestPy = ny * scale;
+					bestPz = nz * scale;
+				}
+			}
+
+			// Inner hollow lateral surface
+			if (!noInsidePenetration && hollow > 0.0f) {
+				float rIn = 0.5f * hollow;
+				float uIn = rIn * uDir;
+				float vIn = rIn * vDir;
+				float inx = -uDir / (size.x * fx);
+				float iny = -vDir / (size.y * fy);
+				float inz = -uDir * (taperX * uIn - shearX) / (size.z * fx)
+						- vDir * (taperY * vIn - shearY) / (size.z * fy);
+				float inLen = (float) Math.sqrt(inx * inx + iny * iny + inz * inz);
+				float dInside = (radiusDistance - rIn) / inLen;
+				if (dInside < bestD) {
+					bestD = dInside;
+					float scale = -dInside / inLen;
+					bestPx = inx * scale;
+					bestPy = iny * scale;
+					bestPz = inz * scale;
+				}
+			}
+
+			if (bestD < Float.MAX_VALUE) {
+				penetration.set(bestPx, bestPy, bestPz);
+				rotate(penetration, rotation);
+			} else {
+				penetration.zero();
+			}
+			return;
+		}
 
 		// Scale the point down to unit scale, just to make it easier
 		tempPoint.scale(1.0f / size.x, 1.0f / size.y, 1.0f / size.z);

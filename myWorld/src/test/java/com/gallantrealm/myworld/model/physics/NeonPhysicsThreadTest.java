@@ -1380,5 +1380,84 @@ public class NeonPhysicsThreadTest {
         Assert.assertEquals("Free-spinning cone COM.z should remain stationary", initialCom.z, finalCom.z, 1e-2f);
         Assert.assertEquals("Geometric origin should orbit 180 deg around COM to z = -1.0", -1.0f, cone.getPosition().z, 2e-2f);
     }
+
+    @Test
+    public void testConeImpactingGroundSettlesOnSlopedSideNotCylinderExtent() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(40.0f, 40.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        // Cone (2x2x2 cylinder with taper=1,1) dropped on its side (axis horizontal along X)
+        // Base radius R=1, height H=2 -> half-apex angle = atan(0.5) = 26.565 deg.
+        // Resting flush on its sloped side, geometric center z should be 1/sqrt(5) ~ 0.4472 (NOT 1.0 like a cylinder),
+        // and the apex at local (0, 0, +1) should touch the ground near z = 0 (NOT hover at z = 1.0).
+        WWCylinder cone = new WWCylinder(2.0f, 2.0f, 2.0f);
+        cone.setTaper(1.0f, 1.0f);
+        cone.setPosition(0, 0, 1.2f);
+        cone.setRotation(new WWQuaternion(0, 90.0f, 0));
+        cone.solid = true;
+        cone.physical = true;
+        cone.density = 1.0f;
+        cone.friction = 0.8f;
+        cone.elasticity = 0.1f;
+        world.addObject(cone);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 120; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector apexWorld = new WWVector(0, 0, 1.0f);
+        cone.getRotation().rotateVector(apexWorld);
+        apexWorld.add(cone.getPosition());
+
+        float expectedCenterZ = (float) (1.0 / Math.sqrt(5.0)); // ~0.4472
+        Assert.assertEquals("Cone center Z should settle on sloped side (~0.447), not cylinder height (1.0)",
+                expectedCenterZ, cone.getPosition().z, 0.08f);
+        Assert.assertTrue("Cone apex should descend near the floor (got z=" + apexWorld.z + ")",
+                apexWorld.z > -0.08f && apexWorld.z < 0.15f);
+    }
+
+    @Test
+    public void testUpsideDownConeDoesNotBalanceOnPhantomCylinderTop() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(40.0f, 40.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        // Cone upside-down (apex pointing down) with a slight 5-degree tilt:
+        // must tip over onto its side rather than standing on a phantom flat top cap.
+        WWCylinder cone = new WWCylinder(2.0f, 2.0f, 2.0f);
+        cone.setTaper(1.0f, 1.0f);
+        cone.setPosition(0, 0, 1.02f);
+        cone.setRotation(new WWQuaternion(0, 175.0f, 0));
+        cone.solid = true;
+        cone.physical = true;
+        cone.density = 1.0f;
+        cone.friction = 0.8f;
+        world.addObject(cone);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector coneAxis = new WWVector(0, 0, 1.0f);
+        cone.getRotation().rotateVector(coneAxis);
+        // Upside-down has coneAxis.z ~ -1; tipped onto side has coneAxis.z ~ -1/sqrt(5) ~ -0.447
+        Assert.assertTrue("Upside-down tilted cone should tip over onto its side (axis.z=" + coneAxis.z + ", pos.z=" + cone.getPosition().z + ")",
+                coneAxis.z > -0.7f && cone.getPosition().z < 0.75f);
+    }
 }
 

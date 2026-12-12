@@ -47,6 +47,12 @@ public class WWBox extends WWSimpleShape {
 
 	@Override
 	public void getPenetration(WWVector point, WWVector position, WWQuaternion rotation, long worldTime, WWVector tempPoint, WWVector penetration) {
+		getBoxPenetration(this, point, position, rotation, worldTime, tempPoint, penetration, noXPenetration, noYPenetration, noZPenetration);
+	}
+
+	static void getBoxPenetration(WWSimpleShape shape, WWVector point, WWVector position, WWQuaternion rotation, long worldTime,
+	                              WWVector tempPoint, WWVector penetration,
+	                              boolean noXPenetration, boolean noYPenetration, boolean noZPenetration) {
 
 		// Anti-transform
 		tempPoint.x = point.x;
@@ -54,10 +60,209 @@ public class WWBox extends WWSimpleShape {
 		tempPoint.z = point.z;
 		antiTransform(tempPoint, position, rotation, worldTime);
 
+		if (shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f) {
+			penetration.zero();
+			return;
+		}
+
+		if (shape.hasTaperOrShear()) {
+			float hz = shape.size.z / 2.0f;
+			float dTop = hz - tempPoint.z;
+			float dBottom = tempPoint.z + hz;
+			if (dTop < 0.0f || dBottom < 0.0f) {
+				penetration.zero();
+				return;
+			}
+
+			float t = tempPoint.z / shape.size.z + 0.5f;
+			float fx = 1.0f - shape.taperX * t;
+			float fy = 1.0f - shape.taperY * t;
+			float absFx = Math.abs(fx);
+			float absFy = Math.abs(fy);
+			if (absFx < 1e-6f || absFy < 1e-6f) {
+				penetration.zero();
+				return;
+			}
+
+			float cx = shape.shearX * t * shape.size.x;
+			float cy = shape.shearY * t * shape.size.y;
+			float hx = 0.5f * shape.size.x * absFx;
+			float hy = 0.5f * shape.size.y * absFy;
+			float dx = tempPoint.x - cx;
+			float dy = tempPoint.y - cy;
+
+			float rawPosX = hx - dx;
+			float rawNegX = hx + dx;
+			float rawPosY = hy - dy;
+			float rawNegY = hy + dy;
+			if (rawPosX < 0.0f || rawNegX < 0.0f || rawPosY < 0.0f || rawNegY < 0.0f) {
+				penetration.zero();
+				return;
+			}
+
+			float hollow = shape.hollow;
+			if (hollow > 0.0f && Math.abs(dx) < hollow * hx && Math.abs(dy) < hollow * hy) {
+				penetration.zero();
+				return;
+			}
+
+			if (shape.cutoutStart != 0.0f || shape.cutoutEnd != 1.0f) {
+				float u = dx / (shape.size.x * fx);
+				float v = dy / (shape.size.y * fy);
+				float theta = FastMath.atan2(u, v);
+				float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
+				if (cutPoint < shape.cutoutStart || cutPoint > shape.cutoutEnd) {
+					penetration.zero();
+					return;
+				}
+			}
+
+			boolean ignoreX = (hollow == 0.0f && noXPenetration);
+			boolean ignoreY = (hollow == 0.0f && !noXPenetration && noYPenetration);
+			boolean ignoreZ = (hollow == 0.0f && !noXPenetration && !noYPenetration && noZPenetration);
+
+			float sxSign = (fx >= 0.0f) ? 1.0f : -1.0f;
+			float sySign = (fy >= 0.0f) ? 1.0f : -1.0f;
+			float sxOverSz = shape.size.x / shape.size.z;
+			float syOverSz = shape.size.y / shape.size.z;
+
+			float bestD = Float.MAX_VALUE;
+			float bestPx = 0.0f;
+			float bestPy = 0.0f;
+			float bestPz = 0.0f;
+
+			// +X face
+			if (!ignoreX) {
+				float nz = (0.5f * sxSign * shape.taperX - shape.shearX) * sxOverSz;
+				float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+				float d = rawPosX * invLen;
+				if (d < bestD) {
+					bestD = d;
+					bestPx = -d * invLen;
+					bestPy = 0.0f;
+					bestPz = -d * nz * invLen;
+				}
+			}
+			// -X face
+			if (!ignoreX) {
+				float nz = (0.5f * sxSign * shape.taperX + shape.shearX) * sxOverSz;
+				float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+				float d = rawNegX * invLen;
+				if (d < bestD) {
+					bestD = d;
+					bestPx = d * invLen;
+					bestPy = 0.0f;
+					bestPz = -d * nz * invLen;
+				}
+			}
+			// +Y face
+			if (!ignoreY) {
+				float nz = (0.5f * sySign * shape.taperY - shape.shearY) * syOverSz;
+				float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+				float d = rawPosY * invLen;
+				if (d < bestD) {
+					bestD = d;
+					bestPx = 0.0f;
+					bestPy = -d * invLen;
+					bestPz = -d * nz * invLen;
+				}
+			}
+			// -Y face
+			if (!ignoreY) {
+				float nz = (0.5f * sySign * shape.taperY + shape.shearY) * syOverSz;
+				float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+				float d = rawNegY * invLen;
+				if (d < bestD) {
+					bestD = d;
+					bestPx = 0.0f;
+					bestPy = d * invLen;
+					bestPz = -d * nz * invLen;
+				}
+			}
+			// +Z face
+			if (!ignoreZ && dTop < bestD) {
+				bestD = dTop;
+				bestPx = 0.0f;
+				bestPy = 0.0f;
+				bestPz = -dTop;
+			}
+			// -Z face
+			if (!ignoreZ && dBottom < bestD) {
+				bestD = dBottom;
+				bestPx = 0.0f;
+				bestPy = 0.0f;
+				bestPz = dBottom;
+			}
+
+			// Inner hollow walls
+			if (hollow > 0.0f) {
+				float inHx = hollow * hx;
+				float inHy = hollow * hy;
+				if (Math.abs(dy) <= inHy && Math.abs(dx) >= inHx) {
+					if (dx >= 0.0f) {
+						float rawInX = dx - inHx;
+						float nz = (shape.shearX - 0.5f * hollow * sxSign * shape.taperX) * sxOverSz;
+						float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+						float d = rawInX * invLen;
+						if (d < bestD) {
+							bestD = d;
+							bestPx = d * invLen;
+							bestPy = 0.0f;
+							bestPz = -d * nz * invLen;
+						}
+					} else {
+						float rawInX = -dx - inHx;
+						float nz = -(shape.shearX + 0.5f * hollow * sxSign * shape.taperX) * sxOverSz;
+						float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+						float d = rawInX * invLen;
+						if (d < bestD) {
+							bestD = d;
+							bestPx = -d * invLen;
+							bestPy = 0.0f;
+							bestPz = -d * nz * invLen;
+						}
+					}
+				}
+				if (Math.abs(dx) <= inHx && Math.abs(dy) >= inHy) {
+					if (dy >= 0.0f) {
+						float rawInY = dy - inHy;
+						float nz = (shape.shearY - 0.5f * hollow * sySign * shape.taperY) * syOverSz;
+						float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+						float d = rawInY * invLen;
+						if (d < bestD) {
+							bestD = d;
+							bestPx = 0.0f;
+							bestPy = d * invLen;
+							bestPz = -d * nz * invLen;
+						}
+					} else {
+						float rawInY = -dy - inHy;
+						float nz = -(shape.shearY + 0.5f * hollow * sySign * shape.taperY) * syOverSz;
+						float invLen = 1.0f / (float) Math.sqrt(1.0f + nz * nz);
+						float d = rawInY * invLen;
+						if (d < bestD) {
+							bestD = d;
+							bestPx = 0.0f;
+							bestPy = -d * invLen;
+							bestPz = -d * nz * invLen;
+						}
+					}
+				}
+			}
+
+			if (bestD < Float.MAX_VALUE) {
+				penetration.set(bestPx, bestPy, bestPz);
+				rotate(penetration, rotation);
+			} else {
+				penetration.zero();
+			}
+			return;
+		}
+
 		// Get possible penetration in each dimension
-		float penetrationX = size.x / 2.0f - (tempPoint.x < 0 ? -tempPoint.x : tempPoint.x);
-		float penetrationY = size.y / 2.0f - (tempPoint.y < 0 ? -tempPoint.y : tempPoint.y);
-		float penetrationZ = size.z / 2.0f - (tempPoint.z < 0 ? -tempPoint.z : tempPoint.z);
+		float penetrationX = shape.size.x / 2.0f - (tempPoint.x < 0 ? -tempPoint.x : tempPoint.x);
+		float penetrationY = shape.size.y / 2.0f - (tempPoint.y < 0 ? -tempPoint.y : tempPoint.y);
+		float penetrationZ = shape.size.z / 2.0f - (tempPoint.z < 0 ? -tempPoint.z : tempPoint.z);
 
 		// If penetration is not occuring in all dimensions, then the point is not penetrating
 		if (penetrationX < 0 || penetrationY < 0 || penetrationZ < 0) {
@@ -66,22 +271,22 @@ public class WWBox extends WWSimpleShape {
 		}
 
 		// Doesnt overlap if x,y < hollow point
-		if (hollow > 0 && Math.abs(tempPoint.x) < hollow * size.x / 2.0f && Math.abs(tempPoint.y) < hollow * size.y / 2.0f) {
+		if (shape.hollow > 0 && Math.abs(tempPoint.x) < shape.hollow * shape.size.x / 2.0f && Math.abs(tempPoint.y) < shape.hollow * shape.size.y / 2.0f) {
 			penetration.zero();
 			return;
 		}
 
 		// Doesnt overlap if x,y is in cutout area
-		if (cutoutStart != 0 || cutoutEnd != 1) {
+		if (shape.cutoutStart != 0 || shape.cutoutEnd != 1) {
 			float theta = FastMath.atan2(tempPoint.x, tempPoint.y);
 			float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
-			if (cutPoint < cutoutStart || cutPoint > cutoutEnd) {
+			if (cutPoint < shape.cutoutStart || cutPoint > shape.cutoutEnd) {
 				penetration.zero();
 				return;
 			}
 		}
 
-		if (hollow == 0) {
+		if (shape.hollow == 0) {
 
 			if (noXPenetration) {
 				penetrationX = 100;
@@ -115,8 +320,8 @@ public class WWBox extends WWSimpleShape {
 		} else {
 
 			// Get possible inner penetration in each dimension
-			float innerPenetrationX = Math.abs(tempPoint.x) - size.x / 2.0f * hollow;
-			float innerPenetrationY = Math.abs(tempPoint.y) - size.y / 2.0f * hollow;
+			float innerPenetrationX = Math.abs(tempPoint.x) - shape.size.x / 2.0f * shape.hollow;
+			float innerPenetrationY = Math.abs(tempPoint.y) - shape.size.y / 2.0f * shape.hollow;
 			float validInnerX = (innerPenetrationY <= 0 && innerPenetrationX >= 0) ? innerPenetrationX : Float.MAX_VALUE;
 			float validInnerY = (innerPenetrationX <= 0 && innerPenetrationY >= 0) ? innerPenetrationY : Float.MAX_VALUE;
 

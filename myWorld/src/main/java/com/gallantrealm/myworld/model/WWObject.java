@@ -241,6 +241,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 //			}
 //		}
 		receivePositionPrivate(is);
+		invalidateEdgePoints();
 		super.receive(is);
 	}
 
@@ -1301,6 +1302,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				WWObject.antiRotate(dir, rotation);
 				dir.normalize();
 				edgePoint = new WWVector(dir.x * size.x / 2.0f, dir.y * size.y / 2.0f, dir.z * size.z / 2.0f);
+				applyEdgePointModifiers(edgePoint);
 				transform(edgePoint, position, rotation, rotationPoint);
 			}
 
@@ -1334,20 +1336,40 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	 */
 	protected WWVector[] getEdgePoints() {
 		if (edgePoints == null) {
-			float sx2 = size.x / 2.0f;
-			float sy2 = size.y / 2.0f;
-			float sz2 = size.z / 2.0f;
-			edgePoints = new WWVector[]{
-					// - six center side points, starting with base, then front (for speed)
-					new WWVector(0, 0, -sz2), new WWVector(0, -sy2, 0), new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, 0, sz2),
-					// - eight corners
-					new WWVector(sx2, sy2, sz2), new WWVector(-sx2, sy2, sz2), new WWVector(sx2, -sy2, sz2), new WWVector(-sx2, -sy2, sz2), new WWVector(sx2, sy2, -sz2), new WWVector(-sx2, sy2, -sz2), new WWVector(sx2, -sy2, -sz2),
-					new WWVector(-sx2, -sy2, -sz2),
-					// - twelve half edge points
-					new WWVector(sx2, sy2, 0), new WWVector(-sx2, sy2, 0), new WWVector(sx2, -sy2, 0), new WWVector(-sx2, -sy2, 0), new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(sx2, 0, -sz2),
-					new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2)};
+			edgePoints = createBaseEdgePoints();
 		}
 		return edgePoints;
+	}
+
+	/**
+	 * Creates the unmodified array of points describing the edges of the object's base shape and size.
+	 */
+	protected WWVector[] createBaseEdgePoints() {
+		float sx2 = size.x / 2.0f;
+		float sy2 = size.y / 2.0f;
+		float sz2 = size.z / 2.0f;
+		return new WWVector[]{
+				// - six center side points, starting with base, then front (for speed)
+				new WWVector(0, 0, -sz2), new WWVector(0, -sy2, 0), new WWVector(sx2, 0, 0), new WWVector(-sx2, 0, 0), new WWVector(0, sy2, 0), new WWVector(0, 0, sz2),
+				// - eight corners
+				new WWVector(sx2, sy2, sz2), new WWVector(-sx2, sy2, sz2), new WWVector(sx2, -sy2, sz2), new WWVector(-sx2, -sy2, sz2), new WWVector(sx2, sy2, -sz2), new WWVector(-sx2, sy2, -sz2), new WWVector(sx2, -sy2, -sz2),
+				new WWVector(-sx2, -sy2, -sz2),
+				// - twelve half edge points
+				new WWVector(sx2, sy2, 0), new WWVector(-sx2, sy2, 0), new WWVector(sx2, -sy2, 0), new WWVector(-sx2, -sy2, 0), new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(sx2, 0, -sz2),
+				new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2)};
+	}
+
+	/**
+	 * Applies shape-specific local coordinate modifiers (such as taper and shear) to an edge point.
+	 */
+	protected void applyEdgePointModifiers(WWVector point) {
+	}
+
+	protected final void invalidateEdgePoints() {
+		edgePoints = null;
+		lastTransformedEdgePoints = null;
+		lastOverlapPosition = null;
+		lastOverlapRotation = null;
 	}
 
 	/**
@@ -1790,10 +1812,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	public final void setSize(WWVector v) {
 		size = v;
 		calculateExtents();
-		edgePoints = null;
-		lastTransformedEdgePoints = null;
-		lastOverlapPosition = null;
-		lastOverlapRotation = null;
+		invalidateEdgePoints();
 		updateRendering();
 	}
 
@@ -1802,10 +1821,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		size.y = y;
 		size.z = z;
 		calculateExtents();
-		edgePoints = null;
-		lastTransformedEdgePoints = null;
-		lastOverlapPosition = null;
-		lastOverlapRotation = null;
+		invalidateEdgePoints();
 		updateRendering();
 	}
 

@@ -82,4 +82,54 @@ public class WWSphereTest {
         }
         Assert.assertEquals(180, totalEdgesTimesTwo);
     }
+
+    @Test
+    public void testEdgePointsWithTaperAndShear() {
+        WWSphere sphere = new WWSphere(2.0f, 4.0f, 6.0f);
+        sphere.setTaper(0.4f, 0.2f);
+        sphere.setShear(new float[]{0.3f, -0.15f});
+        WWVector[] edgePoints = sphere.getEdgePoints();
+        Assert.assertEquals(60, edgePoints.length);
+
+        float sx2 = sphere.size.x / 2.0f;
+        float sy2 = sphere.size.y / 2.0f;
+        float sz2 = sphere.size.z / 2.0f;
+        for (WWVector p : edgePoints) {
+            float t = p.z / sphere.size.z + 0.5f;
+            float fx = 1.0f - sphere.taperX * t;
+            float fy = 1.0f - sphere.taperY * t;
+            float cx = sphere.shearX * t * sphere.size.x;
+            float cy = sphere.shearY * t * sphere.size.y;
+            float ux = (p.x - cx) / (sx2 * fx);
+            float uy = (p.y - cy) / (sy2 * fy);
+            float uz = p.z / sz2;
+            float normalizedRadiusSq = ux * ux + uy * uy + uz * uz;
+            Assert.assertEquals(1.0f, normalizedRadiusSq, EPSILON);
+        }
+    }
+
+    @Test
+    public void testPenetrationWithTaperAndShear() {
+        WWVector position = new WWVector(0, 0, 0);
+        WWQuaternion rotation = new WWQuaternion();
+        WWVector tempPoint = new WWVector();
+        WWVector penetration = new WWVector();
+
+        // Tapered sphere (egg): 2x2x2 with taper = (0.5, 0.5). At z = 0 (t = 0.5), radius is 0.75 and dx/dz = -0.25
+        WWSphere egg = new WWSphere(2.0f, 2.0f, 2.0f);
+        egg.setTaper(0.5f, 0.5f);
+
+        // Point at (0.85, 0, 0) was inside untapered sphere (r=1.0), now outside egg (r=0.75)
+        egg.getPenetration(new WWVector(0.85f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertTrue("Point outside tapered sphere should have zero penetration", penetration.isZero());
+
+        // Point just inside equator at (0.74, 0, 0): horizontal gap = 0.01, outward normal proportional to (1, 0, +0.25)
+        egg.getPenetration(new WWVector(0.74f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertFalse(penetration.isZero());
+        float expectedLen = (float) (0.01 / Math.sqrt(1.0 + 0.0625));
+        Assert.assertEquals(expectedLen, penetration.length(), 1e-4f);
+        Assert.assertEquals(0.25f, penetration.z / penetration.x, 1e-3f);
+        Assert.assertTrue(penetration.x < 0.0f);
+        Assert.assertTrue(penetration.z < 0.0f);
+    }
 }
