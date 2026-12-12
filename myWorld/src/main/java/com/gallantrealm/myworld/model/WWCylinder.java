@@ -153,4 +153,73 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 //		penetration.scale(getsize.x(), getSizeY(), getSizeZ());   // the original scaling, distorted penetration vector
 		rotate(penetration, rotation);
 	}
+
+	@Override
+	public float getVolume() {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return 0.0f;
+		}
+		if (!hasShapeModifiers()) {
+			return (float) (Math.PI * 0.25 * size.x * size.y * size.z);
+		}
+		ensureCylinderMassProperties();
+		return cachedVolume;
+	}
+
+	@Override
+	public void getCenterOfMass(WWVector centerOfMass) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || !hasShapeModifiers()) {
+			centerOfMass.zero();
+			return;
+		}
+		ensureCylinderMassProperties();
+		centerOfMass.set(cachedComX, cachedComY, cachedComZ);
+	}
+
+	@Override
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			unitMomentOfInertia.zero();
+			return;
+		}
+		if (!hasShapeModifiers()) {
+			float sx2 = size.x * size.x;
+			float sy2 = size.y * size.y;
+			float sz2 = size.z * size.z;
+			unitMomentOfInertia.set(sy2 / 16.0f + sz2 / 12.0f, sx2 / 16.0f + sz2 / 12.0f, (sx2 + sy2) / 16.0f);
+			return;
+		}
+		ensureCylinderMassProperties();
+		unitMomentOfInertia.set(cachedUnitIx, cachedUnitIy, cachedUnitIz);
+	}
+
+	private void ensureCylinderMassProperties() {
+		if (isMassPropsCacheValid()) {
+			return;
+		}
+		double h = Math.max(0.0, Math.min(hollow, 1.0));
+		double cs = Math.max(0.0, Math.min(cutoutStart, 1.0));
+		double ce = Math.max(0.0, Math.min(cutoutEnd, 1.0));
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || h >= 1.0 || ce <= cs) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+		double h2 = h * h;
+		double h3 = h2 * h;
+		double h4 = h3 * h;
+		double phi1 = 2.0 * Math.PI * cs;
+		double phi2 = 2.0 * Math.PI * ce;
+		double dPhi = phi2 - phi1;
+
+		double m0 = 0.125 * (1.0 - h2) * dPhi;
+		double mu = ((1.0 - h3) / 24.0) * (Math.cos(phi2) - Math.cos(phi1));
+		double mv = ((1.0 - h3) / 24.0) * (Math.sin(phi2) - Math.sin(phi1));
+		double sin2Diff = Math.sin(2.0 * phi2) - Math.sin(2.0 * phi1);
+		double cos2Diff = Math.cos(2.0 * phi2) - Math.cos(2.0 * phi1);
+		double muu = ((1.0 - h4) / 64.0) * (0.5 * dPhi - 0.25 * sin2Diff);
+		double mvv = ((1.0 - h4) / 64.0) * (0.5 * dPhi + 0.25 * sin2Diff);
+		double muv = ((1.0 - h4) / 64.0) * (0.25 * cos2Diff);
+
+		integrateExtrudedCrossSection(m0, mu, mv, muu, mvv, muv);
+	}
 }

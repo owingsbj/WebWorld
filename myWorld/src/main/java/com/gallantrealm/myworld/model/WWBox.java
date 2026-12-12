@@ -117,27 +117,29 @@ public class WWBox extends WWSimpleShape {
 			// Get possible inner penetration in each dimension
 			float innerPenetrationX = Math.abs(tempPoint.x) - size.x / 2.0f * hollow;
 			float innerPenetrationY = Math.abs(tempPoint.y) - size.y / 2.0f * hollow;
+			float validInnerX = (innerPenetrationY <= 0 && innerPenetrationX >= 0) ? innerPenetrationX : Float.MAX_VALUE;
+			float validInnerY = (innerPenetrationX <= 0 && innerPenetrationY >= 0) ? innerPenetrationY : Float.MAX_VALUE;
 
 			// Choose the dimension or inner dimension with the least penetration as the side that is penetrated
-			if (innerPenetrationY < 0 && innerPenetrationX < penetrationX && innerPenetrationX < penetrationY && innerPenetrationX < penetrationZ) {
+			if (validInnerX < penetrationX && validInnerX < penetrationY && validInnerX < penetrationZ) {
 				if (tempPoint.x > 0) {
 					penetration.set(innerPenetrationX, 0, 0);
 				} else {
 					penetration.set(-innerPenetrationX, 0, 0);
 				}
-			} else if (innerPenetrationX < 0 && innerPenetrationY < penetrationX && innerPenetrationY < penetrationY && innerPenetrationY < penetrationZ) {
+			} else if (validInnerY < penetrationX && validInnerY < penetrationY && validInnerY < penetrationZ) {
 				if (tempPoint.y > 0) {
 					penetration.set(0, innerPenetrationY, 0);
 				} else {
 					penetration.set(0, -innerPenetrationY, 0);
 				}
-			} else if (penetrationX < innerPenetrationX && penetrationX < innerPenetrationY && penetrationX < penetrationY && penetrationX < penetrationZ) {
+			} else if (penetrationX < penetrationY && penetrationX < penetrationZ) {
 				if (tempPoint.x > 0) {
 					penetration.set(-penetrationX, 0, 0);
 				} else {
 					penetration.set(penetrationX, 0, 0);
 				}
-			} else if (penetrationY < innerPenetrationX && penetrationY < innerPenetrationY && penetrationY < penetrationX && penetrationY < penetrationZ) {
+			} else if (penetrationY < penetrationX && penetrationY < penetrationZ) {
 				if (tempPoint.y > 0) {
 					penetration.set(0, -penetrationY, 0);
 				} else {
@@ -153,5 +155,107 @@ public class WWBox extends WWSimpleShape {
 		}
 
 		rotate(penetration, rotation);
+	}
+
+	@Override
+	public float getVolume() {
+		if (!hasShapeModifiers()) {
+			return super.getVolume();
+		}
+		ensureBoxMassProperties(this);
+		return cachedVolume;
+	}
+
+	@Override
+	public void getCenterOfMass(WWVector centerOfMass) {
+		if (!hasShapeModifiers()) {
+			centerOfMass.zero();
+			return;
+		}
+		ensureBoxMassProperties(this);
+		centerOfMass.set(cachedComX, cachedComY, cachedComZ);
+	}
+
+	@Override
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (!hasShapeModifiers()) {
+			super.getUnitMomentOfInertia(unitMomentOfInertia);
+			return;
+		}
+		ensureBoxMassProperties(this);
+		unitMomentOfInertia.set(cachedUnitIx, cachedUnitIy, cachedUnitIz);
+	}
+
+	static void ensureBoxMassProperties(WWSimpleShape shape) {
+		if (shape.isMassPropsCacheValid()) {
+			return;
+		}
+		double h = Math.max(0.0, Math.min(shape.hollow, 1.0));
+		double cs = Math.max(0.0, Math.min(shape.cutoutStart, 1.0));
+		double ce = Math.max(0.0, Math.min(shape.cutoutEnd, 1.0));
+		if (shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f || h >= 1.0 || ce <= cs) {
+			shape.storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+
+		double m0, mu, mv, muu, mvv, muv;
+		if (cs <= 0.0 && ce >= 1.0) {
+			double h2 = h * h;
+			double h4 = h2 * h2;
+			m0 = 1.0 - h2;
+			mu = 0.0;
+			mv = 0.0;
+			muu = (1.0 - h4) / 12.0;
+			mvv = muu;
+			muv = 0.0;
+		} else {
+			double h2 = h * h;
+			double h3 = h2 * h;
+			double h4 = h3 * h;
+			double f0 = 1.0 - h2;
+			double f1 = 1.0 - h3;
+			double f2 = 1.0 - h4;
+			m0 = 0.0;
+			mu = 0.0;
+			mv = 0.0;
+			muu = 0.0;
+			mvv = 0.0;
+			muv = 0.0;
+
+			double[] breaks = {0.125, 0.375, 0.625, 0.875, 1.0};
+			double cur = cs;
+			for (double b : breaks) {
+				if (cur >= ce) {
+					break;
+				}
+				double next = Math.min(ce, b);
+				if (next > cur) {
+					double phi1 = 2.0 * Math.PI * cur;
+					double s1 = -Math.sin(phi1);
+					double k1 = Math.cos(phi1);
+					double m1 = Math.max(Math.abs(s1), Math.abs(k1));
+					double u1 = 0.5 * s1 / m1;
+					double v1 = 0.5 * k1 / m1;
+
+					double phi2 = 2.0 * Math.PI * next;
+					double s2 = -Math.sin(phi2);
+					double k2 = Math.cos(phi2);
+					double m2 = Math.max(Math.abs(s2), Math.abs(k2));
+					double u2 = 0.5 * s2 / m2;
+					double v2 = 0.5 * k2 / m2;
+
+					double triArea = 0.5 * Math.abs(u1 * v2 - u2 * v1);
+					m0 += triArea * f0;
+					mu += triArea * ((u1 + u2) / 3.0) * f1;
+					mv += triArea * ((v1 + v2) / 3.0) * f1;
+					muu += triArea * ((u1 * u1 + u1 * u2 + u2 * u2) / 6.0) * f2;
+					mvv += triArea * ((v1 * v1 + v1 * v2 + v2 * v2) / 6.0) * f2;
+					muv += triArea * ((2.0 * u1 * v1 + u1 * v2 + u2 * v1 + 2.0 * u2 * v2) / 12.0) * f2;
+				}
+				cur = next;
+			}
+		}
+
+		shape.integrateExtrudedCrossSection(m0, mu, mv, muu, mvv, muv);
 	}
 }

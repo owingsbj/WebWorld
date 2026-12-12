@@ -356,5 +356,74 @@ public class NewPhysicsThreadTest {
         System.out.println("Computed sea level density: " + seaLevelDensity);
         Assert.assertEquals(0.01f, seaLevelDensity, 0.0005f);
     }
+
+    @Test
+    public void testEqualDensityBoxVsHollowBoxMassRatioInCollision() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        WWBox solidBox = new WWBox(2.0f, 2.0f, 2.0f);
+        solidBox.setPosition(-0.8f, 0, 0);
+        solidBox.solid = true;
+        solidBox.physical = true;
+        solidBox.density = 1.0f;
+        world.addObject(solidBox);
+
+        WWBox hollowBox = new WWBox(2.0f, 2.0f, 2.0f);
+        hollowBox.setHollow((float) Math.sqrt(0.8)); // 20% of solid box volume/mass
+        hollowBox.setPosition(0.8f, 0, 0);
+        hollowBox.solid = true;
+        hollowBox.physical = true;
+        hollowBox.density = 1.0f;
+        world.addObject(hollowBox);
+
+        NewPhysicsThread thread = new NewPhysicsThread(world, 20);
+        thread.performIteration(20);
+
+        float solidShift = Math.abs(solidBox.getPosition().x - (-0.8f));
+        float hollowShift = Math.abs(hollowBox.getPosition().x - 0.8f);
+        Assert.assertTrue("Hollow box (" + hollowShift + ") should move much further than solid box (" + solidShift + ")",
+                hollowShift > solidShift * 3.0f);
+    }
+
+    @Test
+    public void testRollingSpinAccelerationReflectsShapeMomentOfInertia() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(40.0f, 20.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        // Identical radius/bounding-box spheres, one solid (I/m = 0.4) and one hollow shell (I/m ~ 0.635)
+        // Use kinetic sliding speed (10.0 > 10 * friction = 8.0) so static friction snap does not trigger,
+        // and z = 0.96 so WWSphere's soccer-ball vertices (-0.9794) overlap the floor cleanly.
+        WWSphere solidSphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        solidSphere.setPosition(0, -4.0f, 0.96f);
+        solidSphere.solid = true;
+        solidSphere.physical = true;
+        solidSphere.density = 1.0f;
+        solidSphere.friction = 0.8f;
+        solidSphere.setVelocity(new WWVector(10.0f, 0, 0));
+        world.addObject(solidSphere);
+
+        WWSphere hollowSphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        hollowSphere.setHollow(0.95f);
+        hollowSphere.setPosition(0, 4.0f, 0.96f);
+        hollowSphere.solid = true;
+        hollowSphere.physical = true;
+        hollowSphere.density = 1.0f;
+        hollowSphere.friction = 0.8f;
+        hollowSphere.setVelocity(new WWVector(10.0f, 0, 0));
+        world.addObject(hollowSphere);
+
+        NewPhysicsThread thread = new NewPhysicsThread(world, 20);
+        thread.performIteration(20);
+
+        Assert.assertTrue("Solid sphere (" + solidSphere.getAngularVelocity().y + ") should spin up faster than hollow sphere (" + hollowSphere.getAngularVelocity().y + ")",
+                solidSphere.getAngularVelocity().y > hollowSphere.getAngularVelocity().y * 1.3f);
+    }
 }
 

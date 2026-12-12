@@ -391,8 +391,8 @@ public class NeonPhysicsThreadTest {
         float omegaRad = angVel.y / WWVector.TODEGREES;
         System.out.println("Sphere after 2.5s on 15 deg slope: pos=" + pos + " vel=" + vel + " angVel=" + angVel);
 
-        // Theoretical rolling acceleration with k = 2/3 R^2: a = 0.6 * 9.8 * sin(15) = 1.522 m/s^2
-        // Over 2.5s: v ~ 3.8 m/s, x ~ 4.5 m, omega ~ v/R
+        // Theoretical rolling acceleration with k = 2/5 R^2: a = (5/7) * 9.8 * sin(15) = 1.812 m/s^2
+        // Over 2.5s: v ~ 4.5 m/s, x ~ 5.5 m, omega ~ v/R
         Assert.assertTrue("Sphere should roll significantly downhill (x > 3.0), got " + pos.x, pos.x > 3.0f);
         Assert.assertTrue("Sphere should build strong downhill speed (> 2.5 m/s), got " + speed, speed > 2.5f);
         Assert.assertTrue("Sphere should roll forward around +Y (omegaRad > 2.0), got " + omegaRad, omegaRad > 2.0f);
@@ -703,8 +703,9 @@ public class NeonPhysicsThreadTest {
         float omegaYRad = ball.getAngularVelocity().y / WWVector.TODEGREES;
         System.out.println("Bowling ball after 3.0s: pos=" + ball.getPosition() + " vx=" + vx + " omegaYRad=" + omegaYRad);
 
-        // Theoretical final rolling speed for k = 2/3 R^2: v_f = v0 / (1 + k/R^2) = 5.0 / 1.667 = 3.0 m/s
-        Assert.assertEquals("Bowling ball should reach theoretical pure rolling velocity ~3.0 m/s", 3.0f, vx, 0.25f);
+        // Theoretical final rolling speed for solid sphere (k = 2/5 R^2): v_f = v0 / (1 + k/R^2) = 5.0 / 1.4 = 3.5714 m/s
+        float expectedVf = 5.0f / 1.4f;
+        Assert.assertEquals("Bowling ball should reach theoretical pure rolling velocity ~3.57 m/s", expectedVf, vx, 0.25f);
         Assert.assertEquals("Bowling ball angular velocity should match v/R", vx, omegaYRad, 0.25f);
     }
 
@@ -1130,6 +1131,254 @@ public class NeonPhysicsThreadTest {
         Assert.assertEquals("Yaw angular velocity should remain 0 when crossing a floor seam", 0.0f, angVel.z, 1e-4f);
         Assert.assertEquals("Avatar yaw should remain 0 when crossing a floor seam", 0.0f, avatar.getRotation().getYaw(), 1e-2f);
         Assert.assertTrue("Avatar should move forward along -Y, got y=" + avatar.getPosition().y, avatar.getPosition().y < -0.5f);
+    }
+
+    @Test
+    public void testHollowSphereBowlingBallFinalVelocity() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(100.0f, 20.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.5f;
+        world.addObject(floor);
+
+        // Thin hollow spherical shell R = 1.0 (k = 2/3 R^2): v_f = 5.0 / (1 + 2/3) = 3.0 m/s
+        WWSphere hollowBall = new WWSphere(2.0f, 2.0f, 2.0f);
+        hollowBall.setHollow(0.99f);
+        hollowBall.setPosition(-20.0f, 0, 0.99f);
+        hollowBall.solid = true;
+        hollowBall.physical = true;
+        hollowBall.density = 1.0f;
+        hollowBall.friction = 0.5f;
+        hollowBall.setVelocity(new WWVector(5.0f, 0, 0));
+        world.addObject(hollowBall);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(50);
+            thread.performIteration(50);
+        }
+
+        float vx = hollowBall.getVelocity().x;
+        float omegaYRad = hollowBall.getAngularVelocity().y / WWVector.TODEGREES;
+        Assert.assertEquals("Hollow sphere should reach theoretical rolling velocity ~3.0 m/s", 3.0f, vx, 0.25f);
+        Assert.assertEquals("Hollow sphere angular velocity should match v/R", vx, omegaYRad, 0.25f);
+    }
+
+    @Test
+    public void testDifferentShapesRollAtDistinctAccelerationsDownSlope() {
+        WWWorld world = new WWWorld();
+
+        WWBox slope = new WWBox(80.0f, 30.0f, 1.0f);
+        slope.setPosition(0, 0, -0.5f);
+        slope.setRotation(new WWQuaternion(0, 15.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 0.9f;
+        world.addObject(slope);
+
+        // 1. Solid sphere (k/R^2 = 0.40) -> fastest
+        WWSphere solidSphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        solidSphere.setPosition(0, -6.0f, 1.05f);
+        solidSphere.solid = true;
+        solidSphere.physical = true;
+        solidSphere.density = 1.0f;
+        solidSphere.friction = 0.9f;
+        world.addObject(solidSphere);
+
+        // 2. Solid cylinder on its side (k/R^2 = 0.50) -> middle
+        WWCylinder solidCyl = new WWCylinder(2.0f, 2.0f, 2.0f);
+        solidCyl.setPosition(0, 0.0f, 1.05f);
+        solidCyl.setRotation(new WWQuaternion(90.0f, 0, 0));
+        solidCyl.solid = true;
+        solidCyl.physical = true;
+        solidCyl.density = 1.0f;
+        solidCyl.friction = 0.9f;
+        world.addObject(solidCyl);
+
+        // 3. Hollow cylinder on its side (hollow=0.9 -> k/R^2 = 0.905) -> slowest
+        WWCylinder hollowCyl = new WWCylinder(2.0f, 2.0f, 2.0f);
+        hollowCyl.setHollow(0.9f);
+        hollowCyl.setPosition(0, 6.0f, 1.05f);
+        hollowCyl.setRotation(new WWQuaternion(90.0f, 0, 0));
+        hollowCyl.solid = true;
+        hollowCyl.physical = true;
+        hollowCyl.density = 1.0f;
+        hollowCyl.friction = 0.9f;
+        world.addObject(hollowCyl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+        for (int i = 0; i < 80; i++) {
+            thread.updateDynamicProperties(25);
+            thread.performIteration(25);
+        }
+
+        float sphereVx = solidSphere.getVelocity().x;
+        float solidCylVx = solidCyl.getVelocity().x;
+        float hollowCylVx = hollowCyl.getVelocity().x;
+        Assert.assertTrue("Solid sphere (" + sphereVx + ") should accelerate faster than solid cylinder (" + solidCylVx + ")",
+                sphereVx > solidCylVx + 0.15f);
+        Assert.assertTrue("Solid cylinder (" + solidCylVx + ") should accelerate faster than hollow cylinder (" + hollowCylVx + ")",
+                solidCylVx > hollowCylVx + 0.35f);
+    }
+
+    @Test
+    public void testTaperedPyramidStaysStableOnSteepSlopeWhereCubeTips() {
+        WWWorld world = new WWWorld();
+
+        // 52-degree slope with high grip (mu = 1.5 > tan(52 deg) = 1.28):
+        // cube (half-width=1.0, COM height=1.0, critical angle=45 deg) should tip,
+        // while pyramid (half-width=1.0, COM height=0.5, critical angle=63.4 deg) remains stable.
+        WWBox slope = new WWBox(40.0f, 30.0f, 1.0f);
+        slope.setPosition(0, 0, 0);
+        slope.setRotation(new WWQuaternion(0, 52.0f, 0));
+        slope.solid = true;
+        slope.physical = false;
+        slope.friction = 1.5f;
+        world.addObject(slope);
+
+        float cos52 = (float) Math.cos(Math.toRadians(52.0));
+        float sin52 = (float) Math.sin(Math.toRadians(52.0));
+        // Slope top face is at +0.5 * normal; 2x2x2 object center flush on slope is at +1.48 * normal
+        WWBox cube = new WWBox(2.0f, 2.0f, 2.0f);
+        cube.setPosition(1.48f * sin52, -4.0f, 1.48f * cos52);
+        cube.setRotation(new WWQuaternion(0, 52.0f, 0));
+        cube.solid = true;
+        cube.physical = true;
+        cube.density = 1.0f;
+        cube.friction = 1.5f;
+        world.addObject(cube);
+
+        WWBox pyramid = new WWBox(2.0f, 2.0f, 2.0f);
+        pyramid.setTaper(1.0f, 1.0f);
+        pyramid.setPosition(1.48f * sin52, 4.0f, 1.48f * cos52);
+        pyramid.setRotation(new WWQuaternion(0, 52.0f, 0));
+        pyramid.solid = true;
+        pyramid.physical = true;
+        pyramid.density = 1.0f;
+        pyramid.friction = 1.5f;
+        world.addObject(pyramid);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        // Cube should have tilted well past 52 deg (pitch/roll changed significantly)
+        WWVector slopeNormal = new WWVector(0, 0, 1);
+        slope.getRotation().rotateVector(slopeNormal);
+        WWVector cubeUp = new WWVector(0, 0, 1);
+        cube.getRotation().rotateVector(cubeUp);
+        WWVector pyramidUp = new WWVector(0, 0, 1);
+        pyramid.getRotation().rotateVector(pyramidUp);
+
+        Assert.assertTrue("Cube should tip on 52 deg slope (dot=" + cubeUp.dot(slopeNormal) + ")",
+                cubeUp.dot(slopeNormal) < 0.92f);
+        Assert.assertTrue("Pyramid with lower COM should stay aligned with 52 deg slope (dot=" + pyramidUp.dot(slopeNormal) + ")",
+                pyramidUp.dot(slopeNormal) > 0.99f);
+    }
+
+    @Test
+    public void testShearedBoxTipsWhenCenterOfMassOverhangsBase() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(40.0f, 20.0f, 1.0f);
+        floor.setPosition(0, 0, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.9f;
+        world.addObject(floor);
+
+        // Box 2x2x2 with shearX = 1.4 -> COM.x = 0.7 * 2 = +1.4, overhanging the [-1, +1] base!
+        WWBox sheared = new WWBox(2.0f, 2.0f, 2.0f);
+        sheared.setShear(new float[]{1.4f, 0.0f});
+        sheared.setPosition(0, 0, 0.99f);
+        sheared.solid = true;
+        sheared.physical = true;
+        sheared.density = 1.0f;
+        sheared.friction = 0.9f;
+        world.addObject(sheared);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 25; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertTrue("Overhanging sheared box should gain tipping angular velocity around +Y, got " + sheared.getAngularVelocity().y,
+                sheared.getAngularVelocity().y > 10.0f);
+    }
+
+    @Test
+    public void testAsymmetricShapeCollisionSeparationUsesTrueMass() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // Both objects have identical bounding box (2x2x2) and identical density (1.0),
+        // but hollowBox has 20% of solidBox's mass (hollow = sqrt(0.8) ~ 0.8944 -> V = 0.2 * 8 = 1.6)
+        WWBox solidBox = new WWBox(2.0f, 2.0f, 2.0f);
+        solidBox.setPosition(-0.8f, 0, 0);
+        solidBox.solid = true;
+        solidBox.physical = true;
+        solidBox.density = 1.0f;
+        world.addObject(solidBox);
+
+        WWBox hollowBox = new WWBox(2.0f, 2.0f, 2.0f);
+        hollowBox.setHollow((float) Math.sqrt(0.8));
+        hollowBox.setPosition(0.8f, 0, 0); // 0.4 overlap along X
+        hollowBox.solid = true;
+        hollowBox.physical = true;
+        hollowBox.density = 1.0f;
+        world.addObject(hollowBox);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        thread.performIteration(20);
+
+        float solidShift = Math.abs(solidBox.getPosition().x - (-0.8f));
+        float hollowShift = Math.abs(hollowBox.getPosition().x - 0.8f);
+        // True mass ratio 5:1 -> hollowBox shifts ~5x further than solidBox!
+        Assert.assertTrue("Hollow box (" + hollowShift + ") should separate much further than equal-density solid box (" + solidShift + ")",
+                hollowShift > solidShift * 3.0f);
+    }
+
+    @Test
+    public void testFreeSpinningOffsetComObjectPreservesComMomentum() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // Cone (COM at z = -0.5 relative to geometric origin) spinning in zero gravity
+        // Set initial origin velocity v_O = -w x comOffset = -(pi,0,0)x(0,0,-0.5) = (0, -pi/2, 0) so COM velocity v_C = 0
+        WWCylinder cone = new WWCylinder(2.0f, 2.0f, 2.0f);
+        cone.setTaper(1.0f, 1.0f);
+        cone.setPosition(0, 0, 0);
+        cone.solid = true;
+        cone.physical = true;
+        cone.density = 1.0f;
+        cone.setAngularVelocity(new WWVector(180.0f, 0, 0));
+        cone.setVelocity(new WWVector(0.0f, -(float) (Math.PI * 0.5), 0.0f));
+        world.addObject(cone);
+
+        WWVector initialCom = cone.getCenterOfMass();
+        cone.getRotation().rotateVector(initialCom);
+        initialCom.add(cone.getPosition());
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector finalComOffset = cone.getCenterOfMass();
+        cone.getRotation().rotateVector(finalComOffset);
+        WWVector finalCom = new WWVector(cone.getPosition()).add(finalComOffset);
+
+        Assert.assertEquals("Free-spinning cone COM.x should remain stationary", initialCom.x, finalCom.x, 1e-2f);
+        Assert.assertEquals("Free-spinning cone COM.y should remain stationary", initialCom.y, finalCom.y, 1e-2f);
+        Assert.assertEquals("Free-spinning cone COM.z should remain stationary", initialCom.z, finalCom.z, 1e-2f);
+        Assert.assertEquals("Geometric origin should orbit 180 deg around COM to z = -1.0", -1.0f, cone.getPosition().z, 2e-2f);
     }
 }
 

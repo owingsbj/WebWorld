@@ -151,4 +151,186 @@ public class WWSphere extends WWSimpleShape {
 
 	}
 
+	@Override
+	public float getVolume() {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return 0.0f;
+		}
+		if (!hasShapeModifiers()) {
+			return (float) ((Math.PI / 6.0) * size.x * size.y * size.z);
+		}
+		ensureSphereMassProperties();
+		return cachedVolume;
+	}
+
+	@Override
+	public void getCenterOfMass(WWVector centerOfMass) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || !hasShapeModifiers()) {
+			centerOfMass.zero();
+			return;
+		}
+		ensureSphereMassProperties();
+		centerOfMass.set(cachedComX, cachedComY, cachedComZ);
+	}
+
+	@Override
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			unitMomentOfInertia.zero();
+			return;
+		}
+		if (!hasShapeModifiers()) {
+			float sx2 = size.x * size.x;
+			float sy2 = size.y * size.y;
+			float sz2 = size.z * size.z;
+			unitMomentOfInertia.set((sy2 + sz2) / 20.0f, (sx2 + sz2) / 20.0f, (sx2 + sy2) / 20.0f);
+			return;
+		}
+		ensureSphereMassProperties();
+		unitMomentOfInertia.set(cachedUnitIx, cachedUnitIy, cachedUnitIz);
+	}
+
+	private void ensureSphereMassProperties() {
+		if (isMassPropsCacheValid()) {
+			return;
+		}
+		double sx = size.x;
+		double sy = size.y;
+		double sz = size.z;
+		double h = Math.max(0.0, Math.min(hollow, 1.0));
+		double cs = Math.max(0.0, Math.min(cutoutStart, 1.0));
+		double ce = Math.max(0.0, Math.min(cutoutEnd, 1.0));
+		if (sx <= 0.0 || sy <= 0.0 || sz <= 0.0 || h >= 1.0 || ce <= cs) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+
+		double phi1 = 2.0 * Math.PI * cs;
+		double phi2 = 2.0 * Math.PI * ce;
+		double dPhi = phi2 - phi1;
+
+		if (taperX == 0.0f && taperY == 0.0f && shearX == 0.0f && shearY == 0.0f && twist == 0.0f) {
+			double h3 = h * h * h;
+			double h4 = h3 * h;
+			double h5 = h4 * h;
+			double f0 = 1.0 - h3;
+			double volume = (1.0 / 12.0) * sx * sy * sz * f0 * dPhi;
+			double comScale = (3.0 * Math.PI / 32.0) * ((1.0 - h4) / f0) / dPhi;
+			double comX = sx * comScale * (Math.cos(phi2) - Math.cos(phi1));
+			double comY = sy * comScale * (Math.sin(phi2) - Math.sin(phi1));
+			double ratio = (1.0 - h5) / f0;
+			double sinDiff = (Math.sin(2.0 * phi2) - Math.sin(2.0 * phi1)) / (2.0 * dPhi);
+			double meanX2 = Math.max(0.0, ratio * (sx * sx / 20.0) * (1.0 - sinDiff) - comX * comX);
+			double meanY2 = Math.max(0.0, ratio * (sy * sy / 20.0) * (1.0 + sinDiff) - comY * comY);
+			double meanZ2 = Math.max(0.0, ratio * (sz * sz / 20.0));
+			storeMassPropsCache(volume, comX, comY, 0.0, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
+			return;
+		}
+
+		// Unit-disk (radius 0.5) cutout 2D moments
+		double diskM0 = 0.125 * dPhi;
+		double diskMu = (1.0 / 24.0) * (Math.cos(phi2) - Math.cos(phi1));
+		double diskMv = (1.0 / 24.0) * (Math.sin(phi2) - Math.sin(phi1));
+		double sin2Diff = Math.sin(2.0 * phi2) - Math.sin(2.0 * phi1);
+		double cos2Diff = Math.cos(2.0 * phi2) - Math.cos(2.0 * phi1);
+		double diskMuu = (1.0 / 64.0) * (0.5 * dPhi - 0.25 * sin2Diff);
+		double diskMvv = (1.0 / 64.0) * (0.5 * dPhi + 0.25 * sin2Diff);
+		double diskMuv = (1.0 / 64.0) * (0.25 * cos2Diff);
+
+		int segments = (twist == 0.0f) ? 2 : Math.max(2, Math.min(16, (int) Math.ceil(Math.abs(twist) * 2.0)));
+		double duSeg = 1.0 / segments;
+		double twoPiTwist = twist * 2.0 * Math.PI;
+
+		double totalV = 0.0;
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+		double sumX2 = 0.0, sumY2 = 0.0, sumZ2 = 0.0;
+
+		for (int shell = 0; shell < 2; shell++) {
+			if (shell == 1 && h <= 0.0) {
+				break;
+			}
+			double rScale = (shell == 0) ? 1.0 : h;
+			double sign = (shell == 0) ? 1.0 : -1.0;
+
+			for (int seg = 0; seg < segments; seg++) {
+				double u0 = seg * duSeg;
+				for (int i = 0; i < 8; i++) {
+					double uTheta = u0 + GL8_T[i] * duSeg;
+					double w = GL8_W[i] * duSeg;
+					double thetaAngle = Math.PI * uTheta;
+					double sinT = Math.sin(thetaAngle);
+					double cosT = Math.cos(thetaAngle);
+
+					double sliceScale = rScale * sinT;
+					double sliceScale2 = sliceScale * sliceScale;
+					double sliceScale3 = sliceScale2 * sliceScale;
+					double sliceScale4 = sliceScale2 * sliceScale2;
+					double m0 = sliceScale2 * diskM0;
+					double mu = sliceScale3 * diskMu;
+					double mv = sliceScale3 * diskMv;
+					double muu = sliceScale4 * diskMuu;
+					double mvv = sliceScale4 * diskMvv;
+					double muv = sliceScale4 * diskMuv;
+
+					double zNorm = -0.5 * rScale * cosT;
+					double t = zNorm + 0.5;
+					double dt = sign * w * 0.5 * rScale * sinT * Math.PI;
+					double dz = sz * dt;
+
+					double fx = 1.0 - taperX * t;
+					double fy = 1.0 - taperY * t;
+					double absScale = Math.abs(fx * fy);
+					if (absScale <= 0.0) {
+						continue;
+					}
+					double z = zNorm * sz;
+					double areaScale = sx * sy * absScale;
+					double sliceArea = areaScale * m0;
+
+					double shx = shearX * t;
+					double shy = shearY * t;
+					double ix1 = areaScale * sx * (fx * mu + shx * m0);
+					double iy1 = areaScale * sy * (fy * mv + shy * m0);
+					double ixx = areaScale * sx * sx * (fx * fx * muu + 2.0 * fx * shx * mu + shx * shx * m0);
+					double iyy = areaScale * sy * sy * (fy * fy * mvv + 2.0 * fy * shy * mv + shy * shy * m0);
+					double ixy = areaScale * sx * sy * (fx * fy * muv + fx * shy * mu + fy * shx * mv + shx * shy * m0);
+
+					if (twist != 0.0f) {
+						double twistTheta = t * twoPiTwist;
+						double c = Math.cos(twistTheta);
+						double s = Math.sin(twistTheta);
+						double rx1 = c * ix1 + s * iy1;
+						double ry1 = c * iy1 - s * ix1;
+						double rxx = c * c * ixx + 2.0 * c * s * ixy + s * s * iyy;
+						double ryy = s * s * ixx - 2.0 * c * s * ixy + c * c * iyy;
+						ix1 = rx1;
+						iy1 = ry1;
+						ixx = rxx;
+						iyy = ryy;
+					}
+
+					totalV += sliceArea * dz;
+					sumX += ix1 * dz;
+					sumY += iy1 * dz;
+					sumZ += sliceArea * z * dz;
+					sumX2 += ixx * dz;
+					sumY2 += iyy * dz;
+					sumZ2 += sliceArea * z * z * dz;
+				}
+			}
+		}
+
+		if (totalV <= 0.0) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+		double comX = sumX / totalV;
+		double comY = sumY / totalV;
+		double comZ = sumZ / totalV;
+		double meanX2 = Math.max(0.0, sumX2 / totalV - comX * comX);
+		double meanY2 = Math.max(0.0, sumY2 / totalV - comY * comY);
+		double meanZ2 = Math.max(0.0, sumZ2 / totalV - comZ * comZ);
+		storeMassPropsCache(totalV, comX, comY, comZ, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
+	}
+
 }

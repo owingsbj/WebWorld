@@ -191,4 +191,33 @@ public class WWSculpty extends WWSimpleShape {
 
 		rotate(penetration, rotation);
 	}
+
+	@Override
+	public float getVolume() {
+		if (!hasShapeModifiers()) {
+			return super.getVolume();
+		}
+		WWBox.ensureBoxMassProperties(this);
+		return cachedVolume;
+	}
+
+	@Override
+	public void getCenterOfMass(WWVector centerOfMass) {
+		if (!hasShapeModifiers()) {
+			centerOfMass.zero();
+			return;
+		}
+		WWBox.ensureBoxMassProperties(this);
+		centerOfMass.set(cachedComX, cachedComY, cachedComZ);
+	}
+
+	@Override
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (!hasShapeModifiers()) {
+			super.getUnitMomentOfInertia(unitMomentOfInertia);
+			return;
+		}
+		WWBox.ensureBoxMassProperties(this);
+		unitMomentOfInertia.set(cachedUnitIx, cachedUnitIy, cachedUnitIz);
+	}
 }

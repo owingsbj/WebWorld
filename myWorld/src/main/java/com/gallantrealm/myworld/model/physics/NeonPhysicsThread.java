@@ -27,9 +27,9 @@ import java.util.ArrayList;
  * Uses two-depth Richardson extrapolation (2·w(d) − w(4·d)) starting from the true surface boundary along the contact normal.
  * Curved surfaces naturally measure 0 flat support, while flat faces and straight edges measure their true half-extents—all strictly via generic getPenetration probes.
  * <li>
- * World-space principal inertia tensor (applyInverseInertia): Computes per-unit-mass principal inertia from generic
- * bounding dimensions (size.x, size.y, size.z), rotated by the object's orientation and respecting rotational
- * freedoms (freedomRotateX/Y/Z).
+ * World-space principal inertia tensor (applyInverseInertia): Computes per-unit-mass principal inertia from the
+ * object's shape via getMomentOfInertia / getUnitMomentOfInertia, rotated by the object's orientation and
+ * respecting rotational freedoms (freedomRotateX/Y/Z).
  * <li>
  * Unified impulse contact solver (resolveSolidContact):
  * <ul>
@@ -130,6 +130,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final float[] pgsS2 = new float[4];
 	private final float[] pgsTarget = new float[4];
 	private final float[] pgsAcc = new float[4];
+	private final WWVector tempInertia = new WWVector();
+	private final WWVector localCom1 = new WWVector();
+	private final WWVector comOffset1 = new WWVector();
+	private final WWVector com1 = new WWVector();
+	private final WWVector originalCom1 = new WWVector();
+	private final WWVector localCom2 = new WWVector();
+	private final WWVector comOffset2 = new WWVector();
+	private final WWVector com2 = new WWVector();
 
 	public NeonPhysicsThread(WWWorld world, int iterationTime) {
 		super(world, iterationTime);
@@ -204,6 +212,21 @@ public class NeonPhysicsThread extends PhysicsThread {
 				rotation.copyInto(originalRotation);
 				velocity.copyInto(originalVelocity);
 				angularVelocity.copyInto(originalAngularVelocity);
+
+				object.getCenterOfMass(localCom1);
+				boolean hasComOffset1 = !localCom1.isZero();
+				if (hasComOffset1) {
+					comOffset1.set(localCom1);
+					rotation.rotateVector(comOffset1);
+					com1.set(position).add(comOffset1);
+					w1Rad.set(angularVelocity).scale(1.0f / FastMath.TODEGREES);
+					tempCross.set(w1Rad).cross(comOffset1);
+					velocity.add(tempCross);
+				} else {
+					comOffset1.zero();
+					com1.set(position);
+				}
+				com1.copyInto(originalCom1);
 
 				// start with thrust and torque by the object itself
 				// note that these are attenuated (by thrust and torque velocity) if the velocity
@@ -296,6 +319,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 							float cachedRayDepth = -1.0f;
 							boolean restingContact = false;
 							if (object.solid && object2.solid) {
+								float maxRayDist = objectExtent * 1.05f + comOffset1.length();
 								// Ignore sub-2-micron grazing residuals that WWVector.normalize() would zero out,
 								// allowing the previous-contact skin probe to supply the true surface normal.
 								if (!overlapVector.isZero() && overlapVector.length() <= 0.000002f) {
@@ -303,12 +327,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 								}
 								if (!overlapVector.isZero()) {
 									unitOverlapVector.set(overlapVector).normalize();
-									cachedRayDepth = findSurfaceDistance(object, position, rotation, worldTime, unitOverlapVector, objectExtent * 1.05f);
+									cachedRayDepth = findSurfaceDistance(object, position, com1, rotation, worldTime, unitOverlapVector, maxRayDist);
 									if (cachedRayDepth > 0.0f) {
 										probePoint.set(
-												position.x + unitOverlapVector.x * cachedRayDepth,
-												position.y + unitOverlapVector.y * cachedRayDepth,
-												position.z + unitOverlapVector.z * cachedRayDepth
+												com1.x + unitOverlapVector.x * cachedRayDepth,
+												com1.y + unitOverlapVector.y * cachedRayDepth,
+												com1.z + unitOverlapVector.z * cachedRayDepth
 										);
 										object2.getPenetration(probePoint, position2, rotation2, worldTime, tempPoint, tempPoint2);
 										if (tempPoint2.isLongerThan(overlapVector)) {
@@ -321,12 +345,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 									ObjectCollision prevCollision = findPreviousCollision(object, object2);
 									if (prevCollision != null && !prevCollision.overlapVector.isZero()) {
 										prevNormal.set(prevCollision.overlapVector).normalize();
-										cachedRayDepth = findSurfaceDistance(object, position, rotation, worldTime, prevNormal, objectExtent * 1.05f);
+										cachedRayDepth = findSurfaceDistance(object, position, com1, rotation, worldTime, prevNormal, maxRayDist);
 										if (cachedRayDepth > 0.0f) {
 											probePoint.set(
-													position.x + prevNormal.x * cachedRayDepth,
-													position.y + prevNormal.y * cachedRayDepth,
-													position.z + prevNormal.z * cachedRayDepth
+													com1.x + prevNormal.x * cachedRayDepth,
+													com1.y + prevNormal.y * cachedRayDepth,
+													com1.z + prevNormal.z * cachedRayDepth
 											);
 											object2.getPenetration(probePoint, position2, rotation2, worldTime, tempPoint, tempPoint2);
 											if (!tempPoint2.isZero() && tempPoint2.length() > 0.000002f) {
@@ -368,8 +392,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 								// Adjust positions if solid vs solid (skip for flush resting contact)
 								if (object.solid && object2.solid && !restingContact) {
 									// move objects away from each other based on mass
-									float mass1 = object.density * object.size.x * object.size.y * object.size.z;
-									float mass2 = object2.density * object2.size.x * object2.size.y * object2.size.z;
+									float mass1 = object.getMass();
+									float mass2 = object2.getMass();
 									float totalMass = mass1 + mass2;
 									float ratio1 = 0.5f;
 									float ratio2 = 0.5f;
@@ -386,6 +410,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 									
 									// Adjust object1
 									position.subtract(adjustVector);
+									com1.set(position).add(comOffset1);
 
 									// Adjust object2 immediately so they fully separate
 									if (object2.physical && ratio2 > 0) {
@@ -460,13 +485,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 				// Apply movement and rotation freedom restrictions after all forces have been applied,
 				// right before updating the object's position, rotation, velocity, and angular velocity.
+				applyRotationFreedom(angularVelocity, object, rotation);
+				if (hasComOffset1) {
+					w1Rad.set(angularVelocity).scale(1.0f / FastMath.TODEGREES);
+					tempCross.set(w1Rad).cross(comOffset1);
+					velocity.subtract(tempCross);
+				}
 				if (!object.freedomMoveX || !object.freedomMoveY || !object.freedomMoveZ) {
 					tempPoint.set(position).subtract(originalPosition);
 					applyMovementFreedom(tempPoint, object, rotation);
 					position.set(originalPosition).add(tempPoint);
 					applyMovementFreedom(velocity, object, rotation);
 				}
-				applyRotationFreedom(angularVelocity, object, rotation);
 
 				// Update the position, rotation, velocity and angular velocity values on the object if any have changed due to
 				// physical interaction with another object, but only if the object has not been moved by some other thread
@@ -635,7 +665,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	/**
 	 * Applies the world-space inverse principal inertia tensor (per unit mass) of object to vec, writing to out.
-	 * Uses the generic bounding dimensions of the object rotated by its orientation.
+	 * Uses the shape's true moment of inertia (falling back to unit inertia when mass is zero), rotated by
+	 * its orientation and respecting rotational freedoms (freedomRotateX/Y/Z).
 	 */
 	private void applyInverseInertia(WWVector vec, WWObject object, WWQuaternion rot, WWVector out) {
 		out.set(vec);
@@ -643,38 +674,89 @@ public class NeonPhysicsThread extends PhysicsThread {
 			return;
 		}
 		rot.antirotateVector(out);
-		float sx2 = object.size.x * object.size.x;
-		float sy2 = object.size.y * object.size.y;
-		float sz2 = object.size.z * object.size.z;
-		float kx = Math.max((sy2 + sz2) / 12.0f, 0.0001f);
-		float ky = Math.max((sx2 + sz2) / 12.0f, 0.0001f);
-		float kz = Math.max((sx2 + sy2) / 12.0f, 0.0001f);
-		out.x /= kx;
-		out.y /= ky;
-		out.z /= kz;
+		float mass = object.getMass();
+		if (mass > 0.0001f) {
+			object.getMomentOfInertia(tempInertia);
+			tempInertia.scale(1.0f / mass);
+		} else {
+			object.getUnitMomentOfInertia(tempInertia);
+		}
+		float kx = Math.max(tempInertia.x, 0.0001f);
+		float ky = Math.max(tempInertia.y, 0.0001f);
+		float kz = Math.max(tempInertia.z, 0.0001f);
+		out.x = object.freedomRotateX ? (out.x / kx) : 0.0f;
+		out.y = object.freedomRotateY ? (out.y / ky) : 0.0f;
+		out.z = object.freedomRotateZ ? (out.z / kz) : 0.0f;
 		rot.rotateVector(out);
 	}
 
 	/**
-	 * Finds the distance from center along unitDir to the outermost boundary of object using getPenetration.
-	 * Returns -1 if the center itself is not inside the solid volume (e.g. hollow or torus shapes).
+	 * Finds the distance from rayOrigin along unitDir to the outermost boundary of object (whose origin is objPos)
+	 * using getPenetration. Returns -1 if rayOrigin itself is not inside the solid volume.
 	 */
-	private float findSurfaceDistance(WWObject object, WWVector center, WWQuaternion rot, long worldTime, WWVector unitDir, float maxDist) {
-		probePoint.set(center);
-		object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
-		if (probePen.isZero()) {
-			return -1.0f;
-		}
+	private float findSurfaceDistance(WWObject object, WWVector objPos, WWVector rayOrigin, WWQuaternion rot, long worldTime, WWVector unitDir, float maxDist) {
+		probePoint.set(rayOrigin);
+		object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 		float lo = 0.0f;
+		if (probePen.isZero()) {
+			// rayOrigin may be inside a hollow cavity or torus hole; probe near the outer ellipsoid hull or scan inward
+			boolean foundSolid = false;
+			if (object.size.x > 0.0f && object.size.y > 0.0f && object.size.z > 0.0f) {
+				probeTemp.set(unitDir);
+				rot.antirotateVector(probeTemp);
+				float hx = 0.5f * object.size.x;
+				float hy = 0.5f * object.size.y;
+				float hz = 0.5f * object.size.z;
+				float ux = probeTemp.x / hx;
+				float uy = probeTemp.y / hy;
+				float uz = probeTemp.z / hz;
+				float denomSq = ux * ux + uy * uy + uz * uz;
+				if (denomSq > 1e-8f) {
+					float rEllip = (float) (0.998 / Math.sqrt(denomSq));
+					if (rEllip < maxDist) {
+						probePoint.set(
+								rayOrigin.x + unitDir.x * rEllip,
+								rayOrigin.y + unitDir.y * rEllip,
+								rayOrigin.z + unitDir.z * rEllip
+						);
+						object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
+						if (!probePen.isZero()) {
+							lo = rEllip;
+							foundSolid = true;
+						}
+					}
+				}
+			}
+			if (!foundSolid) {
+				final int steps = 32;
+				for (int s = steps - 1; s >= 1; s--) {
+					float d = maxDist * ((float) s / steps);
+					probePoint.set(
+							rayOrigin.x + unitDir.x * d,
+							rayOrigin.y + unitDir.y * d,
+							rayOrigin.z + unitDir.z * d
+					);
+					object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
+					if (!probePen.isZero()) {
+						lo = d;
+						foundSolid = true;
+						break;
+					}
+				}
+			}
+			if (!foundSolid) {
+				return -1.0f;
+			}
+		}
 		float hi = maxDist;
 		for (int iter = 0; iter < 12; iter++) {
 			float mid = 0.5f * (lo + hi);
 			probePoint.set(
-					center.x + unitDir.x * mid,
-					center.y + unitDir.y * mid,
-					center.z + unitDir.z * mid
+					rayOrigin.x + unitDir.x * mid,
+					rayOrigin.y + unitDir.y * mid,
+					rayOrigin.z + unitDir.z * mid
 			);
-			object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+			object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 			if (!probePen.isZero()) {
 				lo = mid;
 			} else {
@@ -685,12 +767,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Finds how far object extends from an arbitrary interior base point along tangentDir.
+	 * Finds how far object (whose origin is objPos) extends from an arbitrary interior base point along tangentDir.
 	 */
-	private float findExtentFromPoint(WWObject object, WWVector center, WWQuaternion rot, long worldTime,
+	private float findExtentFromPoint(WWObject object, WWVector objPos, WWQuaternion rot, long worldTime,
 	                                  float baseX, float baseY, float baseZ, WWVector tangentDir, float maxExtent) {
 		probePoint.set(baseX, baseY, baseZ);
-		object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+		object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 		if (probePen.isZero()) {
 			return 0.0f;
 		}
@@ -704,7 +786,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 					baseY + tangentDir.y * mid,
 					baseZ + tangentDir.z * mid
 			);
-			object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+			object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 			if (!probePen.isZero()) {
 				lo = mid;
 			} else {
@@ -715,13 +797,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of object along tangentDir starting from anchorPoint, shifted
-	 * inward along -normalDir by two probe depths using Richardson extrapolation (2*w(d) - w(4*d)).
+	 * Measures the flat support extent of object (whose origin is objPos) along tangentDir starting from anchorPoint,
+	 * shifted inward along -normalDir by two probe depths using Richardson extrapolation (2*w(d) - w(4*d)).
 	 * Curved surfaces and pointed corners evaluate to 0; flat faces and straight edges evaluate to their exact extent.
-	 * When pullInTangentPlane is true, anchorPoint is nudged slightly toward the center ray purely in the
+	 * When pullInTangentPlane is true, anchorPoint is nudged slightly toward the comCenter ray purely in the
 	 * tangent plane (never along normalDir) so boundary corners start strictly inside without skewing the 1:4 depth ratio.
 	 */
-	private float measureFlatSupportExtentFromPoint(WWObject object, WWVector center, WWQuaternion rot, long worldTime,
+	private float measureFlatSupportExtentFromPoint(WWObject object, WWVector objPos, WWVector comCenter, WWQuaternion rot, long worldTime,
 	                                                WWVector anchorPoint, WWVector normalDir, float refDepth,
 	                                                WWVector tangentDir, float maxExtent, boolean pullInTangentPlane) {
 		if (refDepth <= 0.0001f) {
@@ -737,9 +819,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 		float ay = anchorPoint.y;
 		float az = anchorPoint.z;
 		if (pullInTangentPlane) {
-			float rx = anchorPoint.x - center.x;
-			float ry = anchorPoint.y - center.y;
-			float rz = anchorPoint.z - center.z;
+			float rx = anchorPoint.x - comCenter.x;
+			float ry = anchorPoint.y - comCenter.y;
+			float rz = anchorPoint.z - comCenter.z;
 			float rDotN = rx * normalDir.x + ry * normalDir.y + rz * normalDir.z;
 			float tx = rx - rDotN * normalDir.x;
 			float ty = ry - rDotN * normalDir.y;
@@ -754,7 +836,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 		// edge point on a curved surface), advance it outward to the true surface boundary along normalDir so
 		// Richardson extrapolation starts at w(0) = 0 and does not report a false flat base on curved surfaces.
 		probePoint.set(ax, ay, az);
-		object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+		object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 		if (!probePen.isZero()) {
 			float outLo = 0.0f;
 			float outHi = refDepth;
@@ -763,7 +845,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 					ay + normalDir.y * outHi,
 					az + normalDir.z * outHi
 			);
-			object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+			object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 			if (probePen.isZero()) {
 				for (int iter = 0; iter < 10; iter++) {
 					float mid = 0.5f * (outLo + outHi);
@@ -772,7 +854,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 							ay + normalDir.y * mid,
 							az + normalDir.z * mid
 					);
-					object.getPenetration(probePoint, center, rot, worldTime, probeTemp, probePen);
+					object.getPenetration(probePoint, objPos, rot, worldTime, probeTemp, probePen);
 					if (!probePen.isZero()) {
 						outLo = mid;
 					} else {
@@ -785,15 +867,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 			}
 		}
 
-		float w1 = findExtentFromPoint(object, center, rot, worldTime,
+		float w1 = findExtentFromPoint(object, objPos, rot, worldTime,
 				ax - normalDir.x * delta1, ay - normalDir.y * delta1, az - normalDir.z * delta1,
 				tangentDir, maxExtent);
 		if (w1 <= 0.001f) {
 			return 0.0f;
 		}
-		float w2 = findExtentFromPoint(object, center, rot, worldTime,
+		float w2 = findExtentFromPoint(object, objPos, rot, worldTime,
 				ax - normalDir.x * delta2, ay - normalDir.y * delta2, az - normalDir.z * delta2,
 				tangentDir, maxExtent);
+		if (w2 <= 0.001f || w2 < 0.5f * w1) {
+			return 0.0f;
+		}
 		float flatExtent = 2.0f * w1 - w2;
 		if (flatExtent < 0.02f * refDepth) {
 			return 0.0f;
@@ -802,16 +887,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of object along tangentDir at surfaceDepth along normalDir from center.
+	 * Measures the flat support extent of object along tangentDir at surfaceDepth along normalDir from comCenter.
 	 */
-	private float measureFlatSupportExtent(WWObject object, WWVector center, WWQuaternion rot, long worldTime,
+	private float measureFlatSupportExtent(WWObject object, WWVector objPos, WWVector comCenter, WWQuaternion rot, long worldTime,
 	                                       WWVector normalDir, float surfaceDepth, WWVector tangentDir, float maxExtent) {
 		edgeProbeBase.set(
-				center.x + normalDir.x * surfaceDepth,
-				center.y + normalDir.y * surfaceDepth,
-				center.z + normalDir.z * surfaceDepth
+				comCenter.x + normalDir.x * surfaceDepth,
+				comCenter.y + normalDir.y * surfaceDepth,
+				comCenter.z + normalDir.z * surfaceDepth
 		);
-		return measureFlatSupportExtentFromPoint(object, center, rot, worldTime, edgeProbeBase, normalDir, surfaceDepth, tangentDir, maxExtent, false);
+		return measureFlatSupportExtentFromPoint(object, objPos, comCenter, rot, worldTime, edgeProbeBase, normalDir, surfaceDepth, tangentDir, maxExtent, false);
 	}
 
 	/**
@@ -881,12 +966,23 @@ public class NeonPhysicsThread extends PhysicsThread {
 		tangentialForce.set(totalForce).subtract(normalForceComponent);
 
 		// 2. Measure generic contact support geometry (lever arm and flat support intervals)
-		r1.set(overlapPoint).subtract(originalPosition);
-		r2.set(overlapPoint).subtract(position2);
+		r1.set(overlapPoint).subtract(originalCom1);
+		object2.getCenterOfMass(localCom2);
+		boolean hasComOffset2 = !localCom2.isZero();
+		if (hasComOffset2) {
+			comOffset2.set(localCom2);
+			rotation2.rotateVector(comOffset2);
+			com2.set(position2).add(comOffset2);
+		} else {
+			comOffset2.zero();
+			com2.set(position2);
+		}
+		r2.set(overlapPoint).subtract(com2);
 		float dOv = r1.dot(unitOverlapVector);
 		float dRay = cachedRayDepth;
+		float maxDist1 = object.extent * 1.05f + comOffset1.length();
 		if (dRay < 0.0f) {
-			dRay = findSurfaceDistance(object, originalPosition, originalRotation, worldTime, unitOverlapVector, object.extent * 1.05f);
+			dRay = findSurfaceDistance(object, originalPosition, originalCom1, originalRotation, worldTime, unitOverlapVector, maxDist1);
 		}
 		float dMax = Math.max(dOv, Math.max(dRay, 0.0f));
 		float overlapLen = overlapVector.length();
@@ -895,11 +991,11 @@ public class NeonPhysicsThread extends PhysicsThread {
 		// Inspect object's outward surface normal along the center ray first so tangent basis can align with face tilt
 		float faceNormalDot;
 		if (dRay > 0.0f) {
-			float normalEps = Math.max(0.002f, 0.01f * dRay);
+			float normalEps = Math.max(0.0015f, 0.002f * dRay);
 			probePoint.set(
-					originalPosition.x + unitOverlapVector.x * Math.max(0.0f, dRay - normalEps),
-					originalPosition.y + unitOverlapVector.y * Math.max(0.0f, dRay - normalEps),
-					originalPosition.z + unitOverlapVector.z * Math.max(0.0f, dRay - normalEps)
+					originalCom1.x + unitOverlapVector.x * Math.max(0.0f, dRay - normalEps),
+					originalCom1.y + unitOverlapVector.y * Math.max(0.0f, dRay - normalEps),
+					originalCom1.z + unitOverlapVector.z * Math.max(0.0f, dRay - normalEps)
 			);
 			object.getPenetration(probePoint, originalPosition, originalRotation, worldTime, probeTemp, probePen);
 			if (!probePen.isZero()) {
@@ -942,18 +1038,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 		if (centerRayInContact && faceNormalDot > 0.99f) {
 			float faceDepth = (faceNormalDot > 0.9999f)
 					? dRay
-					: findSurfaceDistance(object, originalPosition, originalRotation, worldTime, faceNormal, object.extent * 1.05f);
+					: findSurfaceDistance(object, originalPosition, originalCom1, originalRotation, worldTime, faceNormal, maxDist1);
 			if (faceDepth <= 0.0f) {
 				faceDepth = dRay;
 			}
 			// Project (t1, t2) onto the face plane for probing object's own face flatness
 			buildTangentBasis(faceNormal, t1, faceT1, faceT2);
-			float s1Pos = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT1, object.extent);
+			float maxTan1 = object.extent + comOffset1.length();
+			float s1Pos = measureFlatSupportExtent(object, originalPosition, originalCom1, originalRotation, worldTime, faceNormal, faceDepth, faceT1, maxTan1);
 			faceT1.negate();
-			float s1Neg = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT1, object.extent);
-			float s2Pos = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT2, object.extent);
+			float s1Neg = measureFlatSupportExtent(object, originalPosition, originalCom1, originalRotation, worldTime, faceNormal, faceDepth, faceT1, maxTan1);
+			float s2Pos = measureFlatSupportExtent(object, originalPosition, originalCom1, originalRotation, worldTime, faceNormal, faceDepth, faceT2, maxTan1);
 			faceT2.negate();
-			float s2Neg = measureFlatSupportExtent(object, originalPosition, originalRotation, worldTime, faceNormal, faceDepth, faceT2, object.extent);
+			float s2Neg = measureFlatSupportExtent(object, originalPosition, originalCom1, originalRotation, worldTime, faceNormal, faceDepth, faceT2, maxTan1);
 
 			s1Min = -s1Neg;
 			s1Max = s1Pos;
@@ -964,13 +1061,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 			// to discover full edge support (so hitting a symmetric edge does not twist toward one corner)
 			float s1Ov = r1.dot(t1);
 			float s2Ov = r1.dot(t2);
-			float maxProbe = object.extent * 2.0f;
-			float e1Pos = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, t1, maxProbe, true);
+			float maxProbe = (object.extent + comOffset1.length()) * 2.0f;
+			float e1Pos = measureFlatSupportExtentFromPoint(object, originalPosition, originalCom1, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, t1, maxProbe, true);
 			faceT1.set(t1).negate();
-			float e1Neg = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, faceT1, maxProbe, true);
-			float e2Pos = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, t2, maxProbe, true);
+			float e1Neg = measureFlatSupportExtentFromPoint(object, originalPosition, originalCom1, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, faceT1, maxProbe, true);
+			float e2Pos = measureFlatSupportExtentFromPoint(object, originalPosition, originalCom1, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, t2, maxProbe, true);
 			faceT2.set(t2).negate();
-			float e2Neg = measureFlatSupportExtentFromPoint(object, originalPosition, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, faceT2, maxProbe, true);
+			float e2Neg = measureFlatSupportExtentFromPoint(object, originalPosition, originalCom1, originalRotation, worldTime, overlapPoint, unitOverlapVector, dMax, faceT2, maxProbe, true);
 
 			s1Min = s1Ov - e1Neg;
 			s1Max = s1Ov + e1Pos;
@@ -990,9 +1087,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 					object2.getPenetration(probePoint, position2, rotation2, worldTime, probeTemp, probePen);
 					if (probePen.length() >= penThresh) {
 						probePoint.set(
-								probePoint.x + (originalPosition.x - probePoint.x) * 0.01f,
-								probePoint.y + (originalPosition.y - probePoint.y) * 0.01f,
-								probePoint.z + (originalPosition.z - probePoint.z) * 0.01f
+								probePoint.x + (originalCom1.x - probePoint.x) * 0.01f,
+								probePoint.y + (originalCom1.y - probePoint.y) * 0.01f,
+								probePoint.z + (originalCom1.z - probePoint.z) * 0.01f
 						);
 						object.getPenetration(probePoint, originalPosition, originalRotation, worldTime, probeTemp, probePen);
 						if (!probePen.isZero()) {
@@ -1010,9 +1107,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 					object2.getPenetration(probePoint, position2, rotation2, worldTime, probeTemp, probePen);
 					if (probePen.length() >= penThresh) {
 						probePoint.set(
-								probePoint.x + (originalPosition.x - probePoint.x) * 0.01f,
-								probePoint.y + (originalPosition.y - probePoint.y) * 0.01f,
-								probePoint.z + (originalPosition.z - probePoint.z) * 0.01f
+								probePoint.x + (originalCom1.x - probePoint.x) * 0.01f,
+								probePoint.y + (originalCom1.y - probePoint.y) * 0.01f,
+								probePoint.z + (originalCom1.z - probePoint.z) * 0.01f
 						);
 						object.getPenetration(probePoint, originalPosition, originalRotation, worldTime, probeTemp, probePen);
 						if (!probePen.isZero()) {
@@ -1039,11 +1136,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		obj2Velocity.set(object2.getVelocity());
 		obj2AngularVelocity.set(object2.getAngularVelocity());
 		w2Rad.set(obj2AngularVelocity).scale(invDeg);
+		if (hasComOffset2) {
+			tempCross2.set(w2Rad).cross(comOffset2);
+			obj2Velocity.add(tempCross2);
+		}
 		obj2SpinVel.set(w2Rad).cross(r2);
 		v2Contact.set(obj2Velocity).add(obj2SpinVel);
 
-		float mass1 = Math.max(object.density * object.size.x * object.size.y * object.size.z, 0.0001f);
-		float mass2 = object2.physical ? Math.max(object2.density * object2.size.x * object2.size.y * object2.size.z, 0.0001f) : 0.0f;
+		float mass1 = Math.max(object.getMass(), 0.0001f);
+		float mass2 = object2.physical ? Math.max(object2.getMass(), 0.0001f) : 0.0f;
 		float invMass1 = 1.0f / mass1;
 		float invMass2 = object2.physical ? (1.0f / mass2) : 0.0f;
 		boolean obj2VelModified = false;
@@ -1468,8 +1569,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 
 		if (obj2VelModified) {
-			applyMovementFreedom(obj2Velocity, object2, rotation2);
 			applyRotationFreedom(obj2AngularVelocity, object2, rotation2);
+			if (hasComOffset2) {
+				w2Rad.set(obj2AngularVelocity).scale(invDeg);
+				tempCross2.set(w2Rad).cross(comOffset2);
+				obj2Velocity.subtract(tempCross2);
+			}
+			applyMovementFreedom(obj2Velocity, object2, rotation2);
 			object2.setOrientation(position2, rotation2, obj2Velocity, obj2AngularVelocity, worldTime);
 		}
 	}

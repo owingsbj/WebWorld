@@ -302,6 +302,11 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	transient float lastGetAbsoluteRotationW,  lastGetAbsoluteRotationX, lastGetAbsoluteRotationY, lastGetAbsoluteRotationZ;
 	private transient WWVector tempParentPosition;
 	private transient WWQuaternion tempParentRotation;
+	private transient WWVector tempDynCom;
+	private transient WWVector tempDynComOld;
+	private transient WWVector tempDynComNew;
+	private transient WWVector tempDynW;
+	private transient WWVector tempDynCross;
 
 	/**
 	 * Returns the rotation including contribution from parents
@@ -819,6 +824,72 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		this.density = density;
 	}
 
+	/**
+	 * Returns the geometric volume of this object in cubic world units.
+	 * Subclasses override this to reflect their true shape instead of a solid bounding box.
+	 */
+	public float getVolume() {
+		return Math.max(0.0f, size.x) * Math.max(0.0f, size.y) * Math.max(0.0f, size.z);
+	}
+
+	/**
+	 * Returns the mass of this object ({@code density * volume}).
+	 */
+	public float getMass() {
+		return Math.max(0.0f, density) * getVolume();
+	}
+
+	/**
+	 * Returns a new {@link WWVector} containing the local-space center of mass relative to the object's origin.
+	 */
+	public final WWVector getCenterOfMass() {
+		WWVector com = new WWVector();
+		getCenterOfMass(com);
+		return com;
+	}
+
+	/**
+	 * Writes the local-space center of mass relative to the object's origin into {@code centerOfMass}.
+	 * Subclasses override this when their shape or modifiers shift the center of mass away from {@code (0, 0, 0)}.
+	 */
+	public void getCenterOfMass(WWVector centerOfMass) {
+		centerOfMass.zero();
+	}
+
+	/**
+	 * Returns a new {@link WWVector} containing the principal moments of inertia {@code (Ix, Iy, Iz)}
+	 * about the center of mass in local coordinates.
+	 */
+	public final WWVector getMomentOfInertia() {
+		WWVector inertia = new WWVector();
+		getMomentOfInertia(inertia);
+		return inertia;
+	}
+
+	/**
+	 * Writes the principal moments of inertia {@code (Ix, Iy, Iz)} about the center of mass
+	 * in local coordinates into {@code momentOfInertia}.
+	 */
+	public void getMomentOfInertia(WWVector momentOfInertia) {
+		getUnitMomentOfInertia(momentOfInertia);
+		momentOfInertia.scale(getMass());
+	}
+
+	/**
+	 * Writes the principal moments of inertia per unit mass {@code (Ix/m, Iy/m, Iz/m)} about the center of mass
+	 * in local coordinates into {@code unitMomentOfInertia}.
+	 */
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			unitMomentOfInertia.zero();
+			return;
+		}
+		float sx2 = size.x * size.x;
+		float sy2 = size.y * size.y;
+		float sz2 = size.z * size.z;
+		unitMomentOfInertia.set((sy2 + sz2) / 12.0f, (sx2 + sz2) / 12.0f, (sx2 + sy2) / 12.0f);
+	}
+
 	public final float getElasticity() {
 		return elasticity;
 	}
@@ -1038,47 +1109,51 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 
 			//System.out.println("WWObject.updateDynamicProperties velocity: "+getVelocityLength());
 
-			// update position and rotation
-			position.x += velocity.x * deltaTime;
-			position.y += velocity.y * deltaTime;
-			position.z += velocity.z * deltaTime;
-//				if (startPosition != null) {
-//					if (positionX > startPosition.x && position.x < startPosition.x) {
-//						position.x = startPosition.x;
-//					} else if (positionX < startPosition.x && position.x > startPosition.x) {
-//						position.x = startPosition.x;
-//					}
-//					if (positionY > startPosition.y && position.y < startPosition.y) {
-//						position.y = startPosition.y;
-//					} else if (positionY < startPosition.y && position.y > startPosition.y) {
-//						position.y = startPosition.y;
-//					}
-//					if (positionZ > startPosition.z && position.z < startPosition.z) {
-//						position.z = startPosition.z;
-//					} else if (positionZ < startPosition.z && position.z > startPosition.z) {
-//						position.z = startPosition.z;
-//					}
-//				}
-//				if (stopPosition != null) {
-//					if (positionX > stopPosition.x && position.x < stopPosition.x) {
-//						position.x = stopPosition.x;
-//					} else if (positionX < stopPosition.x && position.x > stopPosition.x) {
-//						position.x = stopPosition.x;
-//					}
-//					if (positionY > stopPosition.y && position.y < stopPosition.y) {
-//						position.y = stopPosition.y;
-//					} else if (positionY < stopPosition.y && position.y > stopPosition.y) {
-//						position.y = stopPosition.y;
-//					}
-//					if (positionZ > stopPosition.z && position.z < stopPosition.z) {
-//						position.z = stopPosition.z;
-//					} else if (positionZ < stopPosition.z && position.z > stopPosition.z) {
-//						position.z = stopPosition.z;
-//					}
-//				}
-			if (angularVelocity.x != 0 || angularVelocity.y != 0 || angularVelocity.z != 0) {
-				float angle = getAngularVelocityLength() * deltaTime;
-				rotation.prespin(angle, angularVelocity.x, angularVelocity.y, angularVelocity.z);
+			// update position and rotation (for free physical bodies with offset COM, orbit geometric origin around COM)
+			if (physical && freedomMoveX && freedomMoveY && freedomMoveZ && (angularVelocity.x != 0 || angularVelocity.y != 0 || angularVelocity.z != 0)) {
+				if (tempDynCom == null) {
+					tempDynCom = new WWVector();
+					tempDynComOld = new WWVector();
+					tempDynComNew = new WWVector();
+					tempDynW = new WWVector();
+					tempDynCross = new WWVector();
+				}
+				getCenterOfMass(tempDynCom);
+				if (!tempDynCom.isZero()) {
+					tempDynComOld.set(tempDynCom);
+					rotation.rotateVector(tempDynComOld);
+					tempDynW.set(angularVelocity).scale(1.0f / TODEGREES);
+					tempDynCross.set(tempDynW).cross(tempDynComOld);
+					float vcx = velocity.x + tempDynCross.x;
+					float vcy = velocity.y + tempDynCross.y;
+					float vcz = velocity.z + tempDynCross.z;
+					float angle = getAngularVelocityLength() * deltaTime;
+					rotation.prespin(angle, angularVelocity.x, angularVelocity.y, angularVelocity.z);
+					tempDynComNew.set(tempDynCom);
+					rotation.rotateVector(tempDynComNew);
+					position.x += tempDynComOld.x + vcx * deltaTime - tempDynComNew.x;
+					position.y += tempDynComOld.y + vcy * deltaTime - tempDynComNew.y;
+					position.z += tempDynComOld.z + vcz * deltaTime - tempDynComNew.z;
+					tempDynCross.set(tempDynW).cross(tempDynComNew);
+					velocity.x = vcx - tempDynCross.x;
+					velocity.y = vcy - tempDynCross.y;
+					velocity.z = vcz - tempDynCross.z;
+				} else {
+					position.x += velocity.x * deltaTime;
+					position.y += velocity.y * deltaTime;
+					position.z += velocity.z * deltaTime;
+					float angle = getAngularVelocityLength() * deltaTime;
+					rotation.prespin(angle, angularVelocity.x, angularVelocity.y, angularVelocity.z);
+				}
+			} else {
+				position.x += velocity.x * deltaTime;
+				position.y += velocity.y * deltaTime;
+				position.z += velocity.z * deltaTime;
+				if (angularVelocity.x != 0 || angularVelocity.y != 0 || angularVelocity.z != 0) {
+					float angle = getAngularVelocityLength() * deltaTime;
+					rotation.prespin(angle, angularVelocity.x, angularVelocity.y, angularVelocity.z);
+				}
+			}
 	//			if (startRotation != null) {
 	//				if (rotationX > startRotation.x && rotation.x < startRotation.x) {
 	//					rotation.x = startRotation.x;
@@ -1113,7 +1188,6 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	//					rotation.z = stopRotation.z;
 	//				}
 	//			}
-			}
 
 			// update textures offsets
 			for (int i = 0; i < NSIDES; i++) {

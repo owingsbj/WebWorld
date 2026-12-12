@@ -212,4 +212,155 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 	public void setRoundedBottom(boolean roundedBottom) {
 		this.roundedBottom = roundedBottom;
 	}
+
+	// 8-point Gauss-Legendre nodes and weights mapped to [0, 1]
+	protected static final double[] GL8_T = new double[8];
+	protected static final double[] GL8_W = new double[8];
+
+	static {
+		double[] nodes = {
+				-0.960289856497536231684, -0.796666477413626739592,
+				-0.525532409916328985818, -0.183434642495649804939,
+				0.183434642495649804939, 0.525532409916328985818,
+				0.796666477413626739592, 0.960289856497536231684
+		};
+		double[] weights = {
+				0.101228536290376259153, 0.222381034453374470544,
+				0.313706645877887287338, 0.362683783378361982965,
+				0.362683783378361982965, 0.313706645877887287338,
+				0.222381034453374470544, 0.101228536290376259153
+		};
+		for (int i = 0; i < 8; i++) {
+			GL8_T[i] = 0.5 * (1.0 + nodes[i]);
+			GL8_W[i] = 0.5 * weights[i];
+		}
+	}
+
+	private transient boolean massPropsCached;
+	private transient float cacheSx, cacheSy, cacheSz;
+	private transient float cacheTaperX, cacheTaperY, cacheShearX, cacheShearY;
+	private transient float cacheHollow, cacheCutStart, cacheCutEnd, cacheTwist;
+	protected transient float cachedVolume;
+	protected transient float cachedComX, cachedComY, cachedComZ;
+	protected transient float cachedUnitIx, cachedUnitIy, cachedUnitIz;
+
+	protected final boolean hasShapeModifiers() {
+		return taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f
+				|| hollow != 0.0f || cutoutStart != 0.0f || cutoutEnd != 1.0f || twist != 0.0f;
+	}
+
+	protected final boolean isMassPropsCacheValid() {
+		return massPropsCached
+				&& cacheSx == size.x && cacheSy == size.y && cacheSz == size.z
+				&& cacheTaperX == taperX && cacheTaperY == taperY
+				&& cacheShearX == shearX && cacheShearY == shearY
+				&& cacheHollow == hollow && cacheCutStart == cutoutStart
+				&& cacheCutEnd == cutoutEnd && cacheTwist == twist;
+	}
+
+	protected final void storeMassPropsCache(double volume, double comX, double comY, double comZ,
+	                                         double unitIx, double unitIy, double unitIz) {
+		cachedVolume = (float) Math.max(0.0, volume);
+		cachedComX = (float) comX;
+		cachedComY = (float) comY;
+		cachedComZ = (float) comZ;
+		cachedUnitIx = (float) Math.max(0.0, unitIx);
+		cachedUnitIy = (float) Math.max(0.0, unitIy);
+		cachedUnitIz = (float) Math.max(0.0, unitIz);
+		cacheSx = size.x;
+		cacheSy = size.y;
+		cacheSz = size.z;
+		cacheTaperX = taperX;
+		cacheTaperY = taperY;
+		cacheShearX = shearX;
+		cacheShearY = shearY;
+		cacheHollow = hollow;
+		cacheCutStart = cutoutStart;
+		cacheCutEnd = cutoutEnd;
+		cacheTwist = twist;
+		massPropsCached = true;
+	}
+
+	/**
+	 * Integrates volume, center of mass, and unit-mass principal moments of inertia along z
+	 * for an extruded shape whose un-tapered, un-sheared, un-twisted normalized cross-section
+	 * in {@code [-0.5, 0.5]^2} has constant 2D moments {@code (m0, mu, mv, muu, mvv, muv)}.
+	 */
+	protected final void integrateExtrudedCrossSection(double m0, double mu, double mv,
+	                                                   double muu, double mvv, double muv) {
+		double sx = size.x;
+		double sy = size.y;
+		double sz = size.z;
+		if (sx <= 0.0 || sy <= 0.0 || sz <= 0.0 || m0 <= 0.0) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+		int segments = (twist == 0.0f) ? 1 : Math.max(1, Math.min(16, (int) Math.ceil(Math.abs(twist) * 2.0)));
+		double dtSeg = 1.0 / segments;
+		double totalV = 0.0;
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+		double sumX2 = 0.0, sumY2 = 0.0, sumZ2 = 0.0;
+		double twoPiTwist = twist * 2.0 * Math.PI;
+
+		for (int seg = 0; seg < segments; seg++) {
+			double t0 = seg * dtSeg;
+			for (int i = 0; i < 8; i++) {
+				double t = t0 + GL8_T[i] * dtSeg;
+				double w = GL8_W[i] * dtSeg;
+
+				double fx = 1.0 - taperX * t;
+				double fy = 1.0 - taperY * t;
+				double absScale = Math.abs(fx * fy);
+				if (absScale <= 0.0) {
+					continue;
+				}
+				double z = (t - 0.5) * sz;
+				double dz = w * sz;
+				double areaScale = sx * sy * absScale;
+				double sliceArea = areaScale * m0;
+
+				double shx = shearX * t;
+				double shy = shearY * t;
+				double ix1 = areaScale * sx * (fx * mu + shx * m0);
+				double iy1 = areaScale * sy * (fy * mv + shy * m0);
+				double ixx = areaScale * sx * sx * (fx * fx * muu + 2.0 * fx * shx * mu + shx * shx * m0);
+				double iyy = areaScale * sy * sy * (fy * fy * mvv + 2.0 * fy * shy * mv + shy * shy * m0);
+				double ixy = areaScale * sx * sy * (fx * fy * muv + fx * shy * mu + fy * shx * mv + shx * shy * m0);
+
+				if (twist != 0.0f) {
+					double theta = t * twoPiTwist;
+					double c = Math.cos(theta);
+					double s = Math.sin(theta);
+					double rx1 = c * ix1 + s * iy1;
+					double ry1 = c * iy1 - s * ix1;
+					double rxx = c * c * ixx + 2.0 * c * s * ixy + s * s * iyy;
+					double ryy = s * s * ixx - 2.0 * c * s * ixy + c * c * iyy;
+					ix1 = rx1;
+					iy1 = ry1;
+					ixx = rxx;
+					iyy = ryy;
+				}
+
+				totalV += sliceArea * dz;
+				sumX += ix1 * dz;
+				sumY += iy1 * dz;
+				sumZ += sliceArea * z * dz;
+				sumX2 += ixx * dz;
+				sumY2 += iyy * dz;
+				sumZ2 += sliceArea * z * z * dz;
+			}
+		}
+
+		if (totalV <= 0.0) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+		double comX = sumX / totalV;
+		double comY = sumY / totalV;
+		double comZ = sumZ / totalV;
+		double meanX2 = Math.max(0.0, sumX2 / totalV - comX * comX);
+		double meanY2 = Math.max(0.0, sumY2 / totalV - comY * comY);
+		double meanZ2 = Math.max(0.0, sumZ2 / totalV - comZ * comZ);
+		storeMassPropsCache(totalV, comX, comY, comZ, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
+	}
 }

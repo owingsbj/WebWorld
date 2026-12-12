@@ -42,6 +42,7 @@ public class WWMesh extends WWObject {
 	public WWMesh clone() {
 		WWMesh clone = (WWMesh) super.clone();
 		clone.mesh = mesh.clone();
+		clone.invalidateMeshMassProps();
 		return clone;
 	}
 
@@ -51,6 +52,7 @@ public class WWMesh extends WWObject {
 
 	public final void setBaseShape(int baseShape) {
 		this.baseShape = baseShape;
+		invalidateMeshMassProps();
 		updateRendering();
 	}
 
@@ -74,6 +76,7 @@ public class WWMesh extends WWObject {
 		}
 		this.cellsX = cellsX;
 		this.cellsY = cellsY;
+		invalidateMeshMassProps();
 		updateRendering();
 	}
 
@@ -96,6 +99,7 @@ public class WWMesh extends WWObject {
 			value = 0.01f;
 		}
 		mesh[cx][cy] =  (short)(10000 * value);
+		invalidateMeshMassProps();
 		updateRendering();
 	}
 
@@ -223,6 +227,7 @@ public class WWMesh extends WWObject {
 			}
 		}
 		super.receive(is);
+		invalidateMeshMassProps();
 	}
 
 	@Override
@@ -438,6 +443,155 @@ public class WWMesh extends WWObject {
 		int cellY = (int) (py * cellsY);
 
 		return new WWVector(cellX, cellY, 0);
+	}
+
+	private transient boolean normMassPropsValid;
+	private transient double normVolume;
+	private transient double normComX, normComY, normComZ;
+	private transient double normVarX, normVarY, normVarZ;
+
+	private void invalidateMeshMassProps() {
+		normMassPropsValid = false;
+	}
+
+	private void ensureMeshMassProps() {
+		if (normMassPropsValid) {
+			return;
+		}
+		if (cellsX <= 0 || cellsY <= 0) {
+			normVolume = 0.0;
+			normComX = 0.0;
+			normComY = 0.0;
+			normComZ = 0.0;
+			normVarX = 0.0;
+			normVarY = 0.0;
+			normVarZ = 0.0;
+			normMassPropsValid = true;
+			return;
+		}
+
+		double dx = 1.0 / cellsX;
+		double dy = 1.0 / cellsY;
+		double triArea = 0.5 * dx * dy;
+		double zBot = -0.5;
+
+		double totalV = 0.0;
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+		double sumX2 = 0.0, sumY2 = 0.0, sumZ2 = 0.0;
+
+		for (int cy = 0; cy < cellsY; cy++) {
+			double y0 = cy * dy - 0.5;
+			double y1 = y0 + dy;
+			for (int cx = 0; cx < cellsX; cx++) {
+				double x0 = cx * dx - 0.5;
+				double x1 = x0 + dx;
+
+				double h1 = getMeshPoint(cx, cy);
+				double h2 = getMeshPoint(cx + 1, cy);
+				double h3 = getMeshPoint(cx, cy + 1);
+				double h4 = getMeshPoint(cx + 1, cy + 1);
+
+				// Triangle 1: (x0, y0, h1), (x0 + dx, y0, h2), (x0, y0 + dy, h3)
+				{
+					double intH = triArea * (h1 + h2 + h3) / 3.0;
+					double intUH = triArea * (h1 + 2.0 * h2 + h3) / 12.0;
+					double intVH = triArea * (h1 + h2 + 2.0 * h3) / 12.0;
+					double intU2H = triArea * (h1 + 3.0 * h2 + h3) / 30.0;
+					double intV2H = triArea * (h1 + h2 + 3.0 * h3) / 30.0;
+					double intH2 = triArea * (h1 * h1 + h2 * h2 + h3 * h3 + h1 * h2 + h2 * h3 + h3 * h1) / 6.0;
+					double intH3 = triArea * (h1 * h1 * h1 + h2 * h2 * h2 + h3 * h3 * h3
+							+ h1 * h1 * h2 + h1 * h2 * h2
+							+ h2 * h2 * h3 + h2 * h3 * h3
+							+ h3 * h3 * h1 + h3 * h1 * h1
+							+ h1 * h2 * h3) / 10.0;
+
+					totalV += intH;
+					sumX += x0 * intH + dx * intUH;
+					sumY += y0 * intH + dy * intVH;
+					sumZ += zBot * intH + 0.5 * intH2;
+					sumX2 += x0 * x0 * intH + 2.0 * x0 * dx * intUH + dx * dx * intU2H;
+					sumY2 += y0 * y0 * intH + 2.0 * y0 * dy * intVH + dy * dy * intV2H;
+					sumZ2 += zBot * zBot * intH + zBot * intH2 + intH3 / 3.0;
+				}
+
+				// Triangle 2: (x1, y1, h4), (x0, y1, h3), (x1, y0, h2)
+				{
+					double intH = triArea * (h4 + h3 + h2) / 3.0;
+					double intUH = triArea * (h4 + 2.0 * h3 + h2) / 12.0;
+					double intVH = triArea * (h4 + h3 + 2.0 * h2) / 12.0;
+					double intU2H = triArea * (h4 + 3.0 * h3 + h2) / 30.0;
+					double intV2H = triArea * (h4 + h3 + 3.0 * h2) / 30.0;
+					double intH2 = triArea * (h4 * h4 + h3 * h3 + h2 * h2 + h4 * h3 + h3 * h2 + h2 * h4) / 6.0;
+					double intH3 = triArea * (h4 * h4 * h4 + h3 * h3 * h3 + h2 * h2 * h2
+							+ h4 * h4 * h3 + h4 * h3 * h3
+							+ h3 * h3 * h2 + h3 * h2 * h2
+							+ h2 * h2 * h4 + h2 * h4 * h4
+							+ h4 * h3 * h2) / 10.0;
+
+					totalV += intH;
+					sumX += x1 * intH - dx * intUH;
+					sumY += y1 * intH - dy * intVH;
+					sumZ += zBot * intH + 0.5 * intH2;
+					sumX2 += x1 * x1 * intH - 2.0 * x1 * dx * intUH + dx * dx * intU2H;
+					sumY2 += y1 * y1 * intH - 2.0 * y1 * dy * intVH + dy * dy * intV2H;
+					sumZ2 += zBot * zBot * intH + zBot * intH2 + intH3 / 3.0;
+				}
+			}
+		}
+
+		if (totalV <= 0.0) {
+			normVolume = 0.0;
+			normComX = 0.0;
+			normComY = 0.0;
+			normComZ = 0.0;
+			normVarX = 0.0;
+			normVarY = 0.0;
+			normVarZ = 0.0;
+		} else {
+			normVolume = totalV;
+			normComX = sumX / totalV;
+			normComY = sumY / totalV;
+			normComZ = sumZ / totalV;
+			normVarX = Math.max(0.0, sumX2 / totalV - normComX * normComX);
+			normVarY = Math.max(0.0, sumY2 / totalV - normComY * normComY);
+			normVarZ = Math.max(0.0, sumZ2 / totalV - normComZ * normComZ);
+		}
+		normMassPropsValid = true;
+	}
+
+	@Override
+	public float getVolume() {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return 0.0f;
+		}
+		ensureMeshMassProps();
+		return (float) (normVolume * size.x * size.y * size.z);
+	}
+
+	@Override
+	public void getCenterOfMass(WWVector centerOfMass) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			centerOfMass.zero();
+			return;
+		}
+		ensureMeshMassProps();
+		centerOfMass.set((float) (normComX * size.x), (float) (normComY * size.y), (float) (normComZ * size.z));
+	}
+
+	@Override
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			unitMomentOfInertia.zero();
+			return;
+		}
+		ensureMeshMassProps();
+		double sx2 = (double) size.x * size.x;
+		double sy2 = (double) size.y * size.y;
+		double sz2 = (double) size.z * size.z;
+		double vx = normVarX * sx2;
+		double vy = normVarY * sy2;
+		double vz = normVarZ * sz2;
+		unitMomentOfInertia.set((float) (vy + vz), (float) (vx + vz), (float) (vx + vy));
 	}
 
 }

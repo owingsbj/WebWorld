@@ -107,4 +107,166 @@ public class WWTorus extends WWSimpleShape {
 		penetration.scale(Math.min(Math.min(size.x, size.y), size.z)); // alternate scaling that doesn't distort penetration 
 		rotate(penetration, rotation);
 	}
+
+	@Override
+	public float getVolume() {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return 0.0f;
+		}
+		ensureTorusMassProperties();
+		return cachedVolume;
+	}
+
+	@Override
+	public void getCenterOfMass(WWVector centerOfMass) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			centerOfMass.zero();
+			return;
+		}
+		ensureTorusMassProperties();
+		centerOfMass.set(cachedComX, cachedComY, cachedComZ);
+	}
+
+	@Override
+	public void getUnitMomentOfInertia(WWVector unitMomentOfInertia) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			unitMomentOfInertia.zero();
+			return;
+		}
+		ensureTorusMassProperties();
+		unitMomentOfInertia.set(cachedUnitIx, cachedUnitIy, cachedUnitIz);
+	}
+
+	private void ensureTorusMassProperties() {
+		if (isMassPropsCacheValid()) {
+			return;
+		}
+		double sx = size.x;
+		double sy = size.y;
+		double sz = size.z;
+		double h = Math.max(0.0, Math.min(hollow, 1.0));
+		double cs = Math.max(0.0, Math.min(cutoutStart, 1.0));
+		double ce = Math.max(0.0, Math.min(cutoutEnd, 1.0));
+		if (sx <= 0.0 || sy <= 0.0 || sz <= 0.0 || h >= 1.0 || ce <= cs) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+
+		if (taperX == 0.0f && taperY == 0.0f && shearX == 0.0f && shearY == 0.0f
+				&& twist == 0.0f && cs <= 0.0 && ce >= 1.0) {
+			double rx = 0.375 * sx;
+			double ry = 0.375 * sy;
+			double ax = 0.1875 * sx;
+			double ay = 0.1875 * sy;
+			double bz = 0.5 * sz;
+			double h2 = h * h;
+			double cross = ax * ry + ay * rx;
+			double volume = Math.PI * Math.PI * bz * (1.0 - h2) * cross;
+			double phiTermX = 0.75 * ax * ry + 0.25 * ay * rx;
+			double phiTermY = 0.75 * ay * rx + 0.25 * ax * ry;
+			double meanX2 = (rx * rx * phiTermX + 0.25 * (1.0 + h2) * ax * ax * (phiTermX + 2.0 * rx * ay)) / cross;
+			double meanY2 = (ry * ry * phiTermY + 0.25 * (1.0 + h2) * ay * ay * (phiTermY + 2.0 * ry * ax)) / cross;
+			double meanZ2 = 0.25 * (1.0 + h2) * bz * bz;
+			storeMassPropsCache(volume, 0.0, 0.0, 0.0, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
+			return;
+		}
+
+		// 3D Gauss-Legendre integration over (rho in [h, 1], alpha in [0, 2pi], phi in [phi1, phi2])
+		double phi1 = 2.0 * Math.PI * cs;
+		double phiSpan = 2.0 * Math.PI * (ce - cs);
+		double rhoSpan = 1.0 - h;
+		double alphaSpan = 2.0 * Math.PI;
+		double twoPiTwist = twist * 2.0 * Math.PI;
+		boolean hasTwist = (twist != 0.0f);
+		double paramScale = rhoSpan * alphaSpan * phiSpan * sx * sy * sz * 0.5 * 0.1875;
+
+		double totalV = 0.0;
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+		double sumX2 = 0.0, sumY2 = 0.0, sumZ2 = 0.0;
+
+		// Precompute phi sin/cos arrays (2 segments of 8 GL points = 16 points)
+		int phiSegs = 2;
+		int nPhi = phiSegs * 8;
+		double[] sinPhi = new double[nPhi];
+		double[] cosPhi = new double[nPhi];
+		double[] wPhi = new double[nPhi];
+		for (int seg = 0; seg < phiSegs; seg++) {
+			for (int k = 0; k < 8; k++) {
+				int idx = seg * 8 + k;
+				double uPhi = (seg + GL8_T[k]) / phiSegs;
+				double phi = phi1 + phiSpan * uPhi;
+				sinPhi[idx] = Math.sin(phi);
+				cosPhi[idx] = Math.cos(phi);
+				wPhi[idx] = GL8_W[k] / phiSegs;
+			}
+		}
+
+		// Alpha: 2 segments of 8 GL points = 16 points
+		int alphaSegs = 2;
+		for (int aSeg = 0; aSeg < alphaSegs; aSeg++) {
+			for (int ja = 0; ja < 8; ja++) {
+				double uAlpha = (aSeg + GL8_T[ja]) / alphaSegs;
+				double alpha = alphaSpan * uAlpha;
+				double cosA = Math.cos(alpha);
+				double sinA = Math.sin(alpha);
+				double wAlpha = GL8_W[ja] / alphaSegs;
+
+				for (int ir = 0; ir < 8; ir++) {
+					double rho = h + rhoSpan * GL8_T[ir];
+					double wRho = GL8_W[ir];
+
+					double ringNorm = 0.375 + rho * 0.1875 * cosA;
+					double zNorm = 0.5 * rho * sinA;
+					double t = zNorm + 0.5;
+					double fx = 1.0 - taperX * t;
+					double fy = 1.0 - taperY * t;
+					double absScale = Math.abs(fx * fy);
+					if (absScale <= 0.0) {
+						continue;
+					}
+
+					double shx = shearX * t;
+					double shy = shearY * t;
+					double z = zNorm * sz;
+					double dVRhoAlpha = paramScale * wRho * wAlpha * rho * ringNorm * absScale;
+					double twistTheta = hasTwist ? (t * twoPiTwist) : 0.0;
+					double cTw = hasTwist ? Math.cos(twistTheta) : 1.0;
+					double sTw = hasTwist ? Math.sin(twistTheta) : 0.0;
+
+					for (int ip = 0; ip < nPhi; ip++) {
+						double dV = dVRhoAlpha * wPhi[ip];
+						double uRaw = -ringNorm * sinPhi[ip];
+						double vRaw = ringNorm * cosPhi[ip];
+						double x = sx * (fx * uRaw + shx);
+						double y = sy * (fy * vRaw + shy);
+						if (hasTwist) {
+							double xt = x * cTw + y * sTw;
+							double yt = y * cTw - x * sTw;
+							x = xt;
+							y = yt;
+						}
+						totalV += dV;
+						sumX += x * dV;
+						sumY += y * dV;
+						sumZ += z * dV;
+						sumX2 += x * x * dV;
+						sumY2 += y * y * dV;
+						sumZ2 += z * z * dV;
+					}
+				}
+			}
+		}
+
+		if (totalV <= 0.0) {
+			storeMassPropsCache(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+			return;
+		}
+		double comX = sumX / totalV;
+		double comY = sumY / totalV;
+		double comZ = sumZ / totalV;
+		double meanX2 = Math.max(0.0, sumX2 / totalV - comX * comX);
+		double meanY2 = Math.max(0.0, sumY2 / totalV - comY * comY);
+		double meanZ2 = Math.max(0.0, sumZ2 / totalV - comZ * comZ);
+		storeMassPropsCache(totalV, comX, comY, comZ, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
+	}
 }
