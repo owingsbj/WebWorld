@@ -1459,5 +1459,461 @@ public class NeonPhysicsThreadTest {
         Assert.assertTrue("Upside-down tilted cone should tip over onto its side (axis.z=" + coneAxis.z + ", pos.z=" + cone.getPosition().z + ")",
                 coneAxis.z > -0.7f && cone.getPosition().z < 0.75f);
     }
+
+    @Test
+    public void testBoxOverhangingCliffTipsAndFallsOff() {
+        WWWorld world = new WWWorld();
+
+        // Cliff spans x in [-10, 0], y in [-5, 5], z in [-2, 0]
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f, 0.0f, -1.0f);
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        world.addObject(cliff);
+
+        // Box 4x2x1 at x = 1.0 (spans x in [-1, 3]): COM at x = 1.0 is 1m past the cliff edge x = 0!
+        WWBox box = new WWBox(4.0f, 2.0f, 1.0f);
+        box.setPosition(1.0f, 0.0f, 0.49f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Overhanging box should tip forward off cliff (up.x=" + boxUp.x + ", up.z=" + boxUp.z + ", pos=" + box.getPosition() + ")",
+                boxUp.x > 0.3f && box.getPosition().z < 0.0f);
+        Assert.assertEquals("Symmetric cliff overhang should not induce spurious roll around X",
+                0.0f, boxUp.y, 0.05f);
+    }
+
+    @Test
+    public void testBoxNearCliffEdgeWithoutOverhangingStaysPut() {
+        WWWorld world = new WWWorld();
+
+        // Cliff spans x in [-10, 0], top at z = 0
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f, 0.0f, -1.0f);
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        world.addObject(cliff);
+
+        // Box 4x2x1 at x = -0.5 (spans x in [-2.5, 1.5]): COM at x = -0.5 is safely over the cliff
+        WWBox box = new WWBox(4.0f, 2.0f, 1.0f);
+        box.setPosition(-0.5f, 0.0f, 0.49f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Supported box near cliff edge should remain upright (up.z=" + boxUp.z + ")", boxUp.z > 0.99f);
+        Assert.assertEquals("Supported box should remain at rest on cliff", 0.5f, box.getPosition().z, 0.03f);
+    }
+
+    @Test
+    public void testBoxOverhangingRotatedCliffTipsPerpendicularToEdge() {
+        WWWorld world = new WWWorld();
+
+        // Cliff rotated 30 degrees around Z
+        float yawDeg = 30.0f;
+        WWQuaternion yawRot = new WWQuaternion(0.0f, 0.0f, yawDeg);
+        WWVector cliffNormalX = new WWVector(1.0f, 0.0f, 0.0f);
+        yawRot.rotateVector(cliffNormalX);
+        WWVector cliffEdgeY = new WWVector(0.0f, 1.0f, 0.0f);
+        yawRot.rotateVector(cliffEdgeY);
+
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f * cliffNormalX.x, -5.0f * cliffNormalX.y, -1.0f);
+        cliff.setRotation(yawRot.clone());
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        world.addObject(cliff);
+
+        // Box rotated 30 degrees around Z, overhanging by 1.0m along cliffNormalX
+        WWBox box = new WWBox(4.0f, 2.0f, 1.0f);
+        box.setPosition(cliffNormalX.x, cliffNormalX.y, 0.49f);
+        box.setRotation(yawRot.clone());
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        float tipAlongNormal = boxUp.dot(cliffNormalX);
+        float rollAlongEdge = boxUp.dot(cliffEdgeY);
+        Assert.assertTrue("Box overhanging rotated cliff should tip perpendicular to edge (tip=" + tipAlongNormal + ", z=" + box.getPosition().z + ")",
+                tipAlongNormal > 0.3f && box.getPosition().z < 0.0f);
+        Assert.assertEquals("Rotated cliff overhang should not roll along the cliff edge", 0.0f, rollAlongEdge, 0.08f);
+    }
+
+    @Test
+    public void testOffCenterSeesawPlankTipsOnNarrowFulcrum() {
+        WWWorld world = new WWWorld();
+
+        // Narrow flat fulcrum: x in [-0.2, 0.2], top at z = 1.0
+        WWBox fulcrum = new WWBox(0.4f, 2.0f, 1.0f);
+        fulcrum.setPosition(0.0f, 0.0f, 0.5f);
+        fulcrum.solid = true;
+        fulcrum.physical = false;
+        fulcrum.friction = 0.8f;
+        world.addObject(fulcrum);
+
+        // Long 10m plank shifted 0.8m off-center (COM at x = 0.8, outside fulcrum [-0.2, 0.2])
+        WWBox plank = new WWBox(10.0f, 1.0f, 0.2f);
+        plank.setPosition(0.8f, 0.0f, 1.09f);
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 1.0f;
+        plank.friction = 0.8f;
+        world.addObject(plank);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 40; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector rightEnd = new WWVector(5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(rightEnd);
+        rightEnd.add(plank.getPosition());
+        WWVector leftEnd = new WWVector(-5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(leftEnd);
+        leftEnd.add(plank.getPosition());
+
+        Assert.assertTrue("Off-center seesaw plank should tip right end down (rightZ=" + rightEnd.z + ", leftZ=" + leftEnd.z + ", angVel=" + plank.getAngularVelocity() + ")",
+                rightEnd.z < 0.5f && leftEnd.z > 1.4f);
+    }
+
+    @Test
+    public void testBalancedSeesawPlankTipsWhenWeightDropsOnOneEnd() {
+        WWWorld world = new WWWorld();
+
+        // Narrow fulcrum at x in [-0.2, 0.2], top at z = 1.0
+        WWBox fulcrum = new WWBox(0.4f, 2.0f, 1.0f);
+        fulcrum.setPosition(0.0f, 0.0f, 0.5f);
+        fulcrum.solid = true;
+        fulcrum.physical = false;
+        fulcrum.friction = 0.8f;
+        world.addObject(fulcrum);
+
+        // Balanced 10m plank centered at x = 0
+        WWBox plank = new WWBox(10.0f, 1.0f, 0.2f);
+        plank.setPosition(0.0f, 0.0f, 1.095f);
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 1.0f;
+        plank.friction = 0.8f;
+        world.addObject(plank);
+
+        // Heavy weight dropped onto the right end of the seesaw
+        WWBox weight = new WWBox(1.0f, 1.0f, 1.0f);
+        weight.setPosition(3.5f, 0.0f, 2.0f);
+        weight.solid = true;
+        weight.physical = true;
+        weight.density = 2.0f;
+        weight.friction = 0.8f;
+        world.addObject(weight);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector rightEnd = new WWVector(5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(rightEnd);
+        rightEnd.add(plank.getPosition());
+        WWVector leftEnd = new WWVector(-5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(leftEnd);
+        leftEnd.add(plank.getPosition());
+
+        Assert.assertTrue("Balanced seesaw should tip when weight drops on right end (rightZ=" + rightEnd.z + ", leftZ=" + leftEnd.z + ")",
+                rightEnd.z < 0.4f && leftEnd.z > 1.5f);
+    }
+
+    @Test
+    public void testSeesawPlankOnCurvedCylinderFulcrumTipsOnTinyOffset() {
+        WWWorld world = new WWWorld();
+
+        // Horizontal cylinder fulcrum (radius 0.25, axis along Y), top at z = 1.0
+        WWCylinder fulcrum = new WWCylinder(0.5f, 0.5f, 2.0f);
+        fulcrum.setPosition(0.0f, 0.0f, 0.75f);
+        fulcrum.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+        fulcrum.solid = true;
+        fulcrum.physical = false;
+        fulcrum.friction = 0.8f;
+        world.addObject(fulcrum);
+
+        // Plank shifted only 0.1m off-center (inside a 0.4m flat fulcrum, but unstable on a curved cylinder!)
+        WWBox plank = new WWBox(10.0f, 1.0f, 0.2f);
+        plank.setPosition(0.1f, 0.0f, 1.095f);
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 1.0f;
+        plank.friction = 0.8f;
+        world.addObject(plank);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector rightEnd = new WWVector(5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(rightEnd);
+        rightEnd.add(plank.getPosition());
+        WWVector leftEnd = new WWVector(-5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(leftEnd);
+        leftEnd.add(plank.getPosition());
+
+        Assert.assertTrue("Seesaw plank slightly off-center on curved cylinder fulcrum should tip (rightZ=" + rightEnd.z + ", leftZ=" + leftEnd.z + ")",
+                rightEnd.z < 0.7f && leftEnd.z > 1.3f);
+    }
+
+    @Test
+    public void testBoxOffCenterOnSphereTipsOff() {
+        WWWorld world = new WWWorld();
+
+        // Fixed sphere of radius 1.0, top at z = 1.0
+        WWSphere sphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        sphere.setPosition(0.0f, 0.0f, 0.0f);
+        sphere.solid = true;
+        sphere.physical = false;
+        sphere.friction = 0.8f;
+        world.addObject(sphere);
+
+        // Flat 2x2x0.4 box placed 0.2m off-center on top of the sphere
+        WWBox box = new WWBox(2.0f, 2.0f, 0.4f);
+        box.setPosition(0.2f, 0.0f, 1.19f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Box placed off-center on a sphere should tip off (up.x=" + boxUp.x + ", up.z=" + boxUp.z + ")",
+                boxUp.x > 0.25f && boxUp.z < 0.95f);
+    }
+
+    @Test
+    public void testFreeBoxStraddlingFloorSeamRemainsStable() {
+        WWWorld world = new WWWorld();
+
+        WWBox leftTile = new WWBox(10.0f, 20.0f, 1.0f);
+        leftTile.setPosition(-5.0f, 0.0f, -0.5f);
+        leftTile.solid = true;
+        leftTile.physical = false;
+        leftTile.friction = 0.8f;
+        world.addObject(leftTile);
+
+        WWBox rightTile = new WWBox(10.0f, 20.0f, 1.0f);
+        rightTile.setPosition(5.0f, 0.0f, -0.5f);
+        rightTile.solid = true;
+        rightTile.physical = false;
+        rightTile.friction = 0.8f;
+        world.addObject(rightTile);
+
+        // Free box straddling the seam at x = 0 with COM slightly on rightTile (leftTile is checked first in loop!)
+        WWBox box = new WWBox(2.0f, 2.0f, 1.0f);
+        box.setPosition(0.2f, 0.0f, 0.49f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Free box straddling floor seam should stay upright (up.z=" + boxUp.z + ")", boxUp.z > 0.99f);
+        Assert.assertEquals("Free box straddling floor seam should remain at rest on floor", 0.5f, box.getPosition().z, 0.03f);
+    }
+
+    @Test
+    public void testBoxOverhangingCliffCornerTipsDiagonally() {
+        WWWorld world = new WWWorld();
+
+        // Cliff spans x in [-10, 0], y in [-10, 0], top at z = 0 (corner at (0, 0, 0))
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f, -5.0f, -1.0f);
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        world.addObject(cliff);
+
+        // Box 4x4x1 at (1.0, 1.0, 0.49): spans x in [-1, 3], y in [-1, 3]; only [-1,0]x[-1,0] is supported!
+        WWBox box = new WWBox(4.0f, 4.0f, 1.0f);
+        box.setPosition(1.0f, 1.0f, 0.49f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Box overhanging cliff corner should tip diagonally (+X and +Y): up=" + boxUp + ", pos=" + box.getPosition(),
+                boxUp.x > 0.25f && boxUp.y > 0.25f && box.getPosition().z < 0.0f);
+    }
+
+    @Test
+    public void testSeesawOnRotatedKnifeEdgeWedgeFulcrumTips() {
+        WWWorld world = new WWWorld();
+
+        // 1x2x1 box rotated 45 deg around Y forms a knife-edge ridge along Y at z = sqrt(2)/2 ~ 0.7071
+        float ridgeZ = (float) (Math.sqrt(2.0) * 0.5);
+        WWBox wedge = new WWBox(1.0f, 2.0f, 1.0f);
+        wedge.setPosition(0.0f, 0.0f, 0.0f);
+        wedge.setRotation(new WWQuaternion(0.0f, 45.0f, 0.0f));
+        wedge.solid = true;
+        wedge.physical = false;
+        wedge.friction = 0.8f;
+        world.addObject(wedge);
+
+        // Plank 10x1x0.2 placed 0.15m off-center over the knife edge
+        WWBox plank = new WWBox(10.0f, 1.0f, 0.2f);
+        plank.setPosition(0.15f, 0.0f, ridgeZ + 0.095f);
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 1.0f;
+        plank.friction = 0.8f;
+        world.addObject(plank);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector rightEnd = new WWVector(5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(rightEnd);
+        rightEnd.add(plank.getPosition());
+        WWVector leftEnd = new WWVector(-5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(leftEnd);
+        leftEnd.add(plank.getPosition());
+
+        Assert.assertTrue("Plank off-center on knife-edge wedge should tip right end down (rightZ=" + rightEnd.z + ", leftZ=" + leftEnd.z + ")",
+                rightEnd.z < ridgeZ - 0.3f && leftEnd.z > ridgeZ + 0.3f);
+    }
+
+    @Test
+    public void testCubeOnNarrowTiltedPedestalTipsWhereWideSlopeIsStable() {
+        WWWorld world = new WWWorld();
+
+        // 30-degree tilted narrow pedestal (width 0.8 along slope -> half-width 0.4):
+        // A 2x2x2 cube has COM height 1.0, so critical angle on 0.4 half-width is atan(0.4) = 21.8 deg < 30 deg -> MUST tip!
+        // (On a wide 30-degree slope, the same 2x2x2 cube has critical angle 45 deg > 30 deg -> stays put!)
+        float cos30 = (float) Math.cos(Math.toRadians(30.0));
+        float sin30 = (float) Math.sin(Math.toRadians(30.0));
+        WWBox pedestal = new WWBox(0.8f, 4.0f, 1.0f);
+        pedestal.setPosition(0.0f, 0.0f, 0.0f);
+        pedestal.setRotation(new WWQuaternion(0.0f, 30.0f, 0.0f));
+        pedestal.solid = true;
+        pedestal.physical = false;
+        pedestal.friction = 1.2f;
+        world.addObject(pedestal);
+
+        WWBox cube = new WWBox(2.0f, 2.0f, 2.0f);
+        cube.setPosition(1.48f * sin30, 0.0f, 1.48f * cos30);
+        cube.setRotation(new WWQuaternion(0.0f, 30.0f, 0.0f));
+        cube.solid = true;
+        cube.physical = true;
+        cube.density = 1.0f;
+        cube.friction = 1.2f;
+        world.addObject(cube);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector slopeNormal = new WWVector(0, 0, 1);
+        pedestal.getRotation().rotateVector(slopeNormal);
+        WWVector cubeUp = new WWVector(0, 0, 1);
+        cube.getRotation().rotateVector(cubeUp);
+        Assert.assertTrue("Cube on narrow 30-deg pedestal should tip past 30 deg (dot=" + cubeUp.dot(slopeNormal) + ")",
+                cubeUp.dot(slopeNormal) < 0.90f);
+    }
+
+    @Test
+    public void testBoxOverhangingCliffShiftedInYTipsOff() {
+        WWWorld world = new WWWorld();
+
+        // Cliff spans x in [-10, 0], y in [-5, 5], top at z = 0
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f, 0.0f, -1.0f);
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        world.addObject(cliff);
+
+        // Box shifted to y = 2.0 (where none of cliff's discrete edge points y = -5, 0, +5 fall inside box's y in [1, 3])
+        WWBox box = new WWBox(4.0f, 2.0f, 1.0f);
+        box.setPosition(1.0f, 2.0f, 0.49f);
+        box.solid = true;
+        box.physical = true;
+        box.density = 1.0f;
+        box.friction = 0.8f;
+        world.addObject(box);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        box.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Shifted-in-Y overhanging box should tip forward off cliff (up.x=" + boxUp.x + ", pos=" + box.getPosition() + ")",
+                boxUp.x > 0.3f && box.getPosition().z < 0.0f);
+        Assert.assertEquals("Shifted-in-Y cliff overhang should not roll around X", 0.0f, boxUp.y, 0.05f);
+    }
 }
 
