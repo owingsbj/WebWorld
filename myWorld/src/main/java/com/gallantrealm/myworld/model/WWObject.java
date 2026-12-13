@@ -784,8 +784,8 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 //		}
 
 		newPosition.copyInto(this.position);
-		this.lastGetAbsolutePositionTime = -1;
 		newRotation.copyInto(this.rotation);
+		invalidateAbsoluteTransformCache();
 		if (newVelocity != null) {
 			newVelocity.copyInto(this.velocity);
 		}
@@ -814,6 +814,21 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		// Since extents for fixed objects are tuned to current rotation, recalculate them
 		if (fixed && !phantom) {
 			calculateExtents();
+		}
+	}
+
+	/**
+	 * Invalidates cached absolute position and rotation on this object and any registered children.
+	 */
+	public final void invalidateAbsoluteTransformCache() {
+		this.lastGetAbsolutePositionTime = -1;
+		this.lastGetAbsoluteRotationTime = -1;
+		if (children != null) {
+			for (int i = 0; i < children.length; i++) {
+				if (children[i] != null) {
+					children[i].invalidateAbsoluteTransformCache();
+				}
+			}
 		}
 	}
 
@@ -1154,6 +1169,9 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 					float angle = getAngularVelocityLength() * deltaTime;
 					rotation.prespin(angle, angularVelocity.x, angularVelocity.y, angularVelocity.z);
 				}
+			}
+			if (velocity.x != 0 || velocity.y != 0 || velocity.z != 0 || angularVelocity.x != 0 || angularVelocity.y != 0 || angularVelocity.z != 0) {
+				invalidateAbsoluteTransformCache();
 			}
 	//			if (startRotation != null) {
 	//				if (rotationX > startRotation.x && rotation.x < startRotation.x) {
@@ -1653,10 +1671,20 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return phantom;
 	}
 
+	/**
+	 * Indicates that two object (the parent and this child) will not move independently.
+	 * This only has meaning when the two objects are both physical.
+	 * @return
+	 */
 	public final boolean isGluedToParent() {
 		return gluedToParent;
 	}
 
+	/**
+	 * Connects two object in such a way that they will not move independently due to
+	 * physics.  This only applies when both objects are physical.
+	 * @param gluedToParent
+	 */
 	public final void setGluedToParent(boolean gluedToParent) {
 		this.gluedToParent = gluedToParent;
 	}
