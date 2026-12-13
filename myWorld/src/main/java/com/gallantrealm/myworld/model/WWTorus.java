@@ -21,6 +21,212 @@ public class WWTorus extends WWSimpleShape {
 		rendering = renderer.createTorusRendering(this, worldTime);
 	}
 
+	@Override
+	protected void calculateExtents() {
+		float maxHalfX = 0.5625f * size.x;
+		float maxHalfY = 0.5625f * size.y;
+		if (taperX != 0.0f || shearX != 0.0f) {
+			float topHalfX = (0.5625f * Math.abs(1.0f - taperX) + Math.abs(shearX)) * size.x;
+			if (topHalfX > maxHalfX) {
+				maxHalfX = topHalfX;
+			}
+		}
+		if (taperY != 0.0f || shearY != 0.0f) {
+			float topHalfY = (0.5625f * Math.abs(1.0f - taperY) + Math.abs(shearY)) * size.y;
+			if (topHalfY > maxHalfY) {
+				maxHalfY = topHalfY;
+			}
+		}
+		float halfZ = 0.5f * size.z;
+		extent = (float) Math.sqrt(maxHalfX * maxHalfX + maxHalfY * maxHalfY + halfZ * halfZ);
+		extentx = extent;
+		extenty = extent;
+		extentz = extent;
+	}
+
+	@Override
+	protected boolean isLocalEdgePointActive(WWVector localPoint) {
+		if (hollow <= 0.0f && !hasCutout()) {
+			return true;
+		}
+		if (hollow >= 1.0f || cutoutEnd <= cutoutStart
+				|| size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return false;
+		}
+		float w = localPoint.z / size.z;
+		float t = w + 0.5f;
+		float fx = 1.0f - taperX * t;
+		float fy = 1.0f - taperY * t;
+		if (Math.abs(fx) < 1e-6f || Math.abs(fy) < 1e-6f) {
+			return false;
+		}
+		float u = (localPoint.x / size.x - shearX * t) / fx;
+		float v = (localPoint.y / size.y - shearY * t) / fy;
+		if (hasCutout() && !isInCutoutUV(u, v)) {
+			return false;
+		}
+		if (hollow > 0.0f) {
+			float rad = (float) Math.sqrt(u * u + v * v);
+			float duR = (rad - 0.375f) / 0.1875f;
+			float dw = w / 0.5f;
+			if (duR * duR + dw * dw < hollow * hollow - 1e-4f) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	@Override
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
+				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			out.zero();
+			return false;
+		}
+		if (!hasTaperOrShear() && !hasCutout() && twist == 0.0f) {
+			float ax = localDir.x * size.x;
+			float ay = localDir.y * size.y;
+			float az = localDir.z * size.z;
+			float aPhi = (float) Math.sqrt(ax * ax + ay * ay);
+			float cosPhi = (aPhi > 1e-6f) ? (ax / aPhi) : 1.0f;
+			float sinPhi = (aPhi > 1e-6f) ? (ay / aPhi) : 0.0f;
+			float dR = 0.1875f * aPhi;
+			float dZ = 0.5f * az;
+			float denom = (float) Math.sqrt(dR * dR + dZ * dZ);
+			float cosA = (denom > 1e-7f) ? (dR / denom) : 1.0f;
+			float sinA = (denom > 1e-7f) ? (dZ / denom) : 0.0f;
+			float ring = 0.375f + 0.1875f * cosA;
+			out.set(ring * cosPhi * size.x, ring * sinPhi * size.y, 0.5f * sinA * size.z);
+			return true;
+		}
+
+		if (!hasTaperOrShear() && twist == 0.0f) {
+			float ax = localDir.x * size.x;
+			float ay = localDir.y * size.y;
+			float az = localDir.z * size.z;
+			double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+			double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+			float[] candCos = new float[3];
+			float[] candSin = new float[3];
+			int nPhi = 0;
+			float aPhi = (float) Math.sqrt(ax * ax + ay * ay);
+			if (aPhi > 1e-6f) {
+				float cOpt = ax / aPhi;
+				float sOpt = ay / aPhi;
+				if (isInCutoutUV(cOpt, sOpt)) {
+					candCos[nPhi] = cOpt;
+					candSin[nPhi++] = sOpt;
+				}
+			}
+			candCos[nPhi] = -(float) Math.sin(phiStart);
+			candSin[nPhi++] = (float) Math.cos(phiStart);
+			candCos[nPhi] = -(float) Math.sin(phiEnd);
+			candSin[nPhi++] = (float) Math.cos(phiEnd);
+
+			float bestDot = -Float.MAX_VALUE;
+			float bestX = 0.0f, bestY = 0.0f, bestZ = 0.0f;
+			for (int k = 0; k < nPhi; k++) {
+				float aRay = ax * candCos[k] + ay * candSin[k];
+				float dR = 0.1875f * aRay;
+				float dZ = 0.5f * az;
+				float denom = (float) Math.sqrt(dR * dR + dZ * dZ);
+				float cosA = (denom > 1e-7f) ? (dR / denom) : 0.0f;
+				float sinA = (denom > 1e-7f) ? (dZ / denom) : (az >= 0.0f ? 1.0f : -1.0f);
+				float ring = 0.375f + 0.1875f * cosA;
+				float x = ring * candCos[k] * size.x;
+				float y = ring * candSin[k] * size.y;
+				float z = 0.5f * sinA * size.z;
+				float dot = x * localDir.x + y * localDir.y + z * localDir.z;
+				if (dot > bestDot) {
+					bestDot = dot;
+					bestX = x;
+					bestY = y;
+					bestZ = z;
+				}
+			}
+			out.set(bestX, bestY, bestZ);
+			return true;
+		}
+
+		boolean hasCut = hasCutout();
+		double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+		double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+		float uStart = -(float) Math.sin(phiStart);
+		float vStart = (float) Math.cos(phiStart);
+		float uEnd = -(float) Math.sin(phiEnd);
+		float vEnd = (float) Math.cos(phiEnd);
+
+		float bestDot = -Float.MAX_VALUE;
+		float bestX = 0.0f, bestY = 0.0f, bestZ = 0.0f;
+		boolean found = false;
+		final int alphaSteps = 16;
+		for (int i = 0; i < alphaSteps; i++) {
+			double alpha = i * (2.0 * Math.PI / alphaSteps);
+			float cosA = (float) Math.cos(alpha);
+			float sinA = (float) Math.sin(alpha);
+			float ring = 0.375f + 0.1875f * cosA;
+			float w = 0.5f * sinA;
+			float z = w * size.z;
+			float t = w + 0.5f;
+			float fx = 1.0f - taperX * t;
+			float fy = 1.0f - taperY * t;
+			float shx = shearX * t * size.x;
+			float shy = shearY * t * size.y;
+			boolean hasTw = twist != 0.0f;
+			float twAngle = hasTw ? (twist * t * (float) (2.0 * Math.PI)) : 0.0f;
+			float cTw = hasTw ? (float) Math.cos(twAngle) : 1.0f;
+			float sTw = hasTw ? (float) Math.sin(twAngle) : 0.0f;
+			float dxSlice = hasTw ? (cTw * localDir.x - sTw * localDir.y) : localDir.x;
+			float dySlice = hasTw ? (sTw * localDir.x + cTw * localDir.y) : localDir.y;
+
+			float ax = dxSlice * size.x * fx;
+			float ay = dySlice * size.y * fy;
+			float aPhi = (float) Math.sqrt(ax * ax + ay * ay);
+			float[] candCos = new float[3];
+			float[] candSin = new float[3];
+			int nPhi = 0;
+			if (aPhi > 1e-6f) {
+				float cOpt = ax / aPhi;
+				float sOpt = ay / aPhi;
+				if (!hasCut || isInCutoutUV(cOpt, sOpt)) {
+					candCos[nPhi] = cOpt;
+					candSin[nPhi++] = sOpt;
+				}
+			} else if (!hasCut) {
+				candCos[nPhi] = 1.0f;
+				candSin[nPhi++] = 0.0f;
+			}
+			if (hasCut) {
+				candCos[nPhi] = uStart; candSin[nPhi++] = vStart;
+				candCos[nPhi] = uEnd; candSin[nPhi++] = vEnd;
+			}
+			for (int k = 0; k < nPhi; k++) {
+				float x = size.x * fx * (ring * candCos[k]) + shx;
+				float y = size.y * fy * (ring * candSin[k]) + shy;
+				if (hasTw) {
+					float rx = cTw * x + sTw * y;
+					float ry = cTw * y - sTw * x;
+					x = rx;
+					y = ry;
+				}
+				float dot = x * localDir.x + y * localDir.y + z * localDir.z;
+				if (!found || dot > bestDot) {
+					bestDot = dot;
+					bestX = x;
+					bestY = y;
+					bestZ = z;
+					found = true;
+				}
+			}
+		}
+		if (found) {
+			out.set(bestX, bestY, bestZ);
+			return true;
+		}
+		out.zero();
+		return false;
+	}
+
 	/**
 	 * Creates the unmodified array of points describing the edges of the torus
 	 */
@@ -44,6 +250,55 @@ public class WWTorus extends WWSimpleShape {
 			}
 		}
 		return points;
+	}
+
+	@Override
+	protected WWVector[] createExtraOverlapPoints() {
+		if (hollow >= 1.0f || cutoutEnd <= cutoutStart
+				|| size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return null;
+		}
+		java.util.ArrayList<WWVector> pts = new java.util.ArrayList<WWVector>();
+		float sx2 = 0.5f * size.x;
+		float sy2 = 0.5f * size.y;
+		float sz2 = 0.5f * size.z;
+		boolean hasCut = hasCutout();
+		final int nTheta = 24;
+		for (int i = 0; i < nTheta; i++) {
+			if (i % 3 == 0) {
+				continue; // multiples of 45 deg are already covered by createBaseEdgePoints()
+			}
+			double theta = i * (2.0 * Math.PI / nTheta);
+			float cosTheta = (float) Math.cos(theta);
+			float sinTheta = (float) Math.sin(theta);
+			if (hasCut && !isInCutoutUV(0.375f * cosTheta, 0.375f * sinTheta)) {
+				continue;
+			}
+			for (int j = 0; j < 4; j++) {
+				double phi = j * (0.5 * Math.PI);
+				float ringRadius = 0.75f + 0.375f * (float) Math.cos(phi);
+				WWVector p = new WWVector(sx2 * ringRadius * cosTheta, sy2 * ringRadius * sinTheta, sz2 * (float) Math.sin(phi));
+				applyEdgePointModifiers(p);
+				pts.add(p);
+			}
+		}
+		if (hasCut) {
+			double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+			double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+			double[] thetas = { phiStart, phiEnd };
+			for (double theta : thetas) {
+				float uDir = -(float) Math.sin(theta);
+				float vDir = (float) Math.cos(theta);
+				for (int j = 0; j < 4; j++) {
+					double phi = j * (0.5 * Math.PI);
+					float ringRadius = 0.75f + 0.375f * (float) Math.cos(phi);
+					WWVector p = new WWVector(sx2 * ringRadius * uDir, sy2 * ringRadius * vDir, sz2 * (float) Math.sin(phi));
+					applyEdgePointModifiers(p);
+					pts.add(p);
+				}
+			}
+		}
+		return pts.isEmpty() ? null : pts.toArray(new WWVector[0]);
 	}
 
 	/**
@@ -173,32 +428,44 @@ public class WWTorus extends WWSimpleShape {
 		}
 
 		// Determine the radius distance. This is the distance to the center of the torus
-		float radiusDistance = (float)Math.sqrt(tempPoint.x * tempPoint.x + tempPoint.y * tempPoint.y);
+		float radiusDistance = (float) Math.sqrt(tempPoint.x * tempPoint.x + tempPoint.y * tempPoint.y);
 
 		// Determine the nearest point on the inner 'ring' of the torus.
-		WWVector ringPoint;
-		if (radiusDistance > 0.00001f) {
-			ringPoint = new WWVector(tempPoint.x / radiusDistance * 0.375f, tempPoint.y / radiusDistance * 0.375f, 0.0f);
-		} else {
-			ringPoint = new WWVector(0.375f, 0.0f, 0.0f);
-		}
+		float ringX = (radiusDistance > 0.00001f) ? (tempPoint.x / radiusDistance * 0.375f) : 0.375f;
+		float ringY = (radiusDistance > 0.00001f) ? (tempPoint.y / radiusDistance * 0.375f) : 0.0f;
 
-		// Determine the penetration vector by determining the difference between a vector that is 0.25 length and the vector
-		// that connects the ring core point to the transformed point.
-		WWVector ringCoreDistance = new WWVector(tempPoint.x - ringPoint.x, tempPoint.y - ringPoint.y, tempPoint.z - ringPoint.z);
-		WWVector ringCoreThicknessVector = ringCoreDistance.clone();
-		if (ringCoreDistance.length() > 0.00001f) {
-			ringCoreThicknessVector.normalize();
-			ringCoreThicknessVector.scale(0.1875f); // ring thickness (unadjusted in z dimension)
-		} else {
-			ringCoreThicknessVector.set(0, 0, 0.1875f);
-		}
-		if (ringCoreDistance.length() >= ringCoreThicknessVector.length()) {
+		// Vector from ring core to point
+		float dx = tempPoint.x - ringX;
+		float dy = tempPoint.y - ringY;
+		float dz = tempPoint.z;
+		float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+		if (dist >= 0.1875f || (hollow > 0.0f && dist < 0.1875f * hollow)) {
 			penetration.zero();
 			return;
 		}
-		ringCoreDistance.copyInto(penetration);
-		penetration.subtract(ringCoreThicknessVector);
+
+		float ux, uy, uz;
+		if (dist > 0.00001f) {
+			ux = dx / dist;
+			uy = dy / dist;
+			uz = dz / dist;
+		} else {
+			ux = 0.0f;
+			uy = 0.0f;
+			uz = 1.0f;
+		}
+
+		float dOutside = 0.1875f - dist;
+		if (hollow > 0.0f) {
+			float dInside = dist - 0.1875f * hollow;
+			if (dInside < dOutside) {
+				penetration.set(ux * dInside, uy * dInside, uz * dInside);
+			} else {
+				penetration.set(-ux * dOutside, -uy * dOutside, -uz * dOutside);
+			}
+		} else {
+			penetration.set(-ux * dOutside, -uy * dOutside, -uz * dOutside);
+		}
 
 		penetration.scale(Math.min(Math.min(size.x, size.y), size.z)); // alternate scaling that doesn't distort penetration 
 		rotate(penetration, rotation);

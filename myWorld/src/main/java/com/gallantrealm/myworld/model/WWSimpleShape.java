@@ -260,6 +260,12 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 	private transient float cacheEdgeSx, cacheEdgeSy, cacheEdgeSz;
 	private transient float cacheEdgeTaperX, cacheEdgeTaperY, cacheEdgeShearX, cacheEdgeShearY;
 
+	private transient boolean extraOverlapCached;
+	private transient WWVector[] cachedExtraOverlapPoints;
+	private transient float cacheExtraSx, cacheExtraSy, cacheExtraSz;
+	private transient float cacheExtraTaperX, cacheExtraTaperY, cacheExtraShearX, cacheExtraShearY;
+	private transient float cacheExtraHollow, cacheExtraCutStart, cacheExtraCutEnd, cacheExtraTwist;
+
 	@Override
 	protected void calculateExtents() {
 		float maxHalfX = 0.5f * size.x;
@@ -308,6 +314,35 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 	}
 
 	@Override
+	protected WWVector[] getExtraOverlapPoints() {
+		if (!extraOverlapCached
+				|| cacheExtraSx != size.x || cacheExtraSy != size.y || cacheExtraSz != size.z
+				|| cacheExtraTaperX != taperX || cacheExtraTaperY != taperY
+				|| cacheExtraShearX != shearX || cacheExtraShearY != shearY
+				|| cacheExtraHollow != hollow || cacheExtraCutStart != cutoutStart
+				|| cacheExtraCutEnd != cutoutEnd || cacheExtraTwist != twist) {
+			cachedExtraOverlapPoints = createExtraOverlapPoints();
+			cacheExtraSx = size.x;
+			cacheExtraSy = size.y;
+			cacheExtraSz = size.z;
+			cacheExtraTaperX = taperX;
+			cacheExtraTaperY = taperY;
+			cacheExtraShearX = shearX;
+			cacheExtraShearY = shearY;
+			cacheExtraHollow = hollow;
+			cacheExtraCutStart = cutoutStart;
+			cacheExtraCutEnd = cutoutEnd;
+			cacheExtraTwist = twist;
+			extraOverlapCached = true;
+		}
+		return cachedExtraOverlapPoints;
+	}
+
+	protected WWVector[] createExtraOverlapPoints() {
+		return null;
+	}
+
+	@Override
 	protected final void applyEdgePointModifiers(WWVector point) {
 		if (taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f) {
 			float zoffset = (size.z != 0.0f) ? (point.z / size.z + 0.5f) : 0.5f;
@@ -328,6 +363,22 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 
 	protected final boolean hasTaperOrShear() {
 		return taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f;
+	}
+
+	protected final boolean hasCutout() {
+		return cutoutStart > 0.0f || cutoutEnd < 1.0f;
+	}
+
+	protected final boolean isInCutoutUV(float u, float v) {
+		if (!hasCutout()) {
+			return true;
+		}
+		if (Math.abs(u) < 1e-6f && Math.abs(v) < 1e-6f) {
+			return true;
+		}
+		float theta = FastMath.atan2(u, v);
+		float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
+		return cutPoint >= cutoutStart && cutPoint <= cutoutEnd;
 	}
 
 	protected final boolean hasShapeModifiers() {

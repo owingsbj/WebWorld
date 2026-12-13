@@ -12,6 +12,8 @@ public final class ObjectCollision {
 	public WWObject firstObject;
 	public WWObject secondObject;
 	public WWVector overlapVector;
+	public WWVector localOverlapPoint = new WWVector();
+	public boolean hasLocalOverlapPoint;
 	public boolean sliding; // to indicate that this collision is sliding (earlier collision was first time)
 	public boolean stillSliding; // used when collision is old and the newer version is sliding
 	public int firstSlidingStreamId;

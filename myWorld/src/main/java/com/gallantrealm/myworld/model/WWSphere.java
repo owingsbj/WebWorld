@@ -24,6 +24,241 @@ public class WWSphere extends WWSimpleShape {
 		rendering = renderer.createSphereRendering(this, worldTime);
 	}
 
+	@Override
+	protected boolean isLocalEdgePointActive(WWVector localPoint) {
+		if (hollow <= 0.0f && !hasCutout()) {
+			return true;
+		}
+		if (hollow >= 1.0f || cutoutEnd <= cutoutStart
+				|| size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return false;
+		}
+		float w = localPoint.z / size.z;
+		float t = w + 0.5f;
+		float fx = 1.0f - taperX * t;
+		float fy = 1.0f - taperY * t;
+		if (Math.abs(fx) < 1e-6f || Math.abs(fy) < 1e-6f) {
+			return hollow <= 0.0f;
+		}
+		float u = (localPoint.x / size.x - shearX * t) / fx;
+		float v = (localPoint.y / size.y - shearY * t) / fy;
+		if (hollow > 0.0f && (u * u + v * v + w * w) < (0.25f * hollow * hollow - 1e-5f)) {
+			return false;
+		}
+		if (hasCutout() && !isInCutoutUV(u, v)) {
+			return false;
+		}
+		return true;
+	}
+
+	@Override
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
+				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			out.zero();
+			return false;
+		}
+		if (!hasTaperOrShear() && !hasCutout() && twist == 0.0f) {
+			float ax = localDir.x * size.x;
+			float ay = localDir.y * size.y;
+			float az = localDir.z * size.z;
+			float len = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+			if (len < 1e-7f) {
+				out.zero();
+				return false;
+			}
+			out.set(0.5f * size.x * (ax / len), 0.5f * size.y * (ay / len), 0.5f * size.z * (az / len));
+			return true;
+		}
+
+		if (!hasTaperOrShear() && twist == 0.0f) {
+			float ax = localDir.x * size.x;
+			float ay = localDir.y * size.y;
+			float az = localDir.z * size.z;
+			double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+			double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+			float uStart = -(float) Math.sin(phiStart);
+			float vStart = (float) Math.cos(phiStart);
+			float uEnd = -(float) Math.sin(phiEnd);
+			float vEnd = (float) Math.cos(phiEnd);
+
+			float bestUVDot = -Float.MAX_VALUE;
+			float bestU = uStart, bestV = vStart;
+			float aRad = (float) Math.sqrt(ax * ax + ay * ay);
+			if (aRad > 1e-6f) {
+				float uDir = ax / aRad;
+				float vDir = ay / aRad;
+				if (isInCutoutUV(uDir, vDir)) {
+					bestU = uDir;
+					bestV = vDir;
+					bestUVDot = aRad;
+				}
+			}
+			float dotStart = ax * uStart + ay * vStart;
+			if (dotStart > bestUVDot) {
+				bestUVDot = dotStart;
+				bestU = uStart;
+				bestV = vStart;
+			}
+			float dotEnd = ax * uEnd + ay * vEnd;
+			if (dotEnd > bestUVDot) {
+				bestUVDot = dotEnd;
+				bestU = uEnd;
+				bestV = vEnd;
+			}
+
+			if (bestUVDot > 1e-6f) {
+				float len = (float) Math.sqrt(bestUVDot * bestUVDot + az * az);
+				float rXY = 0.5f * (bestUVDot / len);
+				float w = 0.5f * (az / len);
+				out.set(rXY * bestU * size.x, rXY * bestV * size.y, w * size.z);
+				return true;
+			}
+			if (hollow <= 0.0f) {
+				float w = (az > 1e-6f) ? 0.5f : (az < -1e-6f ? -0.5f : 0.0f);
+				out.set(0.0f, 0.0f, w * size.z);
+				return true;
+			}
+			// Pointing into a hollow cutout opening (e.g., inverted hollow bowl rim)
+			if (Math.abs(az) > 1e-6f) {
+				float w = (az > 0.0f) ? 0.5f : -0.5f;
+				out.set(1e-4f * bestU * size.x, 1e-4f * bestV * size.y, w * size.z);
+			} else {
+				float rMid = 0.25f * (1.0f + hollow);
+				out.set(rMid * bestU * size.x, rMid * bestV * size.y, 0.0f);
+			}
+			return true;
+		}
+
+		boolean hasCut = hasCutout();
+		boolean hasHollow = hollow > 0.0f;
+		float bestDot = -Float.MAX_VALUE;
+		float bestX = 0.0f, bestY = 0.0f, bestZ = 0.0f;
+		boolean found = false;
+		double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+		double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+		float uStart = -(float) Math.sin(phiStart);
+		float vStart = (float) Math.cos(phiStart);
+		float uEnd = -(float) Math.sin(phiEnd);
+		float vEnd = (float) Math.cos(phiEnd);
+
+		final int steps = 16;
+		for (int i = 0; i <= steps; i++) {
+			float w = -0.5f + (float) i / steps;
+			float rXY = 0.5f * (float) Math.sqrt(Math.max(0.0f, 1.0f - 4.0f * w * w));
+			float z = w * size.z;
+			float t = w + 0.5f;
+			float fx = 1.0f - taperX * t;
+			float fy = 1.0f - taperY * t;
+			float shx = shearX * t * size.x;
+			float shy = shearY * t * size.y;
+			boolean hasTw = twist != 0.0f;
+			float twAngle = hasTw ? (twist * t * (float) (2.0 * Math.PI)) : 0.0f;
+			float cTw = hasTw ? (float) Math.cos(twAngle) : 1.0f;
+			float sTw = hasTw ? (float) Math.sin(twAngle) : 0.0f;
+			float dxSlice = hasTw ? (cTw * localDir.x - sTw * localDir.y) : localDir.x;
+			float dySlice = hasTw ? (sTw * localDir.x + cTw * localDir.y) : localDir.y;
+
+			float ax = dxSlice * size.x * fx;
+			float ay = dySlice * size.y * fy;
+			float aRad = (float) Math.sqrt(ax * ax + ay * ay);
+
+			float[] candU = new float[4];
+			float[] candV = new float[4];
+			int nCand = 0;
+			if (!hasCut) {
+				if (aRad > 1e-6f && rXY > 0.0f) {
+					candU[nCand] = rXY * (ax / aRad);
+					candV[nCand++] = rXY * (ay / aRad);
+				} else {
+					candU[nCand] = rXY;
+					candV[nCand++] = 0.0f;
+				}
+			} else {
+				if (aRad > 1e-6f && rXY > 0.0f) {
+					float uOpt = ax / aRad;
+					float vOpt = ay / aRad;
+					if (isInCutoutUV(uOpt, vOpt)) {
+						candU[nCand] = rXY * uOpt;
+						candV[nCand++] = rXY * vOpt;
+					}
+				}
+				candU[nCand] = rXY * uStart; candV[nCand++] = rXY * vStart;
+				candU[nCand] = rXY * uEnd; candV[nCand++] = rXY * vEnd;
+				if (!hasHollow) {
+					candU[nCand] = 0.0f; candV[nCand++] = 0.0f;
+				} else {
+					float rInSq = 0.25f * hollow * hollow - w * w;
+					float rIn = (rInSq > 0.0f) ? (float) Math.sqrt(rInSq) : 0.0f;
+					candU[nCand] = rIn * uStart; candV[nCand++] = rIn * vStart;
+				}
+			}
+
+			for (int k = 0; k < nCand; k++) {
+				float x = size.x * fx * candU[k] + shx;
+				float y = size.y * fy * candV[k] + shy;
+				if (hasTw) {
+					float rx = cTw * x + sTw * y;
+					float ry = cTw * y - sTw * x;
+					x = rx;
+					y = ry;
+				}
+				float dot = x * localDir.x + y * localDir.y + z * localDir.z;
+				if (!found || dot > bestDot) {
+					bestDot = dot;
+					bestX = x;
+					bestY = y;
+					bestZ = z;
+					found = true;
+				}
+			}
+		}
+
+		if (found) {
+			out.set(bestX, bestY, bestZ);
+			return true;
+		}
+		out.zero();
+		return false;
+	}
+
+	@Override
+	protected WWVector[] createExtraOverlapPoints() {
+		if ((hollow <= 0.0f && !hasCutout()) || hollow >= 1.0f || cutoutEnd <= cutoutStart
+				|| size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return null;
+		}
+		java.util.ArrayList<WWVector> pts = new java.util.ArrayList<WWVector>();
+		if (hasCutout()) {
+			double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+			double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+			double[] phis = { phiStart, phiEnd };
+			final int nElev = 16;
+			for (double phi : phis) {
+				float uDir = -(float) Math.sin(phi);
+				float vDir = (float) Math.cos(phi);
+				for (int i = 0; i <= nElev; i++) {
+					double lat = -0.5 * Math.PI + i * (Math.PI / nElev);
+					float rXY = 0.5f * (float) Math.cos(lat);
+					float w = 0.5f * (float) Math.sin(lat);
+					WWVector pOut = new WWVector(rXY * uDir * size.x, rXY * vDir * size.y, w * size.z);
+					applyEdgePointModifiers(pOut);
+					pts.add(pOut);
+					if (hollow > 0.0f) {
+						float rMid = 0.5f * (1.0f + hollow);
+						WWVector pMid = new WWVector(rMid * rXY * uDir * size.x, rMid * rXY * vDir * size.y, rMid * w * size.z);
+						applyEdgePointModifiers(pMid);
+						pts.add(pMid);
+						WWVector pIn = new WWVector(hollow * rXY * uDir * size.x, hollow * rXY * vDir * size.y, hollow * w * size.z);
+						applyEdgePointModifiers(pIn);
+						pts.add(pIn);
+					}
+				}
+			}
+		}
+		return pts.isEmpty() ? null : pts.toArray(new WWVector[0]);
+	}
+
 	/**
 	 * Creates the unmodified array of points on the surface of the sphere
 	 * (This particular implementation maps a truncated icosahedron / soccer ball.)

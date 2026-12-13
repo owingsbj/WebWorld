@@ -52,6 +52,146 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 		rendering = renderer.createCylinderRendering(this, worldTime);
 	}
 
+	@Override
+	protected boolean isLocalEdgePointActive(WWVector localPoint) {
+		if (hollow <= 0.0f && !hasCutout()) {
+			return true;
+		}
+		if (hollow >= 1.0f || cutoutEnd <= cutoutStart
+				|| size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return false;
+		}
+		float w = localPoint.z / size.z;
+		float t = w + 0.5f;
+		float fx = 1.0f - taperX * t;
+		float fy = 1.0f - taperY * t;
+		if (Math.abs(fx) < 1e-6f || Math.abs(fy) < 1e-6f) {
+			return hollow <= 0.0f;
+		}
+		float u = (localPoint.x / size.x - shearX * t) / fx;
+		float v = (localPoint.y / size.y - shearY * t) / fy;
+		if (hollow > 0.0f && (u * u + v * v) < (0.25f * hollow * hollow - 1e-5f)) {
+			return false;
+		}
+		if (hasCutout() && !isInCutoutUV(u, v)) {
+			return false;
+		}
+		return true;
+	}
+
+	@Override
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
+				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			out.zero();
+			return false;
+		}
+		if (!hasTaperOrShear() && !hasCutout() && twist == 0.0f) {
+			float z = (localDir.z > 1e-6f) ? 0.5f * size.z : (localDir.z < -1e-6f ? -0.5f * size.z : 0.0f);
+			float ax = localDir.x * size.x;
+			float ay = localDir.y * size.y;
+			float aLen = (float) Math.sqrt(ax * ax + ay * ay);
+			if (aLen > 1e-6f) {
+				out.set(0.5f * size.x * (ax / aLen), 0.5f * size.y * (ay / aLen), z);
+			} else {
+				float r = (hollow > 0.0f) ? 0.25f * (1.0f + hollow) : 0.0f;
+				out.set(r * size.x, 0.0f, z);
+			}
+			return true;
+		}
+
+		int nSlices = (twist != 0.0f) ? 9 : 2;
+		boolean hasCut = hasCutout();
+		boolean hasHollow = hollow > 0.0f;
+		float bestDot = -Float.MAX_VALUE;
+		float bestX = 0.0f, bestY = 0.0f, bestZ = 0.0f;
+		boolean found = false;
+		float[] candU = new float[6];
+		float[] candV = new float[6];
+
+		for (int s = 0; s < nSlices; s++) {
+			float t = (nSlices == 2) ? (float) s : ((float) s / (nSlices - 1));
+			float z = (t - 0.5f) * size.z;
+			float fx = 1.0f - taperX * t;
+			float fy = 1.0f - taperY * t;
+			float shx = shearX * t * size.x;
+			float shy = shearY * t * size.y;
+			boolean hasTw = twist != 0.0f;
+			float twAngle = hasTw ? (twist * t * (float) (2.0 * Math.PI)) : 0.0f;
+			float cTw = hasTw ? (float) Math.cos(twAngle) : 1.0f;
+			float sTw = hasTw ? (float) Math.sin(twAngle) : 0.0f;
+			float dxSlice = hasTw ? (cTw * localDir.x - sTw * localDir.y) : localDir.x;
+			float dySlice = hasTw ? (sTw * localDir.x + cTw * localDir.y) : localDir.y;
+
+			float ax = dxSlice * size.x * fx;
+			float ay = dySlice * size.y * fy;
+			float aLen = (float) Math.sqrt(ax * ax + ay * ay);
+
+			int nCand = 0;
+			if (aLen > 1e-6f) {
+				float uOpt = 0.5f * (ax / aLen);
+				float vOpt = 0.5f * (ay / aLen);
+				if (!hasCut || isInCutoutUV(uOpt, vOpt)) {
+					candU[nCand] = uOpt;
+					candV[nCand++] = vOpt;
+				}
+			} else if (!hasCut) {
+				float r = hasHollow ? 0.25f * (1.0f + hollow) : 0.0f;
+				candU[nCand] = r;
+				candV[nCand++] = 0.0f;
+			}
+			if (hasCut) {
+				double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+				double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+				float uStart = -(float) Math.sin(phiStart);
+				float vStart = (float) Math.cos(phiStart);
+				float uEnd = -(float) Math.sin(phiEnd);
+				float vEnd = (float) Math.cos(phiEnd);
+				candU[nCand] = 0.5f * uStart; candV[nCand++] = 0.5f * vStart;
+				candU[nCand] = 0.5f * uEnd; candV[nCand++] = 0.5f * vEnd;
+				if (hasHollow) {
+					candU[nCand] = 0.5f * hollow * uStart; candV[nCand++] = 0.5f * hollow * vStart;
+					candU[nCand] = 0.5f * hollow * uEnd; candV[nCand++] = 0.5f * hollow * vEnd;
+					if (aLen <= 1e-6f) {
+						double phiMid = 0.5 * (phiStart + phiEnd);
+						float rMid = 0.25f * (1.0f + hollow);
+						candU[nCand] = -rMid * (float) Math.sin(phiMid);
+						candV[nCand++] = rMid * (float) Math.cos(phiMid);
+					}
+				} else {
+					candU[nCand] = 0.0f;
+					candV[nCand++] = 0.0f;
+				}
+			}
+
+			for (int k = 0; k < nCand; k++) {
+				float x = size.x * fx * candU[k] + shx;
+				float y = size.y * fy * candV[k] + shy;
+				if (hasTw) {
+					float rx = cTw * x + sTw * y;
+					float ry = cTw * y - sTw * x;
+					x = rx;
+					y = ry;
+				}
+				float dot = x * localDir.x + y * localDir.y + z * localDir.z;
+				if (!found || dot > bestDot) {
+					bestDot = dot;
+					bestX = x;
+					bestY = y;
+					bestZ = z;
+					found = true;
+				}
+			}
+		}
+
+		if (found) {
+			out.set(bestX, bestY, bestZ);
+			return true;
+		}
+		out.zero();
+		return false;
+	}
+
 	/**
 	 * Creates the unmodified array of points describing the edges of the cylinder
 	 */
@@ -68,6 +208,70 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 				new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, sz2), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, sz2), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, sz2), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, sz2), new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, -sz2), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, -sz2), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, -sz2), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, -sz2),
 				// - twelve half edge points
 				new WWVector(invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, invSqrt2 * sy2, 0), new WWVector(invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(-invSqrt2 * sx2, -invSqrt2 * sy2, 0), new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(sx2, 0, -sz2), new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2) };
+	}
+
+	@Override
+	protected WWVector[] createExtraOverlapPoints() {
+		if ((hollow <= 0.0f && !hasCutout()) || hollow >= 1.0f || cutoutEnd <= cutoutStart
+				|| size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return null;
+		}
+		java.util.ArrayList<WWVector> pts = new java.util.ArrayList<WWVector>();
+		float sz2 = 0.5f * size.z;
+		boolean hasHollow = hollow > 0.0f;
+		boolean hasCut = hasCutout();
+		float[] zs = { -sz2, sz2, 0.0f };
+		float[] radii = hasHollow
+				? new float[] { 0.5f, 0.25f * (1.0f + hollow), 0.5f * hollow }
+				: new float[] { 0.5f };
+		final int nAng = 32;
+		for (int zIdx = 0; zIdx < zs.length; zIdx++) {
+			float z = zs[zIdx];
+			int step = (zIdx == 2) ? 2 : 1; // 16 angles at mid-height, 32 angles on top/bottom rims
+			for (int i = 0; i < nAng; i += step) {
+				if (zIdx < 2 && (i % 4 == 0)) {
+					// Outer perimeter multiples of 45 deg are already in base edgePoints
+					if (!hasHollow) {
+						continue;
+					}
+				}
+				double ang = i * (2.0 * Math.PI / nAng);
+				float cosA = (float) Math.cos(ang);
+				float sinA = (float) Math.sin(ang);
+				if (hasCut && !isInCutoutUV(0.5f * cosA, 0.5f * sinA)) {
+					continue;
+				}
+				for (int rIdx = 0; rIdx < radii.length; rIdx++) {
+					if (zIdx < 2 && rIdx == 0 && (i % 4 == 0)) {
+						continue;
+					}
+					if (zIdx == 2 && rIdx == 1) {
+						continue;
+					}
+					float r = radii[rIdx];
+					WWVector p = new WWVector(r * cosA * size.x, r * sinA * size.y, z);
+					applyEdgePointModifiers(p);
+					pts.add(p);
+				}
+			}
+		}
+		if (hasCut) {
+			double phiStart = 2.0 * Math.PI * cutoutStart + 1e-4;
+			double phiEnd = 2.0 * Math.PI * cutoutEnd - 1e-4;
+			double[] phis = { phiStart, phiEnd };
+			for (double phi : phis) {
+				float uDir = -(float) Math.sin(phi);
+				float vDir = (float) Math.cos(phi);
+				for (float z : new float[] { -sz2, sz2 }) {
+					for (float r : radii) {
+						WWVector p = new WWVector(r * uDir * size.x, r * vDir * size.y, z);
+						applyEdgePointModifiers(p);
+						pts.add(p);
+					}
+				}
+			}
+		}
+		return pts.isEmpty() ? null : pts.toArray(new WWVector[0]);
 	}
 
 	/**

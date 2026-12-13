@@ -80,6 +80,21 @@ public class WWSculpty extends WWSimpleShape {
 	}
 
 	@Override
+	protected boolean isLocalEdgePointActive(WWVector localPoint) {
+		return WWBox.isBoxEdgePointActive(this, localPoint);
+	}
+
+	@Override
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		return WWBox.getBoxSupportPoint(this, localDir, out);
+	}
+
+	@Override
+	protected WWVector[] createExtraOverlapPoints() {
+		return WWBox.createBoxExtraOverlapPoints(this);
+	}
+
+	@Override
 	public void getPenetration(WWVector point, WWVector position, WWQuaternion rotation, long worldTime, WWVector tempPoint, WWVector penetration) {
 		WWBox.getBoxPenetration(this, point, position, rotation, worldTime, tempPoint, penetration, noXPenetration, noYPenetration, noZPenetration);
 	}

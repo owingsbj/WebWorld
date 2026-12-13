@@ -1245,6 +1245,8 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	}
 
 	private transient WWVector[] lastTransformedEdgePoints;
+	private transient WWVector[] lastTransformedExtraOverlapPoints;
+	private transient WWVector[] lastExtraOverlapSource;
 	private transient WWVector lastOverlapPosition;
 	private transient WWQuaternion lastOverlapRotation;
 
@@ -1255,13 +1257,18 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 
 		// First, transform the edge points by current rotation and position. These points are cached just in case
 		// they are needed on the next overlap
+		WWVector[] constEdgePoints = getEdgePoints();
+		WWVector[] constExtraPoints = getExtraOverlapPoints();
 		WWVector[] transformedEdgePoints;
+		WWVector[] transformedExtraPoints = null;
 		int edgePointsLength;
-		if (parentId == 0 && lastTransformedEdgePoints != null && lastOverlapPosition != null && lastOverlapRotation != null && (fixed || (lastOverlapPosition.equals(position) && lastOverlapRotation.equals(rotation)))) {
+		int extraPointsLength = (constExtraPoints != null) ? constExtraPoints.length : 0;
+		boolean cacheHit = (parentId == 0 && lastTransformedEdgePoints != null && lastOverlapPosition != null && lastOverlapRotation != null
+				&& (fixed || (lastOverlapPosition.equals(position) && lastOverlapRotation.equals(rotation))));
+		if (cacheHit) {
 			transformedEdgePoints = lastTransformedEdgePoints;
 			edgePointsLength = transformedEdgePoints.length;
 		} else {
-			WWVector[] constEdgePoints = getEdgePoints();
 			edgePointsLength = constEdgePoints.length;
 			transformedEdgePoints = lastTransformedEdgePoints;
 			if (transformedEdgePoints == null || transformedEdgePoints.length < edgePointsLength) {
@@ -1290,20 +1297,91 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 			}
 		}
 
+		if (extraPointsLength > 0) {
+			if (cacheHit && lastTransformedExtraOverlapPoints != null && lastExtraOverlapSource == constExtraPoints) {
+				transformedExtraPoints = lastTransformedExtraOverlapPoints;
+			} else {
+				transformedExtraPoints = lastTransformedExtraOverlapPoints;
+				if (transformedExtraPoints == null || transformedExtraPoints.length < extraPointsLength) {
+					transformedExtraPoints = new WWVector[extraPointsLength];
+				}
+				for (int i = 0; i < extraPointsLength; i++) {
+					WWVector pt = transformedExtraPoints[i];
+					if (pt == null) {
+						pt = constExtraPoints[i].clone();
+					} else {
+						constExtraPoints[i].copyInto(pt);
+					}
+					transform(pt, position, rotation, rotationPoint);
+					transformedExtraPoints[i] = pt;
+				}
+				lastTransformedExtraOverlapPoints = transformedExtraPoints;
+				lastExtraOverlapSource = constExtraPoints;
+			}
+		} else {
+			lastExtraOverlapSource = null;
+		}
+
+		WWVector dynDir = new WWVector();
+		WWVector dynPoint = new WWVector();
 		overlapVector.zero();
-		for (int i = 0; i <= edgePointsLength; i++) {
+		int totalIterations = edgePointsLength + 2 + (transformedExtraPoints != null ? extraPointsLength : 0);
+		for (int i = 0; i < totalIterations; i++) {
 			WWVector edgePoint;
 			if (i < edgePointsLength) {
+				if (i < constEdgePoints.length && !isLocalEdgePointActive(constEdgePoints[i])) {
+					continue;
+				}
 				edgePoint = transformedEdgePoints[i];
+			} else if (i == edgePointsLength) {
+				// Dynamic point on the surface pointing towards the other object's center
+				dynDir.set(objectPosition).subtract(position);
+				if (dynDir.isZero()) {
+					continue;
+				}
+				WWObject.antiRotate(dynDir, rotation);
+				if (!getSupportPoint(dynDir, dynPoint)) {
+					continue;
+				}
+				transform(dynPoint, position, rotation, rotationPoint);
+				edgePoint = dynPoint;
+			} else if (i == edgePointsLength + 1) {
+				// Dynamic point on the surface pointing towards the nearest point on the other object's bounds
+				// (important when object is large and this object is near a face/edge away from objectPosition)
+				if (object.size.x <= 0.0f || object.size.y <= 0.0f || object.size.z <= 0.0f) {
+					continue;
+				}
+				dynDir.set(position).subtract(objectPosition);
+				WWObject.antiRotate(dynDir, objectRotation);
+				float halfScaleXY = (object instanceof WWTorus) ? 0.5625f : 0.5f;
+				float hx = halfScaleXY * object.size.x;
+				float hy = halfScaleXY * object.size.y;
+				float hz = 0.5f * object.size.z;
+				if (object instanceof WWSimpleShape) {
+					WWSimpleShape s2 = (WWSimpleShape) object;
+					if (s2.hasTaperOrShear()) {
+						float maxMod = 1.0f + Math.max(Math.abs(s2.taperX), Math.abs(s2.taperY))
+								+ Math.max(Math.abs(s2.shearX), Math.abs(s2.shearY)) * 2.0f;
+						hx *= maxMod;
+						hy *= maxMod;
+					}
+				}
+				dynDir.x = Math.max(-hx, Math.min(hx, dynDir.x));
+				dynDir.y = Math.max(-hy, Math.min(hy, dynDir.y));
+				dynDir.z = Math.max(-hz, Math.min(hz, dynDir.z));
+				WWObject.rotate(dynDir, objectRotation);
+				dynDir.add(objectPosition).subtract(position);
+				if (dynDir.length() < 1e-6f) {
+					continue;
+				}
+				WWObject.antiRotate(dynDir, rotation);
+				if (!getSupportPoint(dynDir, dynPoint)) {
+					continue;
+				}
+				transform(dynPoint, position, rotation, rotationPoint);
+				edgePoint = dynPoint;
 			} else {
-				// Dynamic point on the surface pointing towards the other object
-				WWVector dir = new WWVector(objectPosition).subtract(position);
-				if (dir.isZero()) continue;
-				WWObject.antiRotate(dir, rotation);
-				dir.normalize();
-				edgePoint = new WWVector(dir.x * size.x / 2.0f, dir.y * size.y / 2.0f, dir.z * size.z / 2.0f);
-				applyEdgePointModifiers(edgePoint);
-				transform(edgePoint, position, rotation, rotationPoint);
+				edgePoint = transformedExtraPoints[i - (edgePointsLength + 2)];
 			}
 
 			// first test point with extents to avoid a costlier penetration calculation
@@ -1313,11 +1391,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				object.getPenetration(edgePoint, objectPosition, objectRotation, worldTime, tempPoint, tempPoint2);
 				if (tempPoint2.isLongerThan(overlapVector)) {
 					tempPoint2.copyInto(overlapVector);
-					if (i < edgePointsLength) {
-						transformedEdgePoints[i].copyInto(overlapPoint);
-					} else {
-						edgePoint.copyInto(overlapPoint);
-					}
+					edgePoint.copyInto(overlapPoint);
 				}
 			}
 		}
@@ -1339,6 +1413,14 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 			edgePoints = createBaseEdgePoints();
 		}
 		return edgePoints;
+	}
+
+	/**
+	 * Returns optional extra local-space surface points (used for hollow/cutout/torus shapes to catch
+	 * thin-wall and off-axis crescent overlaps without changing {@link #getEdgePoints()}).
+	 */
+	protected WWVector[] getExtraOverlapPoints() {
+		return null;
 	}
 
 	/**
@@ -1365,9 +1447,38 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	protected void applyEdgePointModifiers(WWVector point) {
 	}
 
+	/**
+	 * Returns true if the given local-space edge point lies on the active solid geometry
+	 * (used to exclude interior hole or cutout points on hollowed/cutout shapes).
+	 */
+	protected boolean isLocalEdgePointActive(WWVector localPoint) {
+		return true;
+	}
+
+	/**
+	 * Computes a point on or inside the solid surface of this object in local coordinates that is
+	 * furthest along {@code localDir}. Returns true if a valid solid support point was written to {@code out}.
+	 */
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || localDir.isZero()) {
+			out.zero();
+			return false;
+		}
+		float len = localDir.length();
+		out.set(
+				(localDir.x / len) * size.x * 0.5f,
+				(localDir.y / len) * size.y * 0.5f,
+				(localDir.z / len) * size.z * 0.5f
+		);
+		applyEdgePointModifiers(out);
+		return true;
+	}
+
 	protected final void invalidateEdgePoints() {
 		edgePoints = null;
 		lastTransformedEdgePoints = null;
+		lastTransformedExtraOverlapPoints = null;
+		lastExtraOverlapSource = null;
 		lastOverlapPosition = null;
 		lastOverlapRotation = null;
 	}

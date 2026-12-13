@@ -46,6 +46,240 @@ public class WWBox extends WWSimpleShape {
 	}
 
 	@Override
+	protected boolean isLocalEdgePointActive(WWVector localPoint) {
+		return isBoxEdgePointActive(this, localPoint);
+	}
+
+	@Override
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		return getBoxSupportPoint(this, localDir, out);
+	}
+
+	@Override
+	protected WWVector[] createExtraOverlapPoints() {
+		return createBoxExtraOverlapPoints(this);
+	}
+
+	static WWVector[] createBoxExtraOverlapPoints(WWSimpleShape shape) {
+		if ((shape.hollow <= 0.0f && !shape.hasCutout()) || shape.hollow >= 1.0f || shape.cutoutEnd <= shape.cutoutStart
+				|| shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f) {
+			return null;
+		}
+		java.util.ArrayList<WWVector> pts = new java.util.ArrayList<WWVector>();
+		float sx2 = 0.5f * shape.size.x;
+		float sy2 = 0.5f * shape.size.y;
+		float sz2 = 0.5f * shape.size.z;
+		if (shape.hollow > 0.0f) {
+			float hx2 = 0.5f * shape.hollow * shape.size.x;
+			float hy2 = 0.5f * shape.hollow * shape.size.y;
+			float mx2 = 0.25f * (1.0f + shape.hollow) * shape.size.x;
+			float my2 = 0.25f * (1.0f + shape.hollow) * shape.size.y;
+			WWVector[] candidates = {
+					// 8 inner bore corners
+					new WWVector(hx2, hy2, sz2), new WWVector(-hx2, hy2, sz2), new WWVector(hx2, -hy2, sz2), new WWVector(-hx2, -hy2, sz2),
+					new WWVector(hx2, hy2, -sz2), new WWVector(-hx2, hy2, -sz2), new WWVector(hx2, -hy2, -sz2), new WWVector(-hx2, -hy2, -sz2),
+					// 12 inner bore edge midpoints
+					new WWVector(hx2, hy2, 0), new WWVector(-hx2, hy2, 0), new WWVector(hx2, -hy2, 0), new WWVector(-hx2, -hy2, 0),
+					new WWVector(hx2, 0, sz2), new WWVector(-hx2, 0, sz2), new WWVector(hx2, 0, -sz2), new WWVector(-hx2, 0, -sz2),
+					new WWVector(0, hy2, sz2), new WWVector(0, -hy2, sz2), new WWVector(0, hy2, -sz2), new WWVector(0, -hy2, -sz2),
+					// 4 inner wall centers and 8 mid-wall cap centers
+					new WWVector(hx2, 0, 0), new WWVector(-hx2, 0, 0), new WWVector(0, hy2, 0), new WWVector(0, -hy2, 0),
+					new WWVector(mx2, 0, sz2), new WWVector(-mx2, 0, sz2), new WWVector(0, my2, sz2), new WWVector(0, -my2, sz2),
+					new WWVector(mx2, 0, -sz2), new WWVector(-mx2, 0, -sz2), new WWVector(0, my2, -sz2), new WWVector(0, -my2, -sz2)
+			};
+			for (WWVector p : candidates) {
+				shape.applyEdgePointModifiers(p);
+				if (isBoxEdgePointActive(shape, p)) {
+					pts.add(p);
+				}
+			}
+		}
+		if (shape.hasCutout()) {
+			double phiStart = 2.0 * Math.PI * shape.cutoutStart + 1e-4;
+			double phiEnd = 2.0 * Math.PI * shape.cutoutEnd - 1e-4;
+			double[] phis = { phiStart, phiEnd };
+			for (double phi : phis) {
+				float su = -(float) Math.sin(phi);
+				float sv = (float) Math.cos(phi);
+				float m = Math.max(Math.abs(su), Math.abs(sv));
+				if (m > 1e-6f) {
+					float uOut = 0.5f * su / m;
+					float vOut = 0.5f * sv / m;
+					for (float z : new float[] { -sz2, sz2 }) {
+						WWVector pOut = new WWVector(uOut * shape.size.x, vOut * shape.size.y, z);
+						shape.applyEdgePointModifiers(pOut);
+						pts.add(pOut);
+						if (shape.hollow > 0.0f) {
+							WWVector pIn = new WWVector(shape.hollow * uOut * shape.size.x, shape.hollow * vOut * shape.size.y, z);
+							shape.applyEdgePointModifiers(pIn);
+							pts.add(pIn);
+						}
+					}
+				}
+			}
+			// Include outer mid-cap wall points at sx2/sy2 if not already in pts
+			WWVector[] midCaps = {
+					new WWVector(sx2, 0, sz2), new WWVector(-sx2, 0, sz2), new WWVector(0, sy2, sz2), new WWVector(0, -sy2, sz2),
+					new WWVector(sx2, 0, -sz2), new WWVector(-sx2, 0, -sz2), new WWVector(0, sy2, -sz2), new WWVector(0, -sy2, -sz2)
+			};
+			for (WWVector p : midCaps) {
+				shape.applyEdgePointModifiers(p);
+				if (isBoxEdgePointActive(shape, p)) {
+					pts.add(p);
+				}
+			}
+		}
+		return pts.isEmpty() ? null : pts.toArray(new WWVector[0]);
+	}
+
+	static boolean isBoxEdgePointActive(WWSimpleShape shape, WWVector localPoint) {
+		if (shape.hollow <= 0.0f && !shape.hasCutout()) {
+			return true;
+		}
+		if (shape.hollow >= 1.0f || shape.cutoutEnd <= shape.cutoutStart
+				|| shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f) {
+			return false;
+		}
+		float w = localPoint.z / shape.size.z;
+		float t = w + 0.5f;
+		float fx = 1.0f - shape.taperX * t;
+		float fy = 1.0f - shape.taperY * t;
+		if (Math.abs(fx) < 1e-6f || Math.abs(fy) < 1e-6f) {
+			return shape.hollow <= 0.0f;
+		}
+		float u = (localPoint.x / shape.size.x - shape.shearX * t) / fx;
+		float v = (localPoint.y / shape.size.y - shape.shearY * t) / fy;
+		if (shape.hollow > 0.0f && Math.abs(u) < 0.5f * shape.hollow - 1e-5f && Math.abs(v) < 0.5f * shape.hollow - 1e-5f) {
+			return false;
+		}
+		if (shape.hasCutout() && !shape.isInCutoutUV(u, v)) {
+			return false;
+		}
+		return true;
+	}
+
+	static boolean getBoxSupportPoint(WWSimpleShape shape, WWVector localDir, WWVector out) {
+		if (shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f
+				|| localDir.isZero() || shape.hollow >= 1.0f || shape.cutoutEnd <= shape.cutoutStart) {
+			out.zero();
+			return false;
+		}
+		if (!shape.hasTaperOrShear() && !shape.hasCutout() && shape.twist == 0.0f) {
+			float x = (localDir.x > 1e-6f) ? 0.5f * shape.size.x : (localDir.x < -1e-6f ? -0.5f * shape.size.x : 0.0f);
+			float y = (localDir.y > 1e-6f) ? 0.5f * shape.size.y : (localDir.y < -1e-6f ? -0.5f * shape.size.y : 0.0f);
+			float z = (localDir.z > 1e-6f) ? 0.5f * shape.size.z : (localDir.z < -1e-6f ? -0.5f * shape.size.z : 0.0f);
+			if (shape.hollow > 0.0f && x == 0.0f && y == 0.0f) {
+				x = 0.25f * (1.0f + shape.hollow) * shape.size.x;
+			}
+			out.set(x, y, z);
+			return true;
+		}
+
+		int nSlices = (shape.twist != 0.0f) ? 9 : 2;
+		boolean hasCut = shape.hasCutout();
+		boolean hasHollow = shape.hollow > 0.0f;
+		float bestDot = -Float.MAX_VALUE;
+		float bestX = 0.0f, bestY = 0.0f, bestZ = 0.0f;
+		boolean found = false;
+
+		float[] candU = new float[13];
+		float[] candV = new float[13];
+
+		for (int s = 0; s < nSlices; s++) {
+			float t = (nSlices == 2) ? (float) s : ((float) s / (nSlices - 1));
+			float z = (t - 0.5f) * shape.size.z;
+			float fx = 1.0f - shape.taperX * t;
+			float fy = 1.0f - shape.taperY * t;
+			float shx = shape.shearX * t * shape.size.x;
+			float shy = shape.shearY * t * shape.size.y;
+			boolean hasTw = shape.twist != 0.0f;
+			float twAngle = hasTw ? (shape.twist * t * (float) (2.0 * Math.PI)) : 0.0f;
+			float cTw = hasTw ? (float) Math.cos(twAngle) : 1.0f;
+			float sTw = hasTw ? (float) Math.sin(twAngle) : 0.0f;
+
+			int nCand = 0;
+			if (!hasCut) {
+				float u = (localDir.x * fx > 1e-6f) ? 0.5f : (localDir.x * fx < -1e-6f ? -0.5f : 0.0f);
+				float v = (localDir.y * fy > 1e-6f) ? 0.5f : (localDir.y * fy < -1e-6f ? -0.5f : 0.0f);
+				if (hasHollow && u == 0.0f && v == 0.0f) {
+					u = 0.25f * (1.0f + shape.hollow);
+				}
+				candU[nCand] = u;
+				candV[nCand++] = v;
+				if (hasTw) {
+					candU[nCand] = 0.5f; candV[nCand++] = 0.5f;
+					candU[nCand] = -0.5f; candV[nCand++] = 0.5f;
+					candU[nCand] = 0.5f; candV[nCand++] = -0.5f;
+					candU[nCand] = -0.5f; candV[nCand++] = -0.5f;
+				}
+			} else {
+				float[][] corners = {{0.5f, 0.5f}, {-0.5f, 0.5f}, {0.5f, -0.5f}, {-0.5f, -0.5f}};
+				for (float[] c : corners) {
+					if (shape.isInCutoutUV(c[0], c[1])) {
+						candU[nCand] = c[0];
+						candV[nCand++] = c[1];
+					}
+				}
+				double phiStart = 2.0 * Math.PI * shape.cutoutStart + 1e-4;
+				double phiEnd = 2.0 * Math.PI * shape.cutoutEnd - 1e-4;
+				double[] phis = {phiStart, phiEnd};
+				for (double phi : phis) {
+					float su = -(float) Math.sin(phi);
+					float sv = (float) Math.cos(phi);
+					float m = Math.max(Math.abs(su), Math.abs(sv));
+					if (m > 1e-6f) {
+						candU[nCand] = 0.5f * su / m;
+						candV[nCand++] = 0.5f * sv / m;
+						if (hasHollow) {
+							candU[nCand] = 0.5f * shape.hollow * su / m;
+							candV[nCand++] = 0.5f * shape.hollow * sv / m;
+						}
+					}
+				}
+				if (!hasHollow) {
+					candU[nCand] = 0.0f;
+					candV[nCand++] = 0.0f;
+				} else {
+					for (float[] c : corners) {
+						float iu = shape.hollow * c[0];
+						float iv = shape.hollow * c[1];
+						if (shape.isInCutoutUV(iu, iv)) {
+							candU[nCand] = iu;
+							candV[nCand++] = iv;
+						}
+					}
+				}
+			}
+
+			for (int k = 0; k < nCand; k++) {
+				float x = shape.size.x * fx * candU[k] + shx;
+				float y = shape.size.y * fy * candV[k] + shy;
+				if (hasTw) {
+					float rx = cTw * x + sTw * y;
+					float ry = cTw * y - sTw * x;
+					x = rx;
+					y = ry;
+				}
+				float dot = x * localDir.x + y * localDir.y + z * localDir.z;
+				if (!found || dot > bestDot) {
+					bestDot = dot;
+					bestX = x;
+					bestY = y;
+					bestZ = z;
+					found = true;
+				}
+			}
+		}
+
+		if (found) {
+			out.set(bestX, bestY, bestZ);
+			return true;
+		}
+		out.zero();
+		return false;
+	}
+
+	@Override
 	public void getPenetration(WWVector point, WWVector position, WWQuaternion rotation, long worldTime, WWVector tempPoint, WWVector penetration) {
 		getBoxPenetration(this, point, position, rotation, worldTime, tempPoint, penetration, noXPenetration, noYPenetration, noZPenetration);
 	}

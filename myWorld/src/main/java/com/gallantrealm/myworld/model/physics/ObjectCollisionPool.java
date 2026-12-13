@@ -28,6 +28,8 @@ public class ObjectCollisionPool {
 			} else {
 				collision.overlapVector.set(overlapVector);
 			}
+			collision.localOverlapPoint.zero();
+			collision.hasLocalOverlapPoint = false;
 			collision.sliding = false;
 			collision.stillSliding = false;
 			collision.firstSlidingStreamId = 0;

@@ -1,11 +1,13 @@
 package com.gallantrealm.myworld.model.physics;
 
+import com.gallantrealm.myworld.FastMath;
 import com.gallantrealm.myworld.model.WWBehavior;
 import com.gallantrealm.myworld.model.WWBox;
 import com.gallantrealm.myworld.model.WWCylinder;
 import com.gallantrealm.myworld.model.WWObject;
 import com.gallantrealm.myworld.model.WWQuaternion;
 import com.gallantrealm.myworld.model.WWSphere;
+import com.gallantrealm.myworld.model.WWTorus;
 import com.gallantrealm.myworld.model.WWVector;
 import com.gallantrealm.myworld.model.WWWorld;
 
@@ -2105,6 +2107,372 @@ public class NeonPhysicsThreadTest {
                 3.0f, s1.getVelocity().x, 0.2f);
         Assert.assertEquals("Two-body elastic vs partial-absorber v2' should match e=0.4 (7.0 m/s)",
                 7.0f, s2.getVelocity().x, 0.2f);
+    }
+
+    @Test
+    public void testUprightTorusRollsSmoothlyOnFlatFloorAndSlope() {
+        // Part A: Upright torus rolling smoothly across a large flat floor without edge faceting/jitter
+        WWWorld flatWorld = new WWWorld();
+        WWBox floor = new WWBox(40.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        flatWorld.addObject(floor);
+
+        float rOuter = 1.125f;
+        WWTorus tire = new WWTorus(2.0f, 2.0f, 0.5f);
+        tire.setPosition(-8.0f, 0.0f, rOuter);
+        tire.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f)); // torus XY plane in world XZ
+        tire.solid = true;
+        tire.physical = true;
+        tire.density = 1.0f;
+        tire.friction = 0.8f;
+        float v0 = 4.0f;
+        tire.setVelocity(new WWVector(v0, 0.0f, 0.0f));
+        tire.setAngularVelocity(new WWVector(0.0f, (v0 / rOuter) * FastMath.TODEGREES, 0.0f));
+        flatWorld.addObject(tire);
+
+        NeonPhysicsThread flatThread = new NeonPhysicsThread(flatWorld, 20);
+        for (int i = 0; i < 60; i++) {
+            flatThread.updateDynamicProperties(20);
+            flatThread.performIteration(20);
+            Assert.assertEquals("Rolling torus should stay at smooth radius height at step " + i,
+                    rOuter, tire.getPosition().z, 0.015f);
+        }
+        Assert.assertTrue("Rolling torus should roll smoothly forward with minimal speed loss",
+                tire.getVelocity().x > 3.8f && tire.getPosition().x > -3.5f);
+
+        // Part B: Hollow upright torus rolling down a 20-degree incline matches rigid-body rolling acceleration
+        WWWorld slopeWorld = new WWWorld();
+        float slopeDeg = 20.0f;
+        float sin20 = (float) Math.sin(Math.toRadians(slopeDeg));
+        float cos20 = (float) Math.cos(Math.toRadians(slopeDeg));
+        WWBox ramp = new WWBox(40.0f, 10.0f, 2.0f);
+        ramp.setPosition(0.0f, 0.0f, 0.0f);
+        ramp.setRotation(new WWQuaternion(0.0f, slopeDeg, 0.0f));
+        ramp.solid = true;
+        ramp.physical = false;
+        ramp.friction = 0.8f;
+        slopeWorld.addObject(ramp);
+
+        WWTorus hollowTire = new WWTorus(2.0f, 2.0f, 0.5f);
+        hollowTire.setHollow(0.85f);
+        float offset = 1.0f + rOuter;
+        hollowTire.setPosition(offset * sin20, 0.0f, offset * cos20);
+        hollowTire.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+        hollowTire.solid = true;
+        hollowTire.physical = true;
+        hollowTire.density = 1.0f;
+        hollowTire.friction = 0.8f;
+        slopeWorld.addObject(hollowTire);
+
+        WWVector unitMoi = new WWVector();
+        hollowTire.getUnitMomentOfInertia(unitMoi);
+        float expectedAccel = slopeWorld.getGravity() * sin20 / (1.0f + unitMoi.z / (rOuter * rOuter));
+
+        NeonPhysicsThread slopeThread = new NeonPhysicsThread(slopeWorld, 20);
+        for (int i = 0; i < 50; i++) { // 1.0s
+            slopeThread.updateDynamicProperties(20);
+            slopeThread.performIteration(20);
+        }
+        float vAlongSlope = hollowTire.getVelocity().x * cos20 - hollowTire.getVelocity().z * sin20;
+        Assert.assertEquals("Hollow torus rolling acceleration down 20-deg slope should match theoretical I_z",
+                expectedAccel, vAlongSlope, 0.35f);
+    }
+
+    @Test
+    public void testLeaningHollowTorusMaintainsSmoothContact() {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(40.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.6f;
+        world.addObject(floor);
+
+        // Torus leaned 20 degrees from vertical, rotated 22.5 degrees around its axis (between discrete edge points)
+        WWTorus torus = new WWTorus(2.0f, 2.0f, 0.5f);
+        torus.setHollow(0.8f);
+        WWQuaternion tilt = new WWQuaternion(70.0f, 0.0f, 0.0f);
+        WWQuaternion spin = new WWQuaternion(22.5f, 0.0f, 0.0f, 1.0f);
+        tilt.rotate(spin);
+        WWVector supLocal = new WWVector();
+        WWVector worldDown = new WWVector(0.0f, 0.0f, -1.0f);
+        WWVector localDown = new WWVector(worldDown);
+        tilt.antirotateVector(localDown);
+        torus.getSupportPoint(localDown, supLocal);
+        tilt.rotateVector(supLocal);
+        float expectedCenterZ = -supLocal.z;
+
+        torus.setPosition(0.0f, 0.0f, expectedCenterZ);
+        torus.setRotation(tilt);
+        torus.solid = true;
+        torus.physical = true;
+        torus.density = 1.0f;
+        torus.friction = 0.6f;
+        torus.setVelocity(new WWVector(4.0f, 0.0f, 0.0f));
+        torus.setAngularVelocity(new WWVector(0.0f, 200.0f, 0.0f));
+        world.addObject(torus);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 15; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+            Assert.assertTrue("Leaning hollow torus should not sink through floor at step " + i + ": z=" + torus.getPosition().z,
+                    torus.getPosition().z > expectedCenterZ - 0.1f);
+        }
+        Assert.assertTrue("Leaning hollow torus should advance forward", torus.getPosition().x > 0.5f);
+    }
+
+    @Test
+    public void testFlatLyingTorusSettlesCleanlyAndTipsOffCliff() {
+        // Part A: Flat-lying hollow torus dropped with slight tilt settles flat and stays flush
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        WWTorus ring = new WWTorus(2.0f, 2.0f, 0.5f);
+        ring.setHollow(0.6f);
+        ring.setPosition(0.0f, 0.0f, 0.30f);
+        ring.setRotation(new WWQuaternion(0.0f, 3.0f, 0.0f));
+        ring.solid = true;
+        ring.physical = true;
+        ring.density = 1.0f;
+        ring.friction = 0.8f;
+        world.addObject(ring);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 80; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector ringUp = new WWVector(0.0f, 0.0f, 1.0f);
+        ring.getRotation().rotateVector(ringUp);
+        Assert.assertTrue("Flat-lying torus should settle level: up=" + ringUp, ringUp.z > 0.995f);
+        Assert.assertEquals("Flat-lying torus should rest at z=0.25", 0.25f, ring.getPosition().z, 0.02f);
+        Assert.assertTrue("Flat-lying torus should have near-zero vertical velocity", Math.abs(ring.getVelocity().z) < 0.05f);
+
+        // Part B: Flat-lying torus overhanging cliff tips off when COM is over empty air
+        WWWorld cliffWorld = new WWWorld();
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f, 0.0f, -1.0f);
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        cliffWorld.addObject(cliff);
+
+        WWTorus overhangRing = new WWTorus(4.0f, 4.0f, 0.5f);
+        overhangRing.setPosition(1.0f, 0.0f, 0.24f); // left rim at x = -1.25..0 on cliff, COM at x=+1 over air
+        overhangRing.solid = true;
+        overhangRing.physical = true;
+        overhangRing.density = 1.0f;
+        overhangRing.friction = 0.8f;
+        cliffWorld.addObject(overhangRing);
+
+        NeonPhysicsThread cliffThread = new NeonPhysicsThread(cliffWorld, 20);
+        for (int i = 0; i < 60; i++) {
+            cliffThread.updateDynamicProperties(20);
+            cliffThread.performIteration(20);
+        }
+
+        WWVector ovUp = new WWVector(0.0f, 0.0f, 1.0f);
+        overhangRing.getRotation().rotateVector(ovUp);
+        Assert.assertTrue("Overhanging flat torus should tip off cliff: up.x=" + ovUp.x + ", z=" + overhangRing.getPosition().z,
+                ovUp.x > 0.3f && overhangRing.getPosition().z < 0.0f);
+    }
+
+    @Test
+    public void testHollowPipeAndHollowBoxSettleCleanlyAndMaintainRestingContact() {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        WWCylinder pipe = new WWCylinder(2.0f, 2.0f, 2.0f);
+        pipe.setHollow(0.85f);
+        pipe.setPosition(-3.0f, 0.0f, 1.06f);
+        pipe.setRotation(new WWQuaternion(0.0f, 3.0f, 0.0f));
+        pipe.solid = true;
+        pipe.physical = true;
+        pipe.density = 1.0f;
+        pipe.friction = 0.8f;
+        world.addObject(pipe);
+
+        WWBox hollowBox = new WWBox(2.0f, 2.0f, 2.0f);
+        hollowBox.setHollow(0.85f);
+        hollowBox.setPosition(3.0f, 0.0f, 1.06f);
+        hollowBox.setRotation(new WWQuaternion(3.0f, 0.0f, 0.0f));
+        hollowBox.solid = true;
+        hollowBox.physical = true;
+        hollowBox.density = 1.0f;
+        hollowBox.friction = 0.8f;
+        world.addObject(hollowBox);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector pipeUp = new WWVector(0, 0, 1);
+        pipe.getRotation().rotateVector(pipeUp);
+        Assert.assertTrue("Hollow pipe should settle upright: up=" + pipeUp, pipeUp.z > 0.995f);
+        Assert.assertEquals("Hollow pipe should rest at z=1.0", 1.0f, pipe.getPosition().z, 0.02f);
+        Assert.assertTrue("Hollow pipe should not bounce at rest", Math.abs(pipe.getVelocity().z) < 0.05f);
+
+        WWVector boxUp = new WWVector(0, 0, 1);
+        hollowBox.getRotation().rotateVector(boxUp);
+        Assert.assertTrue("Hollow box should settle upright: up=" + boxUp, boxUp.z > 0.995f);
+        Assert.assertEquals("Hollow box should rest at z=1.0", 1.0f, hollowBox.getPosition().z, 0.02f);
+        Assert.assertTrue("Hollow box should not bounce at rest", Math.abs(hollowBox.getVelocity().z) < 0.05f);
+    }
+
+    @Test
+    public void testHollowPipeCliffOverhangAndPostInsideBoreAndPipeOnPipe() {
+        // Part A: Hollow pipe overhanging cliff tips off
+        WWWorld cliffWorld = new WWWorld();
+        WWBox cliff = new WWBox(10.0f, 10.0f, 2.0f);
+        cliff.setPosition(-5.0f, 0.0f, -1.0f);
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.friction = 0.8f;
+        cliffWorld.addObject(cliff);
+
+        WWCylinder overPipe = new WWCylinder(2.0f, 2.0f, 2.0f);
+        overPipe.setHollow(0.85f);
+        overPipe.setPosition(0.5f, 0.0f, 0.99f);
+        overPipe.solid = true;
+        overPipe.physical = true;
+        overPipe.density = 1.0f;
+        overPipe.friction = 0.8f;
+        cliffWorld.addObject(overPipe);
+
+        NeonPhysicsThread cliffThread = new NeonPhysicsThread(cliffWorld, 20);
+        for (int i = 0; i < 60; i++) {
+            cliffThread.updateDynamicProperties(20);
+            cliffThread.performIteration(20);
+        }
+        WWVector overUp = new WWVector(0, 0, 1);
+        overPipe.getRotation().rotateVector(overUp);
+        Assert.assertTrue("Overhanging hollow pipe should tip off cliff: up.x=" + overUp.x + ", z=" + overPipe.getPosition().z,
+                overUp.x > 0.3f && overPipe.getPosition().z < 0.0f);
+
+        // Part B: Narrow post inside hollow pipe bore must NOT trigger false collision
+        WWWorld postWorld = new WWWorld();
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        postWorld.addObject(floor);
+
+        WWCylinder post = new WWCylinder(0.4f, 0.4f, 2.0f);
+        post.setPosition(0.0f, 0.0f, 1.0f);
+        post.solid = true;
+        post.physical = false;
+        post.friction = 0.8f;
+        postWorld.addObject(post);
+
+        WWCylinder borePipe = new WWCylinder(2.0f, 2.0f, 2.0f);
+        borePipe.setHollow(0.85f);
+        borePipe.setPosition(0.0f, 0.0f, 1.0f);
+        borePipe.solid = true;
+        borePipe.physical = true;
+        borePipe.density = 1.0f;
+        borePipe.friction = 0.8f;
+        postWorld.addObject(borePipe);
+
+        NeonPhysicsThread postThread = new NeonPhysicsThread(postWorld, 20);
+        for (int i = 0; i < 50; i++) {
+            postThread.updateDynamicProperties(20);
+            postThread.performIteration(20);
+        }
+        Assert.assertEquals("Pipe around thin post should stay at z=1.0", 1.0f, borePipe.getPosition().z, 0.01f);
+        Assert.assertEquals("Pipe around thin post should not be pushed sideways X", 0.0f, borePipe.getPosition().x, 0.01f);
+        Assert.assertEquals("Pipe around thin post should not be pushed sideways Y", 0.0f, borePipe.getPosition().y, 0.01f);
+
+        // Part C: Pipe-on-pipe centered balances, off-center tips
+        WWWorld stackWorld = new WWWorld();
+        WWCylinder basePipe = new WWCylinder(2.0f, 2.0f, 2.0f);
+        basePipe.setHollow(0.8f);
+        basePipe.setPosition(0.0f, 0.0f, 1.0f);
+        basePipe.solid = true;
+        basePipe.physical = false;
+        basePipe.friction = 0.8f;
+        stackWorld.addObject(basePipe);
+
+        WWCylinder topPipe = new WWCylinder(2.0f, 2.0f, 2.0f);
+        topPipe.setHollow(0.8f);
+        topPipe.setPosition(0.0f, 0.0f, 3.0f);
+        topPipe.solid = true;
+        topPipe.physical = true;
+        topPipe.density = 1.0f;
+        topPipe.friction = 0.8f;
+        stackWorld.addObject(topPipe);
+
+        NeonPhysicsThread stackThread = new NeonPhysicsThread(stackWorld, 20);
+        for (int i = 0; i < 50; i++) {
+            stackThread.updateDynamicProperties(20);
+            stackThread.performIteration(20);
+        }
+        Assert.assertEquals("Centered pipe on pipe should balance at z=3.0", 3.0f, topPipe.getPosition().z, 0.02f);
+
+        // Now shift off-center so COM is strictly beyond the two-pipe crescent intersection (x_max = 0.625 < 0.8)
+        topPipe.setPosition(0.8f, 0.0f, 2.99f);
+        topPipe.setVelocity(new WWVector());
+        topPipe.setAngularVelocity(new WWVector());
+        for (int i = 0; i < 60; i++) {
+            stackThread.updateDynamicProperties(20);
+            stackThread.performIteration(20);
+        }
+        WWVector topUp = new WWVector(0, 0, 1);
+        topPipe.getRotation().rotateVector(topUp);
+        Assert.assertTrue("Off-center pipe on pipe should tip: up.x=" + topUp.x + ", z=" + topPipe.getPosition().z,
+                topUp.x > 0.25f && topPipe.getPosition().z < 2.8f);
+    }
+
+    @Test
+    public void testInvertedHollowBowlSettlesOnRim() {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        // Inverted hollow hemisphere bowl: cutoutStart=0.5 keeps local x >= 0; roll -90 maps local +X to world +Z
+        WWSphere bowl = new WWSphere(2.0f, 2.0f, 2.0f);
+        bowl.setHollow(0.8f);
+        bowl.setCutout(0.5f, 1.0f);
+        bowl.setRotation(new WWQuaternion(0.0f, -88.0f, 0.0f)); // 2-degree initial tilt from flat rim
+        bowl.setPosition(0.0f, 0.0f, 0.04f);
+        bowl.solid = true;
+        bowl.physical = true;
+        bowl.density = 1.0f;
+        bowl.friction = 0.8f;
+        world.addObject(bowl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector bowlAxis = new WWVector(1.0f, 0.0f, 0.0f); // local +X is dome apex direction
+        bowl.getRotation().rotateVector(bowlAxis);
+        Assert.assertTrue("Inverted hollow bowl should settle upright on its rim: axis=" + bowlAxis, bowlAxis.z > 0.99f);
+        Assert.assertEquals("Inverted hollow bowl rim should rest at world z=0", 0.0f, bowl.getPosition().z, 0.03f);
+        Assert.assertTrue("Inverted hollow bowl should be stationary at rest", Math.abs(bowl.getVelocity().z) < 0.05f);
     }
 }
 
