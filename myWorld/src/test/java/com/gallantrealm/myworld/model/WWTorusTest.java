@@ -144,4 +144,53 @@ public class WWTorusTest {
         Assert.assertEquals(1.125f * invSqrt2, sup.y, 1e-4f);
         Assert.assertEquals(0.0f, sup.z, 1e-4f);
     }
+
+    @Test
+    public void testStretchedTorusInnerAndHollowPenetration() {
+        WWVector position = new WWVector(0, 0, 0);
+        WWQuaternion rotation = new WWQuaternion();
+        WWVector tempPoint = new WWVector();
+        WWVector penetration = new WWVector();
+
+        // Stretched hollow torus: size=(20, 20, 4), core R=7.5, tube a_r=3.75, a_z=2.0
+        // Inner hollow tube cross-section: a_r_in=3.0, a_z_in=1.6
+        WWTorus torus = new WWTorus(20.0f, 20.0f, 4.0f);
+        torus.setHollow(0.8f);
+
+        // Outer rim at x = 11.20 (surface at 11.25): penetration = -0.05 along X
+        torus.getPenetration(new WWVector(11.20f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(-0.05f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.z, 1e-4f);
+
+        // Inner-hole rim at x = 3.80 (surface at 3.75): penetration = +0.05 along X
+        torus.getPenetration(new WWVector(3.80f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(0.05f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.z, 1e-4f);
+
+        // Top of tube at (7.5, 0, 1.95) (surface at z = 2.0): penetration = -0.05 along Z
+        torus.getPenetration(new WWVector(7.5f, 0.0f, 1.95f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(0.0f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+        Assert.assertEquals(-0.05f, penetration.z, 1e-4f);
+
+        // Inside hollow tube near bottom at x = 8.5 (dr = +1.0), z = -1.52 (inner surface at z = -1.508)
+        // True normal slope nx/nz = (dr / a_r^2) / (z / a_z^2) = (1.0 / 3.75^2) / (-1.52 / 2.0^2) = -0.1871
+        torus.getPenetration(new WWVector(8.5f, 0.0f, -1.52f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertFalse(penetration.isZero());
+        Assert.assertTrue("Inner hollow tube floor should push +X and -Z", penetration.x > 0.0f && penetration.z < 0.0f);
+        float expectedRatio = (1.0f / (3.75f * 3.75f)) / (-1.52f / (2.0f * 2.0f));
+        Assert.assertEquals("Torus hollow normal slope must account for stretched X/Y vs Z",
+                expectedRatio, penetration.x / penetration.z, 1e-3f);
+        Assert.assertEquals(0.0117f, penetration.length(), 1e-3f);
+
+        // Inner-hole upper slope of solid torus at x = 5.0 (dr = -2.5), z = +1.48 (surface at z = +1.4907)
+        WWTorus solidTorus = new WWTorus(20.0f, 20.0f, 4.0f);
+        solidTorus.getPenetration(new WWVector(5.0f, 0.0f, 1.48f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertFalse(penetration.isZero());
+        float expectedInnerHoleRatio = (-2.5f / (3.75f * 3.75f)) / (1.48f / (2.0f * 2.0f));
+        Assert.assertEquals("Torus inner-hole normal slope must account for stretched X/Y vs Z",
+                expectedInnerHoleRatio, penetration.x / penetration.z, 1e-3f);
+    }
 }

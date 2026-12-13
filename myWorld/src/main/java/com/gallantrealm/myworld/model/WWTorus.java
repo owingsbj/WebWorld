@@ -412,14 +412,13 @@ public class WWTorus extends WWSimpleShape {
 			return;
 		}
 
-		// Scale the point down to unit scale, just to make it easier
-		tempPoint.scale(1.0f / size.x, 1.0f / size.y, 1.0f / size.z);
-
-		tempPoint.scale(1.0f, 1.0f, 0.1875f / 0.5f); // adjust for z ring thickness difference
+		float u = tempPoint.x / size.x;
+		float v = tempPoint.y / size.y;
+		float w = tempPoint.z / size.z;
 
 		// Doesnt overlap if x,y is in cutout area
 		if (cutoutStart != 0 || cutoutEnd != 1) {
-			float theta = FastMath.atan2(tempPoint.x, tempPoint.y);
+			float theta = FastMath.atan2(u, v);
 			float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
 			if (cutPoint < cutoutStart || cutPoint > cutoutEnd) {
 				penetration.zero();
@@ -427,47 +426,61 @@ public class WWTorus extends WWSimpleShape {
 			}
 		}
 
-		// Determine the radius distance. This is the distance to the center of the torus
-		float radiusDistance = (float) Math.sqrt(tempPoint.x * tempPoint.x + tempPoint.y * tempPoint.y);
-
-		// Determine the nearest point on the inner 'ring' of the torus.
-		float ringX = (radiusDistance > 0.00001f) ? (tempPoint.x / radiusDistance * 0.375f) : 0.375f;
-		float ringY = (radiusDistance > 0.00001f) ? (tempPoint.y / radiusDistance * 0.375f) : 0.0f;
-
-		// Vector from ring core to point
-		float dx = tempPoint.x - ringX;
-		float dy = tempPoint.y - ringY;
-		float dz = tempPoint.z;
-		float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-		if (dist >= 0.1875f || (hollow > 0.0f && dist < 0.1875f * hollow)) {
+		float rad = (float) Math.sqrt(u * u + v * v);
+		float cosPhi = (rad > 0.00001f) ? (u / rad) : 1.0f;
+		float sinPhi = (rad > 0.00001f) ? (v / rad) : 0.0f;
+		float duR = (rad - 0.375f) / 0.1875f;
+		float dw = w / 0.5f;
+		float rhoSq = duR * duR + dw * dw;
+		if (rhoSq >= 1.0f) {
+			penetration.zero();
+			return;
+		}
+		float rho = (float) Math.sqrt(rhoSq);
+		if (hollow > 0.0f && rho < hollow) {
 			penetration.zero();
 			return;
 		}
 
-		float ux, uy, uz;
-		if (dist > 0.00001f) {
-			ux = dx / dist;
-			uy = dy / dist;
-			uz = dz / dist;
+		float alphaR, alphaW;
+		if (rho > 0.00001f) {
+			alphaR = duR / rho;
+			alphaW = dw / rho;
 		} else {
-			ux = 0.0f;
-			uy = 0.0f;
-			uz = 1.0f;
-		}
-
-		float dOutside = 0.1875f - dist;
-		if (hollow > 0.0f) {
-			float dInside = dist - 0.1875f * hollow;
-			if (dInside < dOutside) {
-				penetration.set(ux * dInside, uy * dInside, uz * dInside);
+			float rInvX = cosPhi / (0.1875f * size.x);
+			float rInvY = sinPhi / (0.1875f * size.y);
+			float rInv = (float) Math.sqrt(rInvX * rInvX + rInvY * rInvY);
+			if (rInv >= 1.0f / (0.5f * size.z)) {
+				alphaR = 1.0f;
+				alphaW = 0.0f;
 			} else {
-				penetration.set(-ux * dOutside, -uy * dOutside, -uz * dOutside);
+				alphaR = 0.0f;
+				alphaW = 1.0f;
 			}
-		} else {
-			penetration.set(-ux * dOutside, -uy * dOutside, -uz * dOutside);
 		}
 
-		penetration.scale(Math.min(Math.min(size.x, size.y), size.z)); // alternate scaling that doesn't distort penetration 
+		float gU = (alphaR / 0.1875f) * cosPhi;
+		float gV = (alphaR / 0.1875f) * sinPhi;
+		float gW = alphaW / 0.5f;
+		float nx = gU / size.x;
+		float ny = gV / size.y;
+		float nz = gW / size.z;
+		float nLen = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+		float dOutside = (1.0f - rho) / nLen;
+
+		if (hollow == 0.0f) {
+			float scale = -dOutside / nLen;
+			penetration.set(nx * scale, ny * scale, nz * scale);
+		} else {
+			float dInside = (rho - hollow) / nLen;
+			if (dInside < dOutside) {
+				float scale = dInside / nLen;
+				penetration.set(nx * scale, ny * scale, nz * scale);
+			} else {
+				float scale = -dOutside / nLen;
+				penetration.set(nx * scale, ny * scale, nz * scale);
+			}
+		}
 		rotate(penetration, rotation);
 	}
 

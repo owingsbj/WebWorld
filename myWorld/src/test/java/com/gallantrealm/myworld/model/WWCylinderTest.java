@@ -126,4 +126,29 @@ public class WWCylinderTest {
         Assert.assertEquals(0.0f, penetration.y, 1e-3f);
         Assert.assertEquals(0.1f, penetration.z, 1e-3f);
     }
+
+    @Test
+    public void testStretchedEllipticalCylinderPenetration() {
+        WWCylinder cyl = new WWCylinder(10.0f, 2.0f, 2.0f);
+        cyl.setHollow(0.5f);
+        WWVector position = new WWVector(0, 0, 0);
+        WWQuaternion rotation = new WWQuaternion();
+        WWVector tempPoint = new WWVector();
+        WWVector penetration = new WWVector();
+
+        // Outer +X wall at x=4.95 (surface at 5.0): penetration = -0.05 in X
+        cyl.getPenetration(new WWVector(4.95f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(-0.05f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+
+        // Inner +X hollow wall at x=2.55 (surface at 2.5): penetration = +0.05 in X
+        cyl.getPenetration(new WWVector(2.55f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(0.05f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+
+        // Sloped elliptical wall point at (u=0.3, v=0.4) -> x=3.0, y=0.8 (r=0.5, just inside at 0.99*3, 0.99*0.8)
+        cyl.getPenetration(new WWVector(2.97f, 0.792f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        float expectedRatio = (0.3f / 10.0f) / (0.4f / 2.0f);
+        Assert.assertEquals(expectedRatio, penetration.x / penetration.y, 1e-3f);
+    }
 }

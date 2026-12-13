@@ -409,24 +409,27 @@ public class WWSphere extends WWSimpleShape {
 		}
 
 		// Scale the point down to unit scale, just to make it easier
-		tempPoint.scale(1.0f / size.x, 1.0f / size.y, 1.0f / size.z);
+		float u = tempPoint.x / size.x;
+		float v = tempPoint.y / size.y;
+		float w = tempPoint.z / size.z;
 
 		// Doesnt overlap if normalized point is > 0.5 from center of sphere
-		float tempPointLength = tempPoint.length();
-		if (tempPointLength > 0.5) {
+		float rSq = u * u + v * v + w * w;
+		if (rSq > 0.25f) {
 			penetration.zero();
 			return;
 		}
+		float r = (float) Math.sqrt(rSq);
 
 		// Doesn't overlap if normalized point is < 0.5*hollow (if hollowed)
-		if (tempPointLength < 0.5 * hollow) {
+		if (hollow > 0.0f && r < 0.5f * hollow) {
 			penetration.zero();
 			return;
 		}
 
 		// Doesnt overlap if x,y is in cutout area
 		if (cutoutStart != 0 || cutoutEnd != 1) {
-			float theta = FastMath.atan2(tempPoint.x, tempPoint.y);
+			float theta = FastMath.atan2(u, v);
 			float cutPoint = (1.0f - TODEGREES * theta / 360.0f) % 1.0f;
 			if (cutPoint < cutoutStart || cutPoint > cutoutEnd) {
 				penetration.zero();
@@ -434,39 +437,45 @@ public class WWSphere extends WWSimpleShape {
 			}
 		}
 
-		if (hollow == 0) {
-			// The penetration is the difference in the length from 1.0, pointing away from the sphere center,
-			// and readjusted for the sphere's size
-			if (tempPointLength > 0.00001f) {
-				penetration.set(tempPoint.x / tempPointLength, tempPoint.y / tempPointLength, tempPoint.z / tempPointLength);
-			} else {
-				penetration.set(0, 0, 1);
-			}
-			penetration.scale(tempPointLength - 0.5f);
-			penetration.scale(Math.min(Math.min(size.x, size.y), size.z)); // alternate scaling that doesn't distort penetration 
-			rotate(penetration, rotation);
+		float uDir, vDir, wDir;
+		if (r > 0.00001f) {
+			uDir = u / r;
+			vDir = v / r;
+			wDir = w / r;
+		} else if (size.z <= size.x && size.z <= size.y) {
+			uDir = 0.0f;
+			vDir = 0.0f;
+			wDir = 1.0f;
+		} else if (size.y <= size.x) {
+			uDir = 0.0f;
+			vDir = 1.0f;
+			wDir = 0.0f;
 		} else {
-			float insidePenetrationLength = tempPointLength - 0.5f * hollow;
-			float outsidePenetrationLength = 0.5f - tempPointLength;
-			if (tempPointLength > 0.00001f) {
-				penetration.set(tempPoint.x / tempPointLength, tempPoint.y / tempPointLength, tempPoint.z / tempPointLength);
+			uDir = 1.0f;
+			vDir = 0.0f;
+			wDir = 0.0f;
+		}
+
+		float nx = uDir / size.x;
+		float ny = vDir / size.y;
+		float nz = wDir / size.z;
+		float nLen = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+		float dOutside = (0.5f - r) / nLen;
+
+		if (hollow == 0.0f) {
+			float scale = -dOutside / nLen;
+			penetration.set(nx * scale, ny * scale, nz * scale);
+		} else {
+			float dInside = (r - 0.5f * hollow) / nLen;
+			if (dInside < dOutside) {
+				float scale = dInside / nLen;
+				penetration.set(nx * scale, ny * scale, nz * scale);
 			} else {
-				penetration.set(0, 0, 1);
-			}
-			if (insidePenetrationLength < outsidePenetrationLength) {
-				// The penetration is the difference in the length from 1.0, pointing away from the sphere center,
-				// and readjusted for the sphere's size
-				penetration.scale(insidePenetrationLength);
-				penetration.scale(Math.min(Math.min(size.x, size.y), size.z)); // alternate scaling that doesn't distort penetration 
-				rotate(penetration, rotation);
-			} else {
-				// The penetration is the difference in the length from 1.0, pointing away from the sphere center,
-				// and readjusted for the sphere's size
-				penetration.scale(-outsidePenetrationLength);
-				penetration.scale(Math.min(Math.min(size.x, size.y), size.z)); // alternate scaling that doesn't distort penetration 
-				rotate(penetration, rotation);
+				float scale = -dOutside / nLen;
+				penetration.set(nx * scale, ny * scale, nz * scale);
 			}
 		}
+		rotate(penetration, rotation);
 
 	}
 

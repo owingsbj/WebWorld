@@ -2474,5 +2474,131 @@ public class NeonPhysicsThreadTest {
         Assert.assertEquals("Inverted hollow bowl rim should rest at world z=0", 0.0f, bowl.getPosition().z, 0.03f);
         Assert.assertTrue("Inverted hollow bowl should be stationary at rest", Math.abs(bowl.getVelocity().z) < 0.05f);
     }
+
+    @Test
+    public void testMovingInsideStretchedHollowSphereAndTorusRequiresLessForceOnShallowFloor() {
+        // Part A: Stretched hollow sphere (20 x 20 x 4, hollow=0.8 -> inner semi-axes 8, 8, 1.6)
+        // vs unstretched hollow sphere (4 x 4 x 4, hollow=0.8 -> inner semi-axes 1.6, 1.6, 1.6).
+        // With small horizontal thrust = 1.5 m/s^2 (vs gravity 9.8), equilibrium slope is tan(theta) = 1.5/9.8 = 0.153.
+        // In the stretched sphere, the ball should travel easily past x = 3.0 before reaching that slope.
+        WWWorld stretchedSphereWorld = new WWWorld();
+        WWSphere stretchedBowl = new WWSphere(20.0f, 20.0f, 4.0f);
+        stretchedBowl.setHollow(0.8f);
+        stretchedBowl.solid = true;
+        stretchedBowl.physical = false;
+        stretchedBowl.friction = 0.05f;
+        stretchedSphereWorld.addObject(stretchedBowl);
+
+        WWSphere ball1 = new WWSphere(0.5f, 0.5f, 0.5f);
+        ball1.setPosition(0.0f, 0.0f, -1.35f);
+        ball1.solid = true;
+        ball1.physical = true;
+        ball1.density = 1.0f;
+        ball1.friction = 0.05f;
+        ball1.setFreedomRotate(new boolean[]{false, false, false});
+        ball1.setThrust(new WWVector(1.5f, 0.0f, 0.0f));
+        ball1.setThrustVelocity(new WWVector(20.0f, 0.0f, 0.0f));
+        stretchedSphereWorld.addObject(ball1);
+
+        NeonPhysicsThread t1 = new NeonPhysicsThread(stretchedSphereWorld, 20);
+        for (int i = 0; i < 150; i++) {
+            t1.updateDynamicProperties(20);
+            t1.performIteration(20);
+        }
+        Assert.assertTrue("Ball inside stretched hollow sphere should move far along shallow floor: x=" + ball1.getPosition().x,
+                ball1.getPosition().x > 3.0f);
+        Assert.assertTrue("Ball should stay inside hollow sphere cavity: z=" + ball1.getPosition().z,
+                ball1.getPosition().z < 0.0f && ball1.getPosition().z > -1.7f);
+
+        // Compare with unstretched hollow sphere (4 x 4 x 4): same 1.5 m/s^2 thrust stops near x ~ 0.25
+        WWWorld roundSphereWorld = new WWWorld();
+        WWSphere roundBowl = new WWSphere(4.0f, 4.0f, 4.0f);
+        roundBowl.setHollow(0.8f);
+        roundBowl.solid = true;
+        roundBowl.physical = false;
+        roundBowl.friction = 0.05f;
+        roundSphereWorld.addObject(roundBowl);
+
+        WWSphere ball2 = new WWSphere(0.5f, 0.5f, 0.5f);
+        ball2.setPosition(0.0f, 0.0f, -1.35f);
+        ball2.solid = true;
+        ball2.physical = true;
+        ball2.density = 1.0f;
+        ball2.friction = 0.05f;
+        ball2.setFreedomRotate(new boolean[]{false, false, false});
+        ball2.setThrust(new WWVector(1.5f, 0.0f, 0.0f));
+        ball2.setThrustVelocity(new WWVector(20.0f, 0.0f, 0.0f));
+        roundSphereWorld.addObject(ball2);
+
+        NeonPhysicsThread t2 = new NeonPhysicsThread(roundSphereWorld, 20);
+        for (int i = 0; i < 150; i++) {
+            t2.updateDynamicProperties(20);
+            t2.performIteration(20);
+        }
+        Assert.assertTrue("Ball in stretched hollow sphere (x=" + ball1.getPosition().x
+                + ") should travel much farther than in unstretched hollow sphere (x=" + ball2.getPosition().x + ")",
+                ball1.getPosition().x > ball2.getPosition().x + 2.0f);
+
+        // Part B: Stretched hollow torus (20 x 20 x 4, hollow=0.8 -> tube core R=7.5, inner a_r=3.0, a_z=1.6).
+        // With thrust = 1.5 m/s^2 radially in +X, ball should move cleanly across the shallow tube floor past x = 8.5.
+        WWWorld torusWorld = new WWWorld();
+        WWTorus stretchedTorus = new WWTorus(20.0f, 20.0f, 4.0f);
+        stretchedTorus.setHollow(0.8f);
+        stretchedTorus.solid = true;
+        stretchedTorus.physical = false;
+        stretchedTorus.friction = 0.05f;
+        torusWorld.addObject(stretchedTorus);
+
+        WWSphere torusBall = new WWSphere(0.5f, 0.5f, 0.5f);
+        torusBall.setPosition(7.5f, 0.0f, -1.35f);
+        torusBall.solid = true;
+        torusBall.physical = true;
+        torusBall.density = 1.0f;
+        torusBall.friction = 0.05f;
+        torusBall.setFreedomRotate(new boolean[]{false, false, false});
+        torusBall.setThrust(new WWVector(1.5f, 0.0f, 0.0f));
+        torusBall.setThrustVelocity(new WWVector(20.0f, 0.0f, 0.0f));
+        torusWorld.addObject(torusBall);
+
+        NeonPhysicsThread t3 = new NeonPhysicsThread(torusWorld, 20);
+        for (int i = 0; i < 100; i++) {
+            t3.updateDynamicProperties(20);
+            t3.performIteration(20);
+        }
+        Assert.assertTrue("Ball inside stretched hollow torus should move freely radially along shallow floor: x=" + torusBall.getPosition().x,
+                torusBall.getPosition().x > 8.5f);
+        Assert.assertTrue("Ball should remain inside hollow torus tube: x=" + torusBall.getPosition().x + ", z=" + torusBall.getPosition().z,
+                torusBall.getPosition().x < 10.6f && torusBall.getPosition().z < 0.0f);
+
+        // Part C: Solid stretched torus (20 x 20 x 4, hollow=0) upper inner-hole slope.
+        // Surface at x = 6.2 (dr = -1.3, |dr/a_r| = 0.3467) has z = 2.0 * sqrt(1 - 0.3467^2) = 1.876,
+        // gentle slope |dz/dr| = 0.197 (requiring ~1.93 m/s^2 gravity component + ~0.49 friction).
+        // With thrust = 2.5 in +X (toward crest at x=7.5), the ball climbs the shallow slope past the crest.
+        WWWorld solidTorusWorld = new WWWorld();
+        WWTorus solidTorus = new WWTorus(20.0f, 20.0f, 4.0f);
+        solidTorus.solid = true;
+        solidTorus.physical = false;
+        solidTorus.friction = 0.05f;
+        solidTorusWorld.addObject(solidTorus);
+
+        WWSphere innerSlopeBall = new WWSphere(0.5f, 0.5f, 0.5f);
+        innerSlopeBall.setPosition(6.2f, 0.0f, 2.13f);
+        innerSlopeBall.solid = true;
+        innerSlopeBall.physical = true;
+        innerSlopeBall.density = 1.0f;
+        innerSlopeBall.friction = 0.05f;
+        innerSlopeBall.setFreedomRotate(new boolean[]{false, false, false});
+        innerSlopeBall.setThrust(new WWVector(2.5f, 0.0f, 0.0f));
+        innerSlopeBall.setThrustVelocity(new WWVector(20.0f, 0.0f, 0.0f));
+        solidTorusWorld.addObject(innerSlopeBall);
+
+        NeonPhysicsThread t4 = new NeonPhysicsThread(solidTorusWorld, 20);
+        for (int i = 0; i < 200; i++) {
+            t4.updateDynamicProperties(20);
+            t4.performIteration(20);
+        }
+        Assert.assertTrue("Ball on shallow inner-hole upper slope of stretched torus should climb past crest: x=" + innerSlopeBall.getPosition().x,
+                innerSlopeBall.getPosition().x > 7.4f);
+    }
 }
 

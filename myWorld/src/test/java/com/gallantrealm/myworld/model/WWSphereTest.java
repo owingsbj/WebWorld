@@ -132,4 +132,39 @@ public class WWSphereTest {
         Assert.assertTrue(penetration.x < 0.0f);
         Assert.assertTrue(penetration.z < 0.0f);
     }
+
+    @Test
+    public void testStretchedHollowSpherePenetrationNormalAndDepth() {
+        WWVector position = new WWVector(0, 0, 0);
+        WWQuaternion rotation = new WWQuaternion();
+        WWVector tempPoint = new WWVector();
+        WWVector penetration = new WWVector();
+
+        // Stretched hollow ellipsoid: semi-axes outer = (10, 10, 2), inner = (8, 8, 1.6)
+        WWSphere bowl = new WWSphere(20.0f, 20.0f, 4.0f);
+        bowl.setHollow(0.8f);
+
+        // Equator inside inner wall at (8.05, 0, 0): true penetration is +0.05 along +X
+        bowl.getPenetration(new WWVector(8.05f, 0.0f, 0.0f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(0.05f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.z, 1e-4f);
+
+        // Near bottom of inner hollow cavity at x = 2.0, z = -1.56 (just below inner surface z = -1.5492):
+        // True normal ratio nx/nz = (u/20)/(w/4) = (0.1/20)/(-0.39/4) = -0.05128 (gentle ~2.9 deg slope)
+        bowl.getPenetration(new WWVector(2.0f, 0.0f, -1.56f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertFalse(penetration.isZero());
+        Assert.assertTrue("Inner wall penetration should push +X and -Z", penetration.x > 0.0f && penetration.z < 0.0f);
+        float expectedRatio = (0.1f / 20.0f) / (-0.39f / 4.0f);
+        Assert.assertEquals("Normal slope must account for stretched X/Y vs Z",
+                expectedRatio, penetration.x / penetration.z, 1e-3f);
+        // True vertical gap at x=2 is |-1.56 - (-1.54919)| = 0.01081, normal distance ~ 0.01080
+        Assert.assertEquals(0.0108f, penetration.length(), 1e-3f);
+
+        // Outer top pole at (0, 0, 1.95): penetration is -0.05 along Z
+        bowl.getPenetration(new WWVector(0.0f, 0.0f, 1.95f), position, rotation, 0L, tempPoint, penetration);
+        Assert.assertEquals(0.0f, penetration.x, 1e-4f);
+        Assert.assertEquals(0.0f, penetration.y, 1e-4f);
+        Assert.assertEquals(-0.05f, penetration.z, 1e-4f);
+    }
 }
