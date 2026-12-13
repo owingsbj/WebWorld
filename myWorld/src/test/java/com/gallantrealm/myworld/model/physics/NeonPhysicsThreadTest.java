@@ -2600,5 +2600,700 @@ public class NeonPhysicsThreadTest {
         Assert.assertTrue("Ball on shallow inner-hole upper slope of stretched torus should climb past crest: x=" + innerSlopeBall.getPosition().x,
                 innerSlopeBall.getPosition().x > 7.4f);
     }
+
+    // =========================================================================
+    // Glued Parent-Child Compound Rigid Body Tests
+    // =========================================================================
+
+    @Test
+    public void testGluedParentAndChildFallRigidlyUnderGravity() {
+        WWWorld world = new WWWorld();
+
+        WWBox parent = new WWBox(1.0f, 1.0f, 1.0f);
+        parent.setPosition(0.0f, 0.0f, 10.0f);
+        parent.solid = true;
+        parent.physical = true;
+        parent.density = 1.0f;
+        world.addObject(parent);
+
+        WWBox child = new WWBox(1.0f, 1.0f, 1.0f);
+        child.setPosition(2.0f, 0.0f, 0.0f);
+        child.solid = true;
+        child.physical = true;
+        child.density = 1.0f;
+        child.setGluedToParent(true);
+        parent.addChild(child);
+        world.addObject(child);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 25; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        // After 0.5s under gravity (~9.8 m/s^2), both should fall together with zero relative drift
+        Assert.assertTrue("Parent should fall under gravity: z=" + parent.getPosition().z,
+                parent.getPosition().z < 9.0f);
+        Assert.assertEquals("Glued child local X must remain unchanged", 2.0f, child.getPosition().x, 1e-5f);
+        Assert.assertEquals("Glued child local Y must remain unchanged", 0.0f, child.getPosition().y, 1e-5f);
+        Assert.assertEquals("Glued child local Z must remain unchanged", 0.0f, child.getPosition().z, 1e-5f);
+        Assert.assertEquals("Glued child local velocity must remain zero", 0.0f, child.getVelocity().length(), 1e-5f);
+        Assert.assertEquals("Glued child local angular velocity must remain zero", 0.0f, child.getAngularVelocity().length(), 1e-5f);
+
+        WWVector childAbs = new WWVector();
+        child.getAbsolutePosition(childAbs, world.getWorldTime() + 1000);
+        Assert.assertEquals("Child world X should stay 2.0 ahead of parent", parent.getPosition().x + 2.0f, childAbs.x, 1e-4f);
+        Assert.assertEquals("Child world Z should match parent Z", parent.getPosition().z, childAbs.z, 1e-4f);
+
+        // Massless parent (density = 0) with massive glued child (density = 1) should also fall together
+        WWWorld world2 = new WWWorld();
+        WWBox lightParent = new WWBox(1.0f, 1.0f, 1.0f);
+        lightParent.setPosition(0.0f, 0.0f, 10.0f);
+        lightParent.solid = true;
+        lightParent.physical = true;
+        lightParent.density = 0.0f;
+        world2.addObject(lightParent);
+
+        WWBox heavyChild = new WWBox(1.0f, 1.0f, 1.0f);
+        heavyChild.setPosition(1.5f, 0.0f, 0.0f);
+        heavyChild.solid = true;
+        heavyChild.physical = true;
+        heavyChild.density = 1.0f;
+        heavyChild.setGluedToParent(true);
+        lightParent.addChild(heavyChild);
+        world2.addObject(heavyChild);
+
+        NeonPhysicsThread thread2 = new NeonPhysicsThread(world2, 20);
+        for (int i = 0; i < 25; i++) {
+            thread2.updateDynamicProperties(20);
+            thread2.performIteration(20);
+        }
+        Assert.assertTrue("Massless parent with massive glued child should fall under gravity: z=" + lightParent.getPosition().z,
+                lightParent.getPosition().z < 9.0f);
+        Assert.assertEquals("Heavy glued child local X must stay unchanged", 1.5f, heavyChild.getPosition().x, 1e-5f);
+    }
+
+    @Test
+    public void testGluedChildThrustMovesAndSpinsWholeAssembly() {
+        // Part A: Aligned thrust on glued child accelerates both parent and child without spin
+        WWWorld worldA = new WWWorld();
+        worldA.setGravity(0.0f);
+
+        WWBox parentA = new WWBox(1.0f, 1.0f, 1.0f);
+        parentA.setPosition(0.0f, 0.0f, 0.0f);
+        parentA.solid = true;
+        parentA.physical = true;
+        parentA.density = 1.0f;
+        worldA.addObject(parentA);
+
+        WWBox childA = new WWBox(1.0f, 1.0f, 1.0f);
+        childA.setPosition(2.0f, 0.0f, 0.0f);
+        childA.solid = true;
+        childA.physical = true;
+        childA.density = 1.0f;
+        childA.setGluedToParent(true);
+        childA.setThrust(new WWVector(10.0f, 0.0f, 0.0f));
+        childA.setThrustVelocity(new WWVector(100.0f, 0.0f, 0.0f));
+        parentA.addChild(childA);
+        worldA.addObject(childA);
+
+        NeonPhysicsThread threadA = new NeonPhysicsThread(worldA, 20);
+        for (int i = 0; i < 50; i++) { // 1.0 second
+            threadA.updateDynamicProperties(20);
+            threadA.performIteration(20);
+        }
+
+        // Equal mass (1 + 1): child thrust of 10 m/s^2 accelerates compound body at 5 m/s^2 -> v = 5.0 m/s
+        Assert.assertEquals("Aligned thrust on child should accelerate parent at mass-weighted rate",
+                5.0f, parentA.getVelocity().x, 0.15f);
+        Assert.assertTrue("Parent should translate positively in X: x=" + parentA.getPosition().x,
+                parentA.getPosition().x > 2.0f);
+        Assert.assertEquals("Aligned thrust should not spin assembly",
+                0.0f, parentA.getAngularVelocity().length(), 1e-3f);
+        Assert.assertEquals("Glued child local position must stay fixed", 2.0f, childA.getPosition().x, 1e-5f);
+
+        // Part B: Off-center lateral thrust (+Y) on glued child at (+2, 0, 0) translates AND yaws assembly
+        WWWorld worldB = new WWWorld();
+        worldB.setGravity(0.0f);
+
+        WWBox parentB = new WWBox(1.0f, 1.0f, 1.0f);
+        parentB.setPosition(0.0f, 0.0f, 0.0f);
+        parentB.solid = true;
+        parentB.physical = true;
+        parentB.density = 1.0f;
+        worldB.addObject(parentB);
+
+        WWBox childB = new WWBox(1.0f, 1.0f, 1.0f);
+        childB.setPosition(2.0f, 0.0f, 0.0f);
+        childB.solid = true;
+        childB.physical = true;
+        childB.density = 1.0f;
+        childB.setGluedToParent(true);
+        childB.setThrust(new WWVector(0.0f, 10.0f, 0.0f));
+        childB.setThrustVelocity(new WWVector(0.0f, 100.0f, 0.0f));
+        parentB.addChild(childB);
+        worldB.addObject(childB);
+
+        NeonPhysicsThread threadB = new NeonPhysicsThread(worldB, 20);
+        for (int i = 0; i < 10; i++) {
+            threadB.updateDynamicProperties(20);
+            threadB.performIteration(20);
+        }
+
+        Assert.assertTrue("Off-center +Y thrust on +X child should generate positive +Z angular velocity: wz=" + parentB.getAngularVelocity().z,
+                parentB.getAngularVelocity().z > 20.0f);
+        WWVector childAbsB = new WWVector();
+        childB.getAbsolutePosition(childAbsB, worldB.getWorldTime() + 1000);
+        Assert.assertEquals("Rigid distance between parent and child must be preserved during rotation",
+                2.0f, childAbsB.distanceFrom(parentB.getPosition()), 1e-4f);
+        Assert.assertEquals("Glued child local X must remain unchanged", 2.0f, childB.getPosition().x, 1e-5f);
+        Assert.assertEquals("Glued child local Y must remain unchanged", 0.0f, childB.getPosition().y, 1e-5f);
+    }
+
+    @Test
+    public void testGluedParentThrustAndChildWallCollisionStopsBoth() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        WWBox wall = new WWBox(1.0f, 10.0f, 10.0f);
+        wall.setPosition(4.0f, 0.0f, 0.0f); // front face at x = 3.5
+        wall.solid = true;
+        wall.physical = false;
+        wall.elasticity = 0.0f;
+        wall.friction = 0.0f;
+        world.addObject(wall);
+
+        WWBox parent = new WWBox(1.0f, 1.0f, 1.0f);
+        parent.setPosition(0.0f, 0.0f, 0.0f);
+        parent.solid = true;
+        parent.physical = true;
+        parent.density = 1.0f;
+        parent.elasticity = 0.0f;
+        parent.friction = 0.0f;
+        parent.setThrust(new WWVector(10.0f, 0.0f, 0.0f));
+        parent.setThrustVelocity(new WWVector(10.0f, 0.0f, 0.0f));
+        world.addObject(parent);
+
+        WWBox child = new WWBox(1.0f, 1.0f, 1.0f);
+        child.setPosition(2.0f, 0.0f, 0.0f); // child front face starts at x = 2.5
+        child.solid = true;
+        child.physical = true;
+        child.density = 1.0f;
+        child.elasticity = 0.0f;
+        child.friction = 0.0f;
+        child.setGluedToParent(true);
+        parent.addChild(child);
+        world.addObject(child);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        // Child hits wall at childAbs.x = 3.0 (front face 3.5), stopping parent at x = 1.0
+        Assert.assertTrue("Parent should be stopped by child hitting wall (expected x ~ 1.0): x=" + parent.getPosition().x,
+                parent.getPosition().x > 0.85f && parent.getPosition().x <= 1.05f);
+        Assert.assertTrue("Parent X velocity should be stopped against wall: vx=" + parent.getVelocity().x,
+                Math.abs(parent.getVelocity().x) < 0.25f);
+        Assert.assertEquals("Glued child local X must stay 2.0", 2.0f, child.getPosition().x, 1e-5f);
+    }
+
+    @Test
+    public void testGluedChildTorqueRotatesAssemblyAroundCompoundCom() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        WWBox parent = new WWBox(1.0f, 1.0f, 1.0f);
+        parent.setPosition(0.0f, 0.0f, 0.0f);
+        parent.solid = true;
+        parent.physical = true;
+        parent.density = 1.0f;
+        world.addObject(parent);
+
+        WWBox child = new WWBox(1.0f, 1.0f, 1.0f);
+        child.setPosition(2.0f, 0.0f, 0.0f);
+        child.solid = true;
+        child.physical = true;
+        child.density = 1.0f;
+        child.setGluedToParent(true);
+        child.setTorque(new WWVector(0.0f, 0.0f, 300.0f));
+        child.setTorqueVelocity(new WWVector(0.0f, 0.0f, 500.0f));
+        parent.addChild(child);
+        world.addObject(child);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        // Spin up with child torque for 0.5s
+        for (int i = 0; i < 25; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+        Assert.assertTrue("Torque on glued child should spin assembly around Z: wz=" + parent.getAngularVelocity().z,
+                parent.getAngularVelocity().z > 5.0f);
+
+        // Remove torque and coast freely for 1.0s: compound COM must stay at (1, 0, 0) while parent orbits it
+        child.setTorque(new WWVector(0.0f, 0.0f, 0.0f));
+        for (int i = 0; i < 50; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector childAbs = new WWVector();
+        child.getAbsolutePosition(childAbs, world.getWorldTime() + 5000);
+        float comX = 0.5f * (parent.getPosition().x + childAbs.x);
+        float comY = 0.5f * (parent.getPosition().y + childAbs.y);
+        float comZ = 0.5f * (parent.getPosition().z + childAbs.z);
+
+        Assert.assertEquals("Compound COM X should remain stationary during free rotation", 1.0f, comX, 0.05f);
+        Assert.assertEquals("Compound COM Y should remain stationary during free rotation", 0.0f, comY, 0.05f);
+        Assert.assertEquals("Compound COM Z should remain stationary during free rotation", 0.0f, comZ, 0.05f);
+        Assert.assertTrue("Parent origin should have orbited away from initial (0,0,0)",
+                parent.getPosition().distanceFrom(new WWVector(0.0f, 0.0f, 0.0f)) > 0.1f);
+        Assert.assertEquals("Rigid distance between parent and child must be preserved",
+                2.0f, childAbs.distanceFrom(parent.getPosition()), 1e-4f);
+    }
+
+    @Test
+    public void testProjectileHittingGluedChildImpactsParentBothObjectOrders() {
+        for (int order = 0; order < 2; order++) {
+            WWWorld world = new WWWorld();
+            world.setGravity(0.0f);
+
+            WWSphere projectile = new WWSphere(1.0f, 1.0f, 1.0f);
+            projectile.setPosition(2.0f, -1.5f, 0.0f);
+            projectile.setVelocity(new WWVector(0.0f, 8.0f, 0.0f));
+            projectile.solid = true;
+            projectile.physical = true;
+            projectile.density = 2.0f;
+            projectile.elasticity = 0.5f;
+            projectile.friction = 0.0f;
+
+            WWBox parent = new WWBox(1.0f, 1.0f, 1.0f);
+            parent.setPosition(0.0f, 0.0f, 0.0f);
+            parent.solid = true;
+            parent.physical = true;
+            parent.density = 1.0f;
+            parent.elasticity = 0.5f;
+            parent.friction = 0.0f;
+
+            WWBox child = new WWBox(1.0f, 1.0f, 1.0f);
+            child.setPosition(2.0f, 0.0f, 0.0f);
+            child.solid = true;
+            child.physical = true;
+            child.density = 1.0f;
+            child.elasticity = 0.5f;
+            child.friction = 0.0f;
+            child.setGluedToParent(true);
+            parent.addChild(child);
+
+            if (order == 0) {
+                world.addObject(projectile);
+                world.addObject(parent);
+                world.addObject(child);
+            } else {
+                world.addObject(parent);
+                world.addObject(child);
+                world.addObject(projectile);
+            }
+
+            NeonPhysicsThread thread = new NeonPhysicsThread(world, 10);
+            for (int i = 0; i < 30; i++) {
+                thread.updateDynamicProperties(10);
+                thread.performIteration(10);
+            }
+
+            // Impact on child at (+2, -0.5, 0) in +Y pushes assembly in +Y and imparts positive +Z yaw
+            Assert.assertTrue("Order " + order + ": Projectile hitting glued child must impart +Y velocity to parent (or COM): vy=" + parent.getVelocity().y + ", wz=" + parent.getAngularVelocity().z,
+                    parent.getAngularVelocity().z > 20.0f);
+
+            WWVector childAbs = new WWVector();
+            child.getAbsolutePosition(childAbs, world.getWorldTime() + 1000);
+            float comY = 0.5f * (parent.getPosition().y + childAbs.y);
+            Assert.assertTrue("Order " + order + ": Compound COM should move in +Y after hit: comY=" + comY,
+                    comY > 0.1f);
+            Assert.assertTrue("Order " + order + ": Projectile should slow down after hitting glued child: vy=" + projectile.getVelocity().y,
+                    projectile.getVelocity().y < 7.0f);
+            Assert.assertEquals("Order " + order + ": Child local X must stay 2.0", 2.0f, child.getPosition().x, 1e-5f);
+            Assert.assertEquals("Order " + order + ": Child local Y must stay 0.0", 0.0f, child.getPosition().y, 1e-5f);
+            Assert.assertEquals("Order " + order + ": Child local velocity must stay 0", 0.0f, child.getVelocity().length(), 1e-5f);
+        }
+    }
+
+    @Test
+    public void testProjectileHittingGluedParentImpactsChild() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        WWBox parent = new WWBox(1.0f, 1.0f, 1.0f);
+        parent.setPosition(0.0f, 0.0f, 0.0f);
+        parent.solid = true;
+        parent.physical = true;
+        parent.density = 1.0f;
+        parent.elasticity = 0.0f;
+        parent.friction = 0.0f;
+        world.addObject(parent);
+
+        WWBox child = new WWBox(1.0f, 1.0f, 1.0f);
+        child.setPosition(2.0f, 0.0f, 0.0f);
+        child.solid = true;
+        child.physical = true;
+        child.density = 1.0f;
+        child.elasticity = 0.0f;
+        child.friction = 0.0f;
+        child.setGluedToParent(true);
+        parent.addChild(child);
+        world.addObject(child);
+
+        // Head-on inelastic hit along +X on parent: m_ball = 2.0, m_assembly = 2.0 -> expected v ~ 0.5 * v0 = 4.0
+        WWBox striker = new WWBox(1.0f, 1.0f, 1.0f);
+        striker.setPosition(-1.5f, 0.0f, 0.0f);
+        striker.setVelocity(new WWVector(8.0f, 0.0f, 0.0f));
+        striker.solid = true;
+        striker.physical = true;
+        striker.density = 2.0f;
+        striker.elasticity = 0.0f;
+        striker.friction = 0.0f;
+        world.addObject(striker);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 10);
+        for (int i = 0; i < 30; i++) {
+            thread.updateDynamicProperties(10);
+            thread.performIteration(10);
+        }
+
+        Assert.assertEquals("Inelastic head-on collision should conserve momentum with compound mass (m1=2, m2=2)",
+                4.0f, parent.getVelocity().x, 0.35f);
+        Assert.assertEquals("Head-on hit along COM axis should not introduce spin",
+                0.0f, parent.getAngularVelocity().length(), 1e-2f);
+        WWVector childAbs = new WWVector();
+        child.getAbsolutePosition(childAbs, world.getWorldTime() + 1000);
+        Assert.assertEquals("Child must move rigidly with parent", parent.getPosition().x + 2.0f, childAbs.x, 1e-4f);
+        Assert.assertEquals("Child local X must remain 2.0", 2.0f, child.getPosition().x, 1e-5f);
+    }
+
+    @Test
+    public void testGluedBarbellDropsFlatOnFloorAndTipsOffCliff() {
+        // Part A: Two-foot glued barbell drops onto flat floor and rests stably with zero tipping
+        WWWorld worldFlat = new WWWorld();
+        WWBox floor = new WWBox(20.0f, 20.0f, 1.0f);
+        floor.setPosition(0.0f, 0.0f, -0.5f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.elasticity = 0.0f;
+        floor.friction = 0.6f;
+        worldFlat.addObject(floor);
+
+        WWBox parentFlat = new WWBox(1.0f, 1.0f, 1.0f);
+        parentFlat.setPosition(0.0f, 0.0f, 1.2f);
+        parentFlat.solid = true;
+        parentFlat.physical = true;
+        parentFlat.density = 1.0f;
+        parentFlat.elasticity = 0.0f;
+        parentFlat.friction = 0.6f;
+        worldFlat.addObject(parentFlat);
+
+        WWBox childFlat = new WWBox(1.0f, 1.0f, 1.0f);
+        childFlat.setPosition(2.0f, 0.0f, 0.0f);
+        childFlat.solid = true;
+        childFlat.physical = true;
+        childFlat.density = 1.0f;
+        childFlat.elasticity = 0.0f;
+        childFlat.friction = 0.6f;
+        childFlat.setGluedToParent(true);
+        parentFlat.addChild(childFlat);
+        worldFlat.addObject(childFlat);
+
+        NeonPhysicsThread threadFlat = new NeonPhysicsThread(worldFlat, 20);
+        for (int i = 0; i < 80; i++) {
+            threadFlat.updateDynamicProperties(20);
+            threadFlat.performIteration(20);
+        }
+
+        Assert.assertEquals("Barbell should settle at z=0.5 on floor", 0.5f, parentFlat.getPosition().z, 0.02f);
+        Assert.assertTrue("Barbell should settle with negligible angular velocity: w=" + parentFlat.getAngularVelocity().length(),
+                parentFlat.getAngularVelocity().length() < 0.5f);
+        WWVector childFlatAbs = new WWVector();
+        childFlat.getAbsolutePosition(childFlatAbs, worldFlat.getWorldTime() + 5000);
+        Assert.assertEquals("Glued child should also rest flat at z=0.5", 0.5f, childFlatAbs.z, 0.02f);
+
+        // Part B: Same barbell with parent on cliff (ends at x=0.5) and glued child overhanging empty air at x=2.0
+        WWWorld worldCliff = new WWWorld();
+        WWBox cliff = new WWBox(10.0f, 20.0f, 1.0f);
+        cliff.setPosition(-4.5f, 0.0f, -0.5f); // top at z=0, right cliff edge at x=+0.5
+        cliff.solid = true;
+        cliff.physical = false;
+        cliff.elasticity = 0.0f;
+        cliff.friction = 0.6f;
+        worldCliff.addObject(cliff);
+
+        WWBox parentCliff = new WWBox(1.0f, 1.0f, 1.0f);
+        parentCliff.setPosition(0.0f, 0.0f, 0.5f); // fully supported on cliff [-0.5, +0.5]
+        parentCliff.solid = true;
+        parentCliff.physical = true;
+        parentCliff.density = 1.0f;
+        parentCliff.elasticity = 0.0f;
+        parentCliff.friction = 0.6f;
+        worldCliff.addObject(parentCliff);
+
+        WWBox childCliff = new WWBox(1.0f, 1.0f, 1.0f);
+        childCliff.setPosition(2.0f, 0.0f, 0.0f); // overhanging empty air -> compound COM at x=+1.0 > cliff edge 0.5
+        childCliff.solid = true;
+        childCliff.physical = true;
+        childCliff.density = 1.0f;
+        childCliff.elasticity = 0.0f;
+        childCliff.friction = 0.6f;
+        childCliff.setGluedToParent(true);
+        parentCliff.addChild(childCliff);
+        worldCliff.addObject(childCliff);
+
+        NeonPhysicsThread threadCliff = new NeonPhysicsThread(worldCliff, 20);
+        for (int i = 0; i < 60; i++) {
+            threadCliff.updateDynamicProperties(20);
+            threadCliff.performIteration(20);
+        }
+
+        WWVector childCliffAbs = new WWVector();
+        childCliff.getAbsolutePosition(childCliffAbs, worldCliff.getWorldTime() + 5000);
+        Assert.assertTrue("Overhanging glued child must pull barbell off cliff: childZ=" + childCliffAbs.z + ", parentZ=" + parentCliff.getPosition().z,
+                childCliffAbs.z < -0.5f && childCliffAbs.z < parentCliff.getPosition().z - 0.5f);
+        Assert.assertEquals("Rigid distance must remain 2.0 while tipping off cliff",
+                2.0f, childCliffAbs.distanceFrom(parentCliff.getPosition()), 1e-4f);
+    }
+
+    @Test
+    public void testGluedCompoundVsCompoundCollision() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // Assembly A moving in +X
+        WWBox parentA = new WWBox(1.0f, 1.0f, 1.0f);
+        parentA.setPosition(0.0f, 0.0f, 0.0f);
+        parentA.setVelocity(new WWVector(6.0f, 0.0f, 0.0f));
+        parentA.solid = true;
+        parentA.physical = true;
+        parentA.density = 1.0f;
+        parentA.elasticity = 0.5f;
+        parentA.friction = 0.0f;
+        world.addObject(parentA);
+
+        WWBox childA = new WWBox(1.0f, 1.0f, 1.0f);
+        childA.setPosition(0.0f, 2.0f, 0.0f);
+        childA.solid = true;
+        childA.physical = true;
+        childA.density = 1.0f;
+        childA.elasticity = 0.5f;
+        childA.friction = 0.0f;
+        childA.setGluedToParent(true);
+        parentA.addChild(childA);
+        world.addObject(childA);
+
+        // Stationary Assembly B positioned so childA strikes childB
+        WWBox parentB = new WWBox(1.0f, 1.0f, 1.0f);
+        parentB.setPosition(2.0f, 0.0f, 0.0f);
+        parentB.solid = true;
+        parentB.physical = true;
+        parentB.density = 1.0f;
+        parentB.elasticity = 0.5f;
+        parentB.friction = 0.0f;
+        world.addObject(parentB);
+
+        WWBox childB = new WWBox(1.0f, 1.0f, 1.0f);
+        childB.setPosition(0.0f, 2.0f, 0.0f);
+        childB.solid = true;
+        childB.physical = true;
+        childB.density = 1.0f;
+        childB.elasticity = 0.5f;
+        childB.friction = 0.0f;
+        childB.setGluedToParent(true);
+        parentB.addChild(childB);
+        world.addObject(childB);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 10);
+        for (int i = 0; i < 40; i++) {
+            thread.updateDynamicProperties(10);
+            thread.performIteration(10);
+        }
+
+        // Child-to-child impact transfers momentum from A to B while keeping both assemblies rigidly intact
+        WWVector childAAbs = new WWVector();
+        WWVector childBAbs = new WWVector();
+        childA.getAbsolutePosition(childAAbs, world.getWorldTime() + 2000);
+        childB.getAbsolutePosition(childBAbs, world.getWorldTime() + 2000);
+
+        float comBX = 0.5f * (parentB.getPosition().x + childBAbs.x);
+        Assert.assertTrue("Assembly B should be pushed in +X by Assembly A: comBX=" + comBX,
+                comBX > 2.2f);
+        Assert.assertEquals("Assembly A child local Y must remain 2.0", 2.0f, childA.getPosition().y, 1e-5f);
+        Assert.assertEquals("Assembly B child local Y must remain 2.0", 2.0f, childB.getPosition().y, 1e-5f);
+        Assert.assertEquals("Assembly A rigid distance preserved", 2.0f, childAAbs.distanceFrom(parentA.getPosition()), 1e-4f);
+        Assert.assertEquals("Assembly B rigid distance preserved", 2.0f, childBAbs.distanceFrom(parentB.getPosition()), 1e-4f);
+    }
+
+    @Test
+    public void testGluedMultiLevelHierarchyParentChildGrandchild() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        WWBox parent = new WWBox(1.0f, 1.0f, 1.0f);
+        parent.setPosition(0.0f, 0.0f, 0.0f);
+        parent.solid = true;
+        parent.physical = true;
+        parent.density = 1.0f;
+        world.addObject(parent);
+
+        WWBox child = new WWBox(1.0f, 1.0f, 1.0f);
+        child.setPosition(1.5f, 0.0f, 0.0f);
+        child.solid = true;
+        child.physical = true;
+        child.density = 1.0f;
+        child.setGluedToParent(true);
+        parent.addChild(child);
+        world.addObject(child);
+
+        WWBox grandchild = new WWBox(1.0f, 1.0f, 1.0f);
+        grandchild.setPosition(1.5f, 0.0f, 0.0f); // world x = 3.0
+        grandchild.solid = true;
+        grandchild.physical = true;
+        grandchild.density = 1.0f;
+        grandchild.setGluedToParent(true);
+        grandchild.setThrust(new WWVector(0.0f, 15.0f, 0.0f));
+        grandchild.setThrustVelocity(new WWVector(0.0f, 100.0f, 0.0f));
+        child.addChild(grandchild);
+        world.addObject(grandchild);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 20; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        // Grandchild thrust at x=+3 (COM at x=+1.5) moves and spins entire 3-object chain rigidly
+        Assert.assertTrue("Grandchild +Y thrust should spin 3-level glued hierarchy around +Z: wz=" + parent.getAngularVelocity().z,
+                parent.getAngularVelocity().z > 20.0f);
+        WWVector childAbs = new WWVector();
+        WWVector grandAbs = new WWVector();
+        child.getAbsolutePosition(childAbs, world.getWorldTime() + 1000);
+        grandchild.getAbsolutePosition(grandAbs, world.getWorldTime() + 1000);
+
+        float comY = (parent.getPosition().y + childAbs.y + grandAbs.y) / 3.0f;
+        Assert.assertTrue("Compound COM of 3-level chain should move in +Y: comY=" + comY, comY > 0.2f);
+        Assert.assertEquals("Child local X must stay 1.5", 1.5f, child.getPosition().x, 1e-5f);
+        Assert.assertEquals("Grandchild local X must stay 1.5", 1.5f, grandchild.getPosition().x, 1e-5f);
+        Assert.assertEquals("Grandchild world distance from parent must stay 3.0",
+                3.0f, grandAbs.distanceFrom(parent.getPosition()), 1e-4f);
+    }
+
+    @Test
+    public void testUngluedOrNonPhysicalParentDoesNotGlueChild() {
+        // Part A: Both physical, gluedToParent = false -> child moves independently
+        WWWorld worldA = new WWWorld();
+        worldA.setGravity(0.0f);
+
+        WWBox parentA = new WWBox(1.0f, 1.0f, 1.0f);
+        parentA.setPosition(0.0f, 0.0f, 0.0f);
+        parentA.solid = true;
+        parentA.physical = true;
+        parentA.density = 1.0f;
+        worldA.addObject(parentA);
+
+        WWBox childA = new WWBox(1.0f, 1.0f, 1.0f);
+        childA.setPosition(2.0f, 0.0f, 0.0f);
+        childA.solid = true;
+        childA.physical = true;
+        childA.density = 1.0f;
+        childA.setGluedToParent(false);
+        childA.setThrust(new WWVector(10.0f, 0.0f, 0.0f));
+        childA.setThrustVelocity(new WWVector(100.0f, 0.0f, 0.0f));
+        parentA.addChild(childA);
+        worldA.addObject(childA);
+
+        NeonPhysicsThread threadA = new NeonPhysicsThread(worldA, 20);
+        for (int i = 0; i < 25; i++) {
+            threadA.updateDynamicProperties(20);
+            threadA.performIteration(20);
+        }
+
+        Assert.assertEquals("Parent should stay stationary when child is NOT glued", 0.0f, parentA.getPosition().x, 1e-5f);
+        Assert.assertTrue("Unglued child should move independently under its own thrust: x=" + childA.getPosition().x,
+                childA.getPosition().x > 3.0f);
+
+        // Part B: Non-physical parent + physical child with gluedToParent = true -> child moves independently
+        WWWorld worldB = new WWWorld();
+        worldB.setGravity(0.0f);
+
+        WWBox parentB = new WWBox(1.0f, 1.0f, 1.0f);
+        parentB.setPosition(0.0f, 0.0f, 0.0f);
+        parentB.solid = true;
+        parentB.physical = false;
+        parentB.density = 1.0f;
+        worldB.addObject(parentB);
+
+        WWBox childB = new WWBox(1.0f, 1.0f, 1.0f);
+        childB.setPosition(2.0f, 0.0f, 0.0f);
+        childB.solid = true;
+        childB.physical = true;
+        childB.density = 1.0f;
+        childB.setGluedToParent(true);
+        childB.setThrust(new WWVector(10.0f, 0.0f, 0.0f));
+        childB.setThrustVelocity(new WWVector(100.0f, 0.0f, 0.0f));
+        parentB.addChild(childB);
+        worldB.addObject(childB);
+
+        NeonPhysicsThread threadB = new NeonPhysicsThread(worldB, 20);
+        for (int i = 0; i < 25; i++) {
+            threadB.updateDynamicProperties(20);
+            threadB.performIteration(20);
+        }
+
+        Assert.assertEquals("Non-physical parent must remain stationary", 0.0f, parentB.getPosition().x, 1e-5f);
+        Assert.assertTrue("Physical child of non-physical parent should move independently: x=" + childB.getPosition().x,
+                childB.getPosition().x > 3.0f);
+    }
+
+    @Test
+    public void testGluedBuoyancyOnHeavyParentAndBuoyantChild() {
+        WWWorld world = new WWWorld();
+
+        // Deep water pool: z in [-10, 0], density = 1.0
+        WWBox water = new WWBox(20.0f, 20.0f, 10.0f);
+        water.setPosition(0.0f, 0.0f, -5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.5f;
+        world.addObject(water);
+
+        // Heavy parent keel (volume = 1, density = 1.5 -> sinks on its own)
+        WWBox parentKeel = new WWBox(1.0f, 1.0f, 1.0f);
+        parentKeel.setPosition(0.0f, 0.0f, -1.5f);
+        parentKeel.solid = true;
+        parentKeel.physical = true;
+        parentKeel.density = 1.5f;
+        parentKeel.friction = 0.5f;
+        world.addObject(parentKeel);
+
+        // Glued light float on top (volume = 4, density = 0.2 -> average density = 2.3/5 = 0.46 < 1.0)
+        WWBox childFloat = new WWBox(2.0f, 2.0f, 1.0f);
+        childFloat.setPosition(0.0f, 0.0f, 1.0f);
+        childFloat.solid = true;
+        childFloat.physical = true;
+        childFloat.density = 0.2f;
+        childFloat.friction = 0.5f;
+        childFloat.setGluedToParent(true);
+        parentKeel.addChild(childFloat);
+        world.addObject(childFloat);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 150; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        // Combined assembly should rise and float near the water surface (keel submerged, float partially above z=0)
+        Assert.assertTrue("Buoyant glued child should lift heavy parent keel toward surface: parentZ=" + parentKeel.getPosition().z,
+                parentKeel.getPosition().z > -1.3f && parentKeel.getPosition().z < 0.2f);
+        Assert.assertEquals("Glued float child local Z must remain 1.0", 1.0f, childFloat.getPosition().z, 1e-5f);
+    }
 }
+
 

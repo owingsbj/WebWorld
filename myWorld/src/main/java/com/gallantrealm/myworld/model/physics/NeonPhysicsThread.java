@@ -9,6 +9,7 @@ import com.gallantrealm.myworld.model.WWVector;
 import com.gallantrealm.myworld.model.WWWorld;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /**
  * This thread performs updates to the world according to physical properties. This involves detecting collision and
@@ -49,6 +50,14 @@ import java.util.ArrayList;
  * 	<li>
  * Flat-face settling & noise floor (clampFlatFaceSettling): Critically damps micro-tilt settling on nearly parallel faces
  * and snaps sub-0.01°/s angular velocity dust to zero when no external torque is applied.
+ * </ul>
+ * <li>
+ * Glued parent-child compound rigid bodies (buildGluedAssemblies, performCompoundIteration, resolveCompoundContactGroup):
+ * When both a parent and a child (or multi-level chain) are physical and {@code child.isGluedToParent()} is true,
+ * the hierarchy is simulated as a single rigid compound body with combined mass, compound center of mass, exact 3×3
+ * parallel-axis inertia tensor, summed member thrust/torque/buoyancy, and unified multi-member convex-hull contact
+ * resolution so forces and impacts on either parent or child affect the entire glued assembly without relative drift.
+ * </ul>
  */
 public class NeonPhysicsThread extends PhysicsThread {
 
@@ -130,10 +139,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final WWVector restoreAxis = new WWVector();
 	private final WWVector slipPerp = new WWVector();
 	private final WWVector edgeProbeBase = new WWVector();
-	private final float[] pgsS1 = new float[4];
-	private final float[] pgsS2 = new float[4];
-	private final float[] pgsTarget = new float[4];
-	private final float[] pgsAcc = new float[4];
+	private float[] pgsS1 = new float[16];
+	private float[] pgsS2 = new float[16];
+	private float[] pgsTarget = new float[16];
+	private float[] pgsAcc = new float[16];
+	private float[] hullX = new float[16];
+	private float[] hullY = new float[16];
 	private final WWVector tempInertia = new WWVector();
 	private final WWVector localCom1 = new WWVector();
 	private final WWVector comOffset1 = new WWVector();
@@ -158,6 +169,93 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final WWVector faceSampleBest = new WWVector();
 	private final WWVector obj2BoundSample = new WWVector();
 
+	// Glued parent-child compound rigid-body assembly state and scratch buffers
+	private final ArrayList<GluedAssembly> activeAssemblies = new ArrayList<GluedAssembly>();
+	private final ArrayList<GluedAssembly> assemblyPool = new ArrayList<GluedAssembly>();
+	private int[] objectToAssemblyIndex = new int[0];
+	private boolean hasGluedAssemblies;
+	private final ArrayList<MemberContact> memberContacts = new ArrayList<MemberContact>();
+	private final ArrayList<MemberContact> contactPool = new ArrayList<MemberContact>();
+	private final ArrayList<MemberContact> groupContacts = new ArrayList<MemberContact>();
+	private final WWVector accumPosDelta = new WWVector();
+	private final WWVector memberPos = new WWVector();
+	private final WWQuaternion memberRot = new WWQuaternion();
+	private final WWVector memberCom = new WWVector();
+	private final WWVector memForce = new WWVector();
+	private final WWVector memTorque = new WWVector();
+	private final WWVector memThrustVel = new WWVector();
+	private final WWVector memTorqueVel = new WWVector();
+	private final WWVector memVel = new WWVector();
+	private final WWVector root2Pos = new WWVector();
+	private final WWQuaternion root2Rot = new WWQuaternion();
+	private final WWVector parentAbsPos = new WWVector();
+	private final WWQuaternion parentAbsRot = new WWQuaternion();
+	private final WWVector localSavePos = new WWVector();
+	private final WWQuaternion localSaveRot = new WWQuaternion();
+	private final WWVector savedVel = new WWVector();
+	private final WWVector savedAngVel = new WWVector();
+	private final WWVector compTempVecA = new WWVector();
+	private final WWVector compTempVecB = new WWVector();
+	private final WWVector compTempVecC = new WWVector();
+	private final WWVector compE1 = new WWVector();
+	private final WWVector compE2 = new WWVector();
+	private final WWVector compE3 = new WWVector();
+	private final WWVector memberFaceNormal = new WWVector();
+	private final WWVector obj2WorldVel = new WWVector();
+	private final WWVector memberWorldVel = new WWVector();
+	private final float[] patchBounds = new float[4];
+
+	private static final class GluedAssembly {
+		WWObject root;
+		final ArrayList<WWObject> members = new ArrayList<WWObject>();
+		final ArrayList<WWVector> relPositions = new ArrayList<WWVector>();
+		final ArrayList<WWQuaternion> relRotations = new ArrayList<WWQuaternion>();
+		final ArrayList<WWVector> memberLocalComs = new ArrayList<WWVector>();
+		final WWVector compoundLocalCom = new WWVector();
+		final float[] invInertiaLocal = new float[9];
+		float totalMass;
+		boolean hasAnyMass;
+
+		void reset(WWObject root) {
+			this.root = root;
+			members.clear();
+			members.add(root);
+			totalMass = 0.0f;
+			hasAnyMass = false;
+			compoundLocalCom.zero();
+			Arrays.fill(invInertiaLocal, 0.0f);
+		}
+
+		void ensureMemberBuffers(int count) {
+			while (relPositions.size() < count) {
+				relPositions.add(new WWVector());
+				relRotations.add(new WWQuaternion());
+				memberLocalComs.add(new WWVector());
+			}
+		}
+	}
+
+	private static final class MemberContact {
+		WWObject member;
+		final WWVector memberPos = new WWVector();
+		final WWQuaternion memberRot = new WWQuaternion();
+		final WWVector memberCom = new WWVector();
+		WWObject object2;
+		WWObject root2;
+		GluedAssembly asm2;
+		final WWVector position2 = new WWVector();
+		final WWVector originalPosition2 = new WWVector();
+		final WWQuaternion rotation2 = new WWQuaternion();
+		final WWVector root2Pos = new WWVector();
+		final WWQuaternion root2Rot = new WWQuaternion();
+		final WWVector overlapPoint = new WWVector();
+		final WWVector overlapVector = new WWVector();
+		final WWVector unitNormal = new WWVector();
+		float cachedRayDepth;
+		boolean restingContact;
+		boolean grouped;
+	}
+
 	public NeonPhysicsThread(WWWorld world, int iterationTime) {
 		super(world, iterationTime);
 	}
@@ -181,6 +279,102 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	@Override
+	public void updateDynamicProperties(long timeIncrement) {
+		if (timeIncrement <= 0) {
+			return;
+		}
+		buildGluedAssemblies();
+		WWObject[] objects = world.objects;
+		int lastObjectIndex = world.lastObjectIndex;
+		float deltaTime = timeIncrement / 1000.0f;
+
+		if (hasGluedAssemblies) {
+			long currentWorldTime = world.getWorldTime();
+			for (int a = 0; a < activeAssemblies.size(); a++) {
+				absorbGluedChildrenVelocity(activeAssemblies.get(a), currentWorldTime);
+			}
+		}
+
+		for (int i = 0; i <= lastObjectIndex; i++) {
+			WWObject object = objects[i];
+			if (object != null && !object.fixed && !object.deleted) {
+				GluedAssembly asm = getAssemblyFor(object);
+				if (asm != null) {
+					if (object != asm.root) {
+						// Glued child moves rigidly with its parent; keep local velocity/angularVelocity zero
+						// and advance only texture animations.
+						object.getVelocity().zero();
+						object.getAngularVelocity().zero();
+						object.updateDynamicProperties(timeIncrement);
+					} else {
+						updateCompoundRootDynamicProperties(asm, timeIncrement, deltaTime);
+					}
+				} else {
+					object.updateDynamicProperties(timeIncrement);
+				}
+			}
+		}
+
+		if (hasGluedAssemblies) {
+			for (int a = 0; a < activeAssemblies.size(); a++) {
+				invalidateAssemblyTransformCache(activeAssemblies.get(a));
+			}
+		}
+	}
+
+	private void updateCompoundRootDynamicProperties(GluedAssembly asm, long timeIncrement, float deltaTime) {
+		WWObject root = asm.root;
+		WWVector rootPos = root.getPosition();
+		WWQuaternion rootRot = root.getRotation();
+		WWVector rootVel = root.getVelocity();
+		WWVector rootAngVel = root.getAngularVelocity();
+
+		// Advance textures (and any subclass dynamic properties) without moving/rotating root yet
+		rootVel.copyInto(savedVel);
+		rootAngVel.copyInto(savedAngVel);
+		rootVel.zero();
+		rootAngVel.zero();
+		root.updateDynamicProperties(timeIncrement);
+		savedVel.copyInto(rootVel);
+		savedAngVel.copyInto(rootAngVel);
+
+		// Integrate root position and rotation, orbiting around the compound center of mass when free
+		if (root.physical && root.freedomMoveX && root.freedomMoveY && root.freedomMoveZ
+				&& (rootAngVel.x != 0.0f || rootAngVel.y != 0.0f || rootAngVel.z != 0.0f)
+				&& !asm.compoundLocalCom.isZero()) {
+			comOffset1.set(asm.compoundLocalCom);
+			rootRot.rotateVector(comOffset1);
+			w1Rad.set(rootAngVel).scale(1.0f / FastMath.TODEGREES);
+			tempCross.set(w1Rad).cross(comOffset1);
+			float vcx = rootVel.x + tempCross.x;
+			float vcy = rootVel.y + tempCross.y;
+			float vcz = rootVel.z + tempCross.z;
+			float angle = root.getAngularVelocityLength() * deltaTime;
+			rootRot.prespin(angle, rootAngVel.x, rootAngVel.y, rootAngVel.z);
+			compTempVecA.set(asm.compoundLocalCom);
+			rootRot.rotateVector(compTempVecA);
+			rootPos.x += comOffset1.x + vcx * deltaTime - compTempVecA.x;
+			rootPos.y += comOffset1.y + vcy * deltaTime - compTempVecA.y;
+			rootPos.z += comOffset1.z + vcz * deltaTime - compTempVecA.z;
+			tempCross.set(w1Rad).cross(compTempVecA);
+			rootVel.x = vcx - tempCross.x;
+			rootVel.y = vcy - tempCross.y;
+			rootVel.z = vcz - tempCross.z;
+		} else {
+			rootPos.x += rootVel.x * deltaTime;
+			rootPos.y += rootVel.y * deltaTime;
+			rootPos.z += rootVel.z * deltaTime;
+			if (rootAngVel.x != 0.0f || rootAngVel.y != 0.0f || rootAngVel.z != 0.0f) {
+				float angle = root.getAngularVelocityLength() * deltaTime;
+				rootRot.prespin(angle, rootAngVel.x, rootAngVel.y, rootAngVel.z);
+			}
+		}
+		if (!rootVel.isZero() || !rootAngVel.isZero()) {
+			invalidateAssemblyTransformCache(asm);
+		}
+	}
+
+	@Override
 	public void performIteration(long timeIncrement) {
 		if (timeIncrement <= 0) {
 			return;
@@ -199,6 +393,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		previousCollidedObjects = newCollidedObjects;
 		newCollidedObjects = temp;
 
+		buildGluedAssemblies();
+		if (hasGluedAssemblies) {
+			for (int a = 0; a < activeAssemblies.size(); a++) {
+				absorbGluedChildrenVelocity(activeAssemblies.get(a), worldTime);
+			}
+		}
+
 		WWObject[] objects = world.getObjects();
 		int lastObjectIndex = world.lastObjectIndex;
 		for (int i = 0; i <= lastObjectIndex; i++) {
@@ -211,6 +412,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 			// objects are not influenced by other objects (but do influence other objects
 			// by being tested in the inner loop below).
 			if (object != null && object.physical && !object.deleted) {
+				GluedAssembly asm = getAssemblyFor(object);
+				if (asm != null) {
+					if (object != asm.root) {
+						// Glued physical child: simulated rigidly as part of its glued root assembly.
+						object.getVelocity().zero();
+						object.getAngularVelocity().zero();
+						continue;
+					}
+					performCompoundIteration(asm, objects, lastObjectIndex, worldTime, deltaTime, queuedUpdates);
+					continue;
+				}
 
 //				synchronized (object) { // to keep it from being modified
 
@@ -392,7 +604,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 												// Resting contact persistence: when previous separation left objects flush (gap ~ 0)
 												// and they are not moving apart, probe a tiny skin depth so resting objects do not
 												// free-fall on alternating frames or creep downhill on slopes.
-												relativeVelocity.set(velocity).subtract(object2.getVelocity());
+												getWorldVelocityAt(object2, probePoint, worldTime, obj2WorldVel);
+												relativeVelocity.set(velocity).subtract(obj2WorldVel);
 												if (relativeVelocity.dot(prevNormal) >= -0.01f && totalForce.dot(prevNormal) > 0.0f) {
 													float skin = Math.min(0.005f, 0.02f * objectExtent);
 													probeTemp.set(
@@ -412,7 +625,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 											// Hollow/torus fallback: probe guaranteed-solid support points along prevNormal, slightly tilted perimeter dirs, and previous localOverlapPoint
 											buildTangentBasis(prevNormal, prevNormal, restAxis1, restAxis2);
 											boolean allowRestSkin = false;
-											relativeVelocity.set(velocity).subtract(object2.getVelocity());
+											getWorldVelocityAt(object2, position2, worldTime, obj2WorldVel);
+											relativeVelocity.set(velocity).subtract(obj2WorldVel);
 											if (relativeVelocity.dot(prevNormal) >= -0.01f && totalForce.dot(prevNormal) > 0.0f) {
 												allowRestSkin = true;
 											}
@@ -501,11 +715,21 @@ public class NeonPhysicsThread extends PhysicsThread {
 								unitOverlapVector.set(overlapVector).normalize();
 								position2.copyInto(originalPosition2);
 
+								GluedAssembly asm2 = getAssemblyFor(object2);
+								WWObject root2 = (asm2 != null) ? asm2.root : object2;
+								if (asm2 != null) {
+									root2.getAbsolutePosition(root2Pos, worldTime);
+									root2.getAbsoluteRotation(root2Rot, worldTime);
+								} else {
+									position2.copyInto(root2Pos);
+									rotation2.copyInto(root2Rot);
+								}
+
 								// Adjust positions if solid vs solid (skip for flush resting contact)
 								if (object.solid && object2.solid && !restingContact) {
 									// move objects away from each other based on mass
 									float mass1 = object.getMass();
-									float mass2 = object2.getMass();
+									float mass2 = (asm2 != null) ? asm2.totalMass : object2.getMass();
 									float totalMass = mass1 + mass2;
 									float ratio1 = 0.5f;
 									float ratio2 = 0.5f;
@@ -513,7 +737,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 										ratio1 = mass2 / totalMass;
 										ratio2 = mass1 / totalMass;
 									}
-									if (!object2.physical) {
+									if (!root2.physical) {
 										ratio1 = 1.0f;
 										ratio2 = 0.0f;
 									}
@@ -524,13 +748,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 									position.subtract(adjustVector);
 									com1.set(position).add(comOffset1);
 
-									// Adjust object2 immediately so they fully separate
-									if (object2.physical && ratio2 > 0) {
+									// Adjust object2 (or its glued root) immediately so they fully separate
+									if (root2.physical && ratio2 > 0) {
 										tempPoint.set(overlapVector).scale(ratio2);
-										applyMovementFreedom(tempPoint, object2, rotation2);
+										applyMovementFreedom(tempPoint, root2, root2Rot);
 										if (!tempPoint.isZero()) {
 											position2.add(tempPoint);
-											object2.setOrientation(position2, rotation2, null, null, worldTime);
+											root2Pos.add(tempPoint);
+											setObjectOrientationFromAbsolute(root2, root2Pos, root2Rot, null, null, worldTime, asm2);
 										}
 									}
 								}
@@ -538,7 +763,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 								// --- APPLY PHYSICS BASED ON SOLID STATE ---
 								// 1. Solid vs Solid
 								if (object.solid && object2.solid) {
-									resolveSolidContact(object, object2, worldTime, deltaTime, cachedRayDepth, restingContact);
+									resolveSolidContact(object, object2, asm2, worldTime, deltaTime, cachedRayDepth, restingContact);
 								}
 								// 2. Object1 Solid vs Object2 Liquid/Gas
 								else if (object.solid && !object2.solid) {
@@ -569,7 +794,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 									// solid-in-liquid/gas friction
 									float friction = FastMath.min(object.friction, object2.friction);
 									if (friction > 0) {
-										frictionVForce.set(object2.getVelocity()).subtract(velocity).scale(10 * friction);
+										getWorldVelocityAt(object2, position, worldTime, obj2WorldVel);
+										frictionVForce.set(obj2WorldVel).subtract(velocity).scale(10 * friction);
 										totalForce.add(frictionVForce);
 
 										frictionAForce.zero().subtract(angularVelocity).scale(10 * friction);
@@ -619,7 +845,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 						if (queueUpdates) {
 							queuedUpdates.add(new QueuedUpdate(object, position.clone(), rotation.clone(), velocity.clone(), angularVelocity.clone(), worldTime));
 						} else {
-							object.setOrientation(position, rotation, velocity, angularVelocity, worldTime);
+							setObjectOrientationFromAbsolute(object, position, rotation, velocity, angularVelocity, worldTime, null);
 						}
 					}
 				}
@@ -1766,7 +1992,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 	 * Resolves solid-vs-solid normal reaction, restitution, restoring support torque, and Coulomb friction
 	 * (both static and kinetic) in a coupled impulse-based formulation.
 	 */
-	private void resolveSolidContact(WWObject object, WWObject object2, long worldTime, float deltaTime, float cachedRayDepth, boolean restingContact) {
+	private void resolveSolidContact(WWObject object, WWObject object2, GluedAssembly asm2, long worldTime, float deltaTime, float cachedRayDepth, boolean restingContact) {
+		WWObject root2 = (asm2 != null) ? asm2.root : object2;
 		// 1. Cancel external force component pushing into the surface and record normal reaction acceleration
 		float forceIntoSurface = totalForce.dot(unitOverlapVector);
 		float normalAccel = 0.0f;
@@ -1783,16 +2010,34 @@ public class NeonPhysicsThread extends PhysicsThread {
 		// 2. Measure generic contact support geometry (lever arm and flat support intervals intersected with object2)
 		r1.set(overlapPoint).subtract(originalCom1);
 		object2.getCenterOfMass(localCom2);
-		boolean hasComOffset2 = !localCom2.isZero();
-		if (hasComOffset2) {
-			comOffset2.set(localCom2);
-			rotation2.rotateVector(comOffset2);
-			com2.set(position2).add(comOffset2);
-			originalCom2.set(originalPosition2).add(comOffset2);
+		if (!localCom2.isZero()) {
+			compTempVecA.set(localCom2);
+			rotation2.rotateVector(compTempVecA);
+			originalCom2.set(originalPosition2).add(compTempVecA);
 		} else {
-			comOffset2.zero();
-			com2.set(position2);
 			originalCom2.set(originalPosition2);
+		}
+		boolean hasComOffset2;
+		if (asm2 != null) {
+			hasComOffset2 = !asm2.compoundLocalCom.isZero();
+			if (hasComOffset2) {
+				comOffset2.set(asm2.compoundLocalCom);
+				root2Rot.rotateVector(comOffset2);
+				com2.set(root2Pos).add(comOffset2);
+			} else {
+				comOffset2.zero();
+				com2.set(root2Pos);
+			}
+		} else {
+			hasComOffset2 = !localCom2.isZero();
+			if (hasComOffset2) {
+				comOffset2.set(localCom2);
+				rotation2.rotateVector(comOffset2);
+				com2.set(position2).add(comOffset2);
+			} else {
+				comOffset2.zero();
+				com2.set(position2);
+			}
 		}
 		r2.set(overlapPoint).subtract(com2);
 		float dOv = r1.dot(unitOverlapVector);
@@ -1906,7 +2151,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 		if (tangentialForce.length() > 0.0001f) {
 			buildTangentBasis(unitOverlapVector, tangentialForce, t1, t2);
 		} else {
-			relativeVelocity.set(velocity).subtract(object2.getVelocity());
+			getWorldVelocityAt(object2, overlapPoint, worldTime, obj2WorldVel);
+			relativeVelocity.set(velocity).subtract(obj2WorldVel);
 			float relVelDot = relativeVelocity.dot(unitOverlapVector);
 			vTangential.set(
 					relativeVelocity.x - relVelDot * unitOverlapVector.x,
@@ -2168,8 +2414,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 		// 3. Multi-point Projected Gauss-Seidel normal impact / bounce solver over support patch extremes
 		float invDeg = 1.0f / FastMath.TODEGREES;
 		w1Rad.set(angularVelocity).scale(invDeg);
-		obj2Velocity.set(object2.getVelocity());
-		obj2AngularVelocity.set(object2.getAngularVelocity());
+		obj2Velocity.set(root2.getVelocity());
+		obj2AngularVelocity.set(root2.getAngularVelocity());
 		w2Rad.set(obj2AngularVelocity).scale(invDeg);
 		if (hasComOffset2) {
 			tempCross2.set(w2Rad).cross(comOffset2);
@@ -2179,9 +2425,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 		v2Contact.set(obj2Velocity).add(obj2SpinVel);
 
 		float mass1 = Math.max(object.getMass(), 0.0001f);
-		float mass2 = object2.physical ? Math.max(object2.getMass(), 0.0001f) : 0.0f;
+		float mass2 = root2.physical ? Math.max((asm2 != null ? asm2.totalMass : object2.getMass()), 0.0001f) : 0.0f;
 		float invMass1 = 1.0f / mass1;
-		float invMass2 = object2.physical ? (1.0f / mass2) : 0.0f;
+		float invMass2 = root2.physical ? (1.0f / mass2) : 0.0f;
 		boolean obj2VelModified = false;
 
 		float restitution = computeRestitution(object.elasticity, object2.elasticity);
@@ -2278,9 +2524,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 				float rotTerm1 = tempCross.dot(tempInvInertia);
 
 				float rotTerm2 = 0.0f;
-				if (object2.physical) {
+				if (root2.physical) {
 					tempCross2.set(r2).cross(unitOverlapVector);
-					applyInverseInertia(tempCross2, object2, rotation2, tempInvInertia2);
+					applyBodyInverseInertia(tempCross2, root2, asm2, root2Rot, tempInvInertia2);
 					rotTerm2 = tempCross2.dot(tempInvInertia2);
 				}
 
@@ -2300,7 +2546,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 						angularVelocity.z -= jSym * tempInvInertia.z * FastMath.TODEGREES;
 						w1Rad.set(angularVelocity).scale(invDeg);
 					}
-					if (object2.physical) {
+					if (root2.physical) {
 						float jSym2 = jSym * mass1 * invMass2;
 						obj2Velocity.x += jSym2 * unitOverlapVector.x;
 						obj2Velocity.y += jSym2 * unitOverlapVector.y;
@@ -2342,9 +2588,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 					}
 
 					float rotTerm2 = 0.0f;
-					if (object2.physical) {
+					if (root2.physical) {
 						tempCross2.set(r2).cross(unitOverlapVector);
-						applyInverseInertia(tempCross2, object2, rotation2, tempInvInertia2);
+						applyBodyInverseInertia(tempCross2, root2, asm2, root2Rot, tempInvInertia2);
 						rotTerm2 = tempCross2.dot(tempInvInertia2);
 					}
 
@@ -2372,7 +2618,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 						w1Rad.set(angularVelocity).scale(invDeg);
 					}
 
-					if (object2.physical) {
+					if (root2.physical) {
 						float appliedJ2 = appliedJ1 * mass1 * invMass2;
 						obj2Velocity.x += appliedJ2 * unitOverlapVector.x;
 						obj2Velocity.y += appliedJ2 * unitOverlapVector.y;
@@ -2621,14 +2867,2140 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 
 		if (obj2VelModified) {
-			applyRotationFreedom(obj2AngularVelocity, object2, rotation2);
+			applyRotationFreedom(obj2AngularVelocity, root2, root2Rot);
 			if (hasComOffset2) {
 				w2Rad.set(obj2AngularVelocity).scale(invDeg);
 				tempCross2.set(w2Rad).cross(comOffset2);
 				obj2Velocity.subtract(tempCross2);
 			}
-			applyMovementFreedom(obj2Velocity, object2, rotation2);
-			object2.setOrientation(position2, rotation2, obj2Velocity, obj2AngularVelocity, worldTime);
+			applyMovementFreedom(obj2Velocity, root2, root2Rot);
+			setObjectOrientationFromAbsolute(root2, root2Pos, root2Rot, obj2Velocity, obj2AngularVelocity, worldTime, asm2);
+		}
+	}
+
+	// =========================================================================
+	// Glued Parent-Child Compound Rigid Body Assembly Support
+	// =========================================================================
+
+	/**
+	 * Returns the highest ancestor to which {@code object} is rigidly glued.
+	 * A child is glued to its parent if and only if both parent and child are physical,
+	 * neither is deleted, and {@code child.isGluedToParent()} is true.
+	 */
+	private WWObject getGluedRoot(WWObject object) {
+		if (object == null || !object.physical || object.deleted) {
+			return object;
+		}
+		WWObject current = object;
+		WWObject[] objects = world.getObjects();
+		int depth = 0;
+		while (current.parentId != 0 && current.isGluedToParent() && depth < 64) {
+			int pid = current.parentId;
+			if (pid < 0 || pid >= objects.length) {
+				break;
+			}
+			WWObject parent = objects[pid];
+			if (parent == null || parent.deleted || !parent.physical) {
+				break;
+			}
+			current = parent;
+			depth++;
+		}
+		return current;
+	}
+
+	/**
+	 * Discovers all active glued compound bodies (roots with at least one glued physical descendant)
+	 * and computes their compound mass, center of mass, and 3x3 inverse inertia tensor.
+	 */
+	private void buildGluedAssemblies() {
+		assemblyPool.addAll(activeAssemblies);
+		activeAssemblies.clear();
+
+		WWObject[] objects = world.getObjects();
+		int lastObjectIndex = world.lastObjectIndex;
+		boolean foundGlued = false;
+		for (int i = 0; i <= lastObjectIndex; i++) {
+			WWObject obj = objects[i];
+			if (obj != null && obj.physical && !obj.deleted && obj.parentId != 0 && obj.isGluedToParent()) {
+				int pid = obj.parentId;
+				if (pid >= 0 && pid < objects.length) {
+					WWObject parent = objects[pid];
+					if (parent != null && parent.physical && !parent.deleted) {
+						foundGlued = true;
+						break;
+					}
+				}
+			}
+		}
+		hasGluedAssemblies = foundGlued;
+		if (!foundGlued) {
+			return;
+		}
+
+		if (objectToAssemblyIndex.length <= lastObjectIndex) {
+			objectToAssemblyIndex = new int[Math.max(lastObjectIndex + 1, objects.length)];
+		}
+		for (int i = 0; i <= lastObjectIndex; i++) {
+			objectToAssemblyIndex[i] = -1;
+		}
+
+		for (int i = 0; i <= lastObjectIndex; i++) {
+			WWObject obj = objects[i];
+			if (obj == null || !obj.physical || obj.deleted) {
+				continue;
+			}
+			WWObject root = getGluedRoot(obj);
+			if (root != obj) {
+				int rootIdx = root.getId();
+				if (rootIdx < 0 || rootIdx >= objectToAssemblyIndex.length) {
+					continue;
+				}
+				int asmIdx = objectToAssemblyIndex[rootIdx];
+				GluedAssembly asm;
+				if (asmIdx < 0) {
+					asm = assemblyPool.isEmpty() ? new GluedAssembly() : assemblyPool.remove(assemblyPool.size() - 1);
+					asm.reset(root);
+					asmIdx = activeAssemblies.size();
+					activeAssemblies.add(asm);
+					objectToAssemblyIndex[rootIdx] = asmIdx;
+				} else {
+					asm = activeAssemblies.get(asmIdx);
+				}
+				int objIdx = obj.getId();
+				if (objIdx >= 0 && objIdx < objectToAssemblyIndex.length && objectToAssemblyIndex[objIdx] < 0) {
+					asm.members.add(obj);
+					objectToAssemblyIndex[objIdx] = asmIdx;
+				}
+			}
+		}
+
+		for (int a = 0; a < activeAssemblies.size(); a++) {
+			computeAssemblyMassProperties(activeAssemblies.get(a), objects);
+		}
+	}
+
+	private GluedAssembly getAssemblyFor(WWObject object) {
+		if (!hasGluedAssemblies || object == null) {
+			return null;
+		}
+		int id = object.getId();
+		if (id < 0 || id >= objectToAssemblyIndex.length) {
+			return null;
+		}
+		int asmIdx = objectToAssemblyIndex[id];
+		return (asmIdx >= 0) ? activeAssemblies.get(asmIdx) : null;
+	}
+
+	private void invalidateAssemblyTransformCache(GluedAssembly asm) {
+		int count = asm.members.size();
+		for (int m = 0; m < count; m++) {
+			asm.members.get(m).invalidateAbsoluteTransformCache();
+		}
+	}
+
+	/**
+	 * Computes each member's local transform relative to {@code asm.root}, the compound total mass,
+	 * compound center of mass in root's local frame, and the 3x3 symmetric per-unit-mass inverse inertia
+	 * tensor in root's local frame (via rotation + Parallel Axis Theorem, respecting root's rotational freedoms).
+	 */
+	private void computeAssemblyMassProperties(GluedAssembly asm, WWObject[] objects) {
+		WWObject root = asm.root;
+		int count = asm.members.size();
+		asm.ensureMemberBuffers(count);
+
+		float totalMass = 0.0f;
+		float comX = 0.0f;
+		float comY = 0.0f;
+		float comZ = 0.0f;
+
+		for (int m = 0; m < count; m++) {
+			WWObject member = asm.members.get(m);
+			WWVector relPos = asm.relPositions.get(m);
+			WWQuaternion relRot = asm.relRotations.get(m);
+			WWVector mLocalCom = asm.memberLocalComs.get(m);
+			member.getCenterOfMass(mLocalCom);
+
+			if (member == root) {
+				relPos.zero();
+				relRot.set(1.0f, 0.0f, 0.0f, 0.0f);
+			} else {
+				member.getPosition(relPos);
+				member.getRotation(relRot);
+				WWObject cur = member;
+				int depth = 0;
+				while (cur.parentId != 0 && cur.parentId != root.getId() && depth < 64) {
+					WWObject parent = objects[cur.parentId];
+					if (parent == null) {
+						break;
+					}
+					WWQuaternion pRot = parent.getRotation();
+					pRot.rotateVector(relPos);
+					relPos.add(parent.getPosition());
+					relRot.prerotate(pRot);
+					cur = parent;
+					depth++;
+				}
+			}
+
+			float mass = member.getMass();
+			if (mass > 0.0f) {
+				compTempVecA.set(mLocalCom);
+				relRot.rotateVector(compTempVecA);
+				compTempVecA.add(relPos);
+				totalMass += mass;
+				comX += mass * compTempVecA.x;
+				comY += mass * compTempVecA.y;
+				comZ += mass * compTempVecA.z;
+			}
+		}
+
+		asm.totalMass = totalMass;
+		asm.hasAnyMass = totalMass > 0.0001f;
+		if (asm.hasAnyMass) {
+			float invTotal = 1.0f / totalMass;
+			asm.compoundLocalCom.set(comX * invTotal, comY * invTotal, comZ * invTotal);
+		} else {
+			root.getCenterOfMass(asm.compoundLocalCom);
+		}
+
+		// Accumulate 3x3 symmetric inertia tensor about compoundLocalCom in root's local frame
+		float ixx = 0.0f, iyy = 0.0f, izz = 0.0f;
+		float ixy = 0.0f, ixz = 0.0f, iyz = 0.0f;
+
+		if (asm.hasAnyMass) {
+			for (int m = 0; m < count; m++) {
+				WWObject member = asm.members.get(m);
+				float mass = member.getMass();
+				if (mass <= 0.0f) {
+					continue;
+				}
+				WWVector relPos = asm.relPositions.get(m);
+				WWQuaternion relRot = asm.relRotations.get(m);
+				WWVector mLocalCom = asm.memberLocalComs.get(m);
+
+				// Member's own inertia rotated into root's local frame: Q * diag(Ix, Iy, Iz) * Q^T
+				member.getMomentOfInertia(tempInertia);
+				compE1.set(1.0f, 0.0f, 0.0f);
+				compE2.set(0.0f, 1.0f, 0.0f);
+				compE3.set(0.0f, 0.0f, 1.0f);
+				relRot.rotateVector(compE1);
+				relRot.rotateVector(compE2);
+				relRot.rotateVector(compE3);
+
+				float ix = tempInertia.x;
+				float iy = tempInertia.y;
+				float iz = tempInertia.z;
+				ixx += ix * compE1.x * compE1.x + iy * compE2.x * compE2.x + iz * compE3.x * compE3.x;
+				iyy += ix * compE1.y * compE1.y + iy * compE2.y * compE2.y + iz * compE3.y * compE3.y;
+				izz += ix * compE1.z * compE1.z + iy * compE2.z * compE2.z + iz * compE3.z * compE3.z;
+				ixy += ix * compE1.x * compE1.y + iy * compE2.x * compE2.y + iz * compE3.x * compE3.y;
+				ixz += ix * compE1.x * compE1.z + iy * compE2.x * compE2.z + iz * compE3.x * compE3.z;
+				iyz += ix * compE1.y * compE1.z + iy * compE2.y * compE2.z + iz * compE3.y * compE3.z;
+
+				// Parallel Axis Theorem shift from member COM to compoundLocalCom
+				compTempVecA.set(mLocalCom);
+				relRot.rotateVector(compTempVecA);
+				compTempVecA.add(relPos).subtract(asm.compoundLocalCom);
+				float dx = compTempVecA.x;
+				float dy = compTempVecA.y;
+				float dz = compTempVecA.z;
+				ixx += mass * (dy * dy + dz * dz);
+				iyy += mass * (dx * dx + dz * dz);
+				izz += mass * (dx * dx + dy * dy);
+				ixy -= mass * dx * dy;
+				ixz -= mass * dx * dz;
+				iyz -= mass * dy * dz;
+			}
+			// Convert to per-unit-mass inertia tensor (K = I / totalMass)
+			float invTotal = 1.0f / totalMass;
+			ixx *= invTotal;
+			iyy *= invTotal;
+			izz *= invTotal;
+			ixy *= invTotal;
+			ixz *= invTotal;
+			iyz *= invTotal;
+		} else {
+			root.getUnitMomentOfInertia(tempInertia);
+			ixx = tempInertia.x;
+			iyy = tempInertia.y;
+			izz = tempInertia.z;
+		}
+
+		invertSymmetric3x3WithFreedoms(ixx, iyy, izz, ixy, ixz, iyz,
+				root.freedomRotateX, root.freedomRotateY, root.freedomRotateZ,
+				asm.invInertiaLocal);
+	}
+
+	/**
+	 * Inverts a 3x3 symmetric per-unit-mass inertia tensor restricted to the free rotational axes.
+	 */
+	private static void invertSymmetric3x3WithFreedoms(float ixx, float iyy, float izz,
+	                                                   float ixy, float ixz, float iyz,
+	                                                   boolean fx, boolean fy, boolean fz,
+	                                                   float[] out) {
+		Arrays.fill(out, 0.0f);
+		if (!fx && !fy && !fz) {
+			return;
+		}
+		float xx = Math.max(ixx, 0.0001f);
+		float yy = Math.max(iyy, 0.0001f);
+		float zz = Math.max(izz, 0.0001f);
+
+		if (fx && fy && fz) {
+			float c00 = yy * zz - iyz * iyz;
+			float c01 = ixz * iyz - ixy * zz;
+			float c02 = ixy * iyz - ixz * yy;
+			float c11 = xx * zz - ixz * ixz;
+			float c12 = ixy * ixz - xx * iyz;
+			float c22 = xx * yy - ixy * ixy;
+			float det = xx * c00 + ixy * c01 + ixz * c02;
+			if (det > 1e-10f) {
+				float invDet = 1.0f / det;
+				out[0] = c00 * invDet; out[1] = c01 * invDet; out[2] = c02 * invDet;
+				out[3] = c01 * invDet; out[4] = c11 * invDet; out[5] = c12 * invDet;
+				out[6] = c02 * invDet; out[7] = c12 * invDet; out[8] = c22 * invDet;
+			} else {
+				out[0] = 1.0f / xx;
+				out[4] = 1.0f / yy;
+				out[8] = 1.0f / zz;
+			}
+		} else if (fx && fy) {
+			float det = xx * yy - ixy * ixy;
+			if (det > 1e-10f) {
+				float invDet = 1.0f / det;
+				out[0] = yy * invDet;
+				out[1] = -ixy * invDet;
+				out[3] = -ixy * invDet;
+				out[4] = xx * invDet;
+			} else {
+				out[0] = 1.0f / xx;
+				out[4] = 1.0f / yy;
+			}
+		} else if (fx && fz) {
+			float det = xx * zz - ixz * ixz;
+			if (det > 1e-10f) {
+				float invDet = 1.0f / det;
+				out[0] = zz * invDet;
+				out[2] = -ixz * invDet;
+				out[6] = -ixz * invDet;
+				out[8] = xx * invDet;
+			} else {
+				out[0] = 1.0f / xx;
+				out[8] = 1.0f / zz;
+			}
+		} else if (fy && fz) {
+			float det = yy * zz - iyz * iyz;
+			if (det > 1e-10f) {
+				float invDet = 1.0f / det;
+				out[4] = zz * invDet;
+				out[5] = -iyz * invDet;
+				out[7] = -iyz * invDet;
+				out[8] = yy * invDet;
+			} else {
+				out[4] = 1.0f / yy;
+				out[8] = 1.0f / zz;
+			}
+		} else if (fx) {
+			out[0] = 1.0f / xx;
+		} else if (fy) {
+			out[4] = 1.0f / yy;
+		} else {
+			out[8] = 1.0f / zz;
+		}
+	}
+
+	/**
+	 * Applies the compound assembly's world-space inverse per-unit-mass inertia tensor to {@code vec}, writing to {@code out}.
+	 */
+	private void applyAssemblyInverseInertia(WWVector vec, GluedAssembly asm, WWQuaternion rootRot, WWVector out) {
+		out.set(vec);
+		if (out.isZero()) {
+			return;
+		}
+		rootRot.antirotateVector(out);
+		float x = out.x;
+		float y = out.y;
+		float z = out.z;
+		float[] inv = asm.invInertiaLocal;
+		out.x = inv[0] * x + inv[1] * y + inv[2] * z;
+		out.y = inv[3] * x + inv[4] * y + inv[5] * z;
+		out.z = inv[6] * x + inv[7] * y + inv[8] * z;
+		rootRot.rotateVector(out);
+	}
+
+	private void applyBodyInverseInertia(WWVector vec, WWObject body, GluedAssembly asm, WWQuaternion rot, WWVector out) {
+		if (asm != null) {
+			applyAssemblyInverseInertia(vec, asm, rot, out);
+		} else {
+			applyInverseInertia(vec, body, rot, out);
+		}
+	}
+
+	/**
+	 * Computes world position, rotation, and shape COM for member {@code m} of {@code asm}
+	 * given the root's world position and rotation.
+	 */
+	private void computeMemberWorldPose(GluedAssembly asm, int m, WWVector rootPos, WWQuaternion rootRot,
+	                                    WWVector outPos, WWQuaternion outRot, WWVector outCom) {
+		WWVector relPos = asm.relPositions.get(m);
+		WWQuaternion relRot = asm.relRotations.get(m);
+		WWVector mLocalCom = asm.memberLocalComs.get(m);
+
+		if (m == 0) {
+			rootPos.copyInto(outPos);
+			rootRot.copyInto(outRot);
+		} else {
+			outPos.set(relPos);
+			rootRot.rotateVector(outPos);
+			outPos.add(rootPos);
+			relRot.copyInto(outRot);
+			outRot.prerotate(rootRot);
+		}
+		if (!mLocalCom.isZero()) {
+			outCom.set(mLocalCom);
+			outRot.rotateVector(outCom);
+			outCom.add(outPos);
+		} else {
+			outPos.copyInto(outCom);
+		}
+	}
+
+	/**
+	 * Writes the world-space velocity of {@code obj} at {@code worldPoint} into {@code outVel}.
+	 * For a glued child, this derives the rigid-body velocity from its glued root.
+	 */
+	private void getWorldVelocityAt(WWObject obj, WWVector worldPoint, long worldTime, WWVector outVel) {
+		GluedAssembly asm = getAssemblyFor(obj);
+		if (asm != null) {
+			WWObject root = asm.root;
+			root.getVelocity(outVel);
+			WWVector rootAngVel = root.getAngularVelocity();
+			if (!rootAngVel.isZero()) {
+				root.getAbsolutePosition(compTempVecA, worldTime);
+				compTempVecB.set(worldPoint).subtract(compTempVecA);
+				compTempVecC.set(rootAngVel).scale(1.0f / FastMath.TODEGREES);
+				compTempVecC.cross(compTempVecB);
+				outVel.add(compTempVecC);
+			}
+		} else {
+			obj.getVelocity(outVel);
+		}
+	}
+
+	/**
+	 * Updates {@code obj}'s orientation from world-space {@code absPos} and {@code absRot}, converting back
+	 * to parent-local coordinates if {@code obj.parentId != 0}, and invalidates cached absolute transforms.
+	 */
+	private void setObjectOrientationFromAbsolute(WWObject obj, WWVector absPos, WWQuaternion absRot,
+	                                              WWVector vel, WWVector angVel, long worldTime, GluedAssembly asm) {
+		if (obj.parentId != 0) {
+			WWObject[] objects = world.getObjects();
+			WWObject parent = (obj.parentId >= 0 && obj.parentId < objects.length) ? objects[obj.parentId] : null;
+			if (parent != null && !parent.deleted) {
+				parent.getAbsolutePosition(parentAbsPos, worldTime);
+				parent.getAbsoluteRotation(parentAbsRot, worldTime);
+				localSavePos.set(absPos).subtract(parentAbsPos);
+				parentAbsRot.antirotateVector(localSavePos);
+				localSaveRot.set(parentAbsRot.w, -parentAbsRot.x, -parentAbsRot.y, -parentAbsRot.z);
+				localSaveRot.rotate(absRot);
+				obj.setOrientation(localSavePos, localSaveRot, vel, angVel, worldTime);
+				if (asm != null) {
+					invalidateAssemblyTransformCache(asm);
+				}
+				return;
+			}
+		}
+		obj.setOrientation(absPos, absRot, vel, angVel, worldTime);
+		if (asm != null) {
+			invalidateAssemblyTransformCache(asm);
+		}
+	}
+
+	/**
+	 * Absorbs any externally set velocity or angular velocity on glued children into the compound root
+	 * via conservation of linear and angular momentum, then zeroes the children's local velocities so
+	 * they remain rigidly attached to their parent.
+	 */
+	private void absorbGluedChildrenVelocity(GluedAssembly asm, long worldTime) {
+		int count = asm.members.size();
+		boolean anyChildVel = false;
+		for (int m = 1; m < count; m++) {
+			WWObject child = asm.members.get(m);
+			if (!child.getVelocity().isZero() || !child.getAngularVelocity().isZero()) {
+				anyChildVel = true;
+				break;
+			}
+		}
+		if (!anyChildVel) {
+			return;
+		}
+
+		WWObject root = asm.root;
+		root.getAbsolutePosition(compTempVecA, worldTime);
+		root.getAbsoluteRotation(memberRot, worldTime);
+		WWVector rootVel = root.getVelocity();
+		WWVector rootAngVel = root.getAngularVelocity();
+
+		// Convert root origin velocity to compound COM velocity
+		boolean hasCom = !asm.compoundLocalCom.isZero();
+		if (hasCom) {
+			comOffset1.set(asm.compoundLocalCom);
+			memberRot.rotateVector(comOffset1);
+			com1.set(compTempVecA).add(comOffset1);
+			w1Rad.set(rootAngVel).scale(1.0f / FastMath.TODEGREES);
+			tempCross.set(w1Rad).cross(comOffset1);
+			memVel.set(rootVel).add(tempCross);
+		} else {
+			comOffset1.zero();
+			com1.set(compTempVecA);
+			memVel.set(rootVel);
+		}
+
+		for (int m = 1; m < count; m++) {
+			WWObject child = asm.members.get(m);
+			WWVector cv = child.getVelocity();
+			WWVector cw = child.getAngularVelocity();
+			if (cv.isZero() && cw.isZero()) {
+				continue;
+			}
+			float cMass = child.getMass();
+			float weight = (asm.hasAnyMass && cMass > 0.0001f) ? (cMass / asm.totalMass) : 1.0f;
+			computeMemberWorldPose(asm, m, compTempVecA, memberRot, memberPos, localSaveRot, memberCom);
+
+			if (!cv.isZero()) {
+				compTempVecB.set(cv).scale(weight);
+				memVel.add(compTempVecB);
+				compTempVecC.set(memberCom).subtract(com1);
+				tempCross.set(compTempVecC).cross(compTempVecB);
+				if (!tempCross.isZero()) {
+					applyAssemblyInverseInertia(tempCross, asm, memberRot, tempAngDelta);
+					rootAngVel.x += tempAngDelta.x * FastMath.TODEGREES;
+					rootAngVel.y += tempAngDelta.y * FastMath.TODEGREES;
+					rootAngVel.z += tempAngDelta.z * FastMath.TODEGREES;
+				}
+				cv.zero();
+			}
+			if (!cw.isZero()) {
+				if (asm.hasAnyMass && cMass > 0.0001f) {
+					compTempVecB.set(cw);
+					localSaveRot.antirotateVector(compTempVecB);
+					child.getMomentOfInertia(tempInertia);
+					compTempVecB.x *= tempInertia.x;
+					compTempVecB.y *= tempInertia.y;
+					compTempVecB.z *= tempInertia.z;
+					localSaveRot.rotateVector(compTempVecB);
+					compTempVecB.scale(1.0f / asm.totalMass);
+					applyAssemblyInverseInertia(compTempVecB, asm, memberRot, tempAngDelta);
+					rootAngVel.add(tempAngDelta);
+				} else {
+					rootAngVel.add(cw);
+				}
+				cw.zero();
+			}
+		}
+
+		applyRotationFreedom(rootAngVel, root, memberRot);
+		if (hasCom) {
+			w1Rad.set(rootAngVel).scale(1.0f / FastMath.TODEGREES);
+			tempCross.set(w1Rad).cross(comOffset1);
+			memVel.subtract(tempCross);
+		}
+		applyMovementFreedom(memVel, root, memberRot);
+		memVel.copyInto(rootVel);
+	}
+
+	private void ensurePgsCapacity(int needed) {
+		if (pgsS1.length >= needed) {
+			return;
+		}
+		int cap = pgsS1.length;
+		while (cap < needed) {
+			cap *= 2;
+		}
+		float[] newS1 = new float[cap];
+		float[] newS2 = new float[cap];
+		System.arraycopy(pgsS1, 0, newS1, 0, pgsS1.length);
+		System.arraycopy(pgsS2, 0, newS2, 0, pgsS2.length);
+		pgsS1 = newS1;
+		pgsS2 = newS2;
+		pgsTarget = new float[cap];
+		pgsAcc = new float[cap];
+		hullX = new float[cap];
+		hullY = new float[cap];
+	}
+
+	private MemberContact obtainMemberContact() {
+		return contactPool.isEmpty() ? new MemberContact() : contactPool.remove(contactPool.size() - 1);
+	}
+
+	private void recycleMemberContacts() {
+		contactPool.addAll(memberContacts);
+		memberContacts.clear();
+	}
+
+	/**
+	 * Finds the point inside the 2D convex hull of {@code (pgsS1[0..numPts-1], pgsS2[0..numPts-1])}
+	 * closest to the origin {@code (0, 0)}, writing {@code (s1Zero, s2Zero)} into {@code out[0..1]}.
+	 */
+	private void closestPointOnConvexHullToOrigin(int numPts, float[] out) {
+		if (numPts <= 0) {
+			out[0] = 0.0f;
+			out[1] = 0.0f;
+			return;
+		}
+		if (numPts == 1) {
+			out[0] = pgsS1[0];
+			out[1] = pgsS2[0];
+			return;
+		}
+		if (numPts == 2) {
+			closestPointOnSegmentToOrigin(pgsS1[0], pgsS2[0], pgsS1[1], pgsS2[1], out);
+			return;
+		}
+
+		// Jarvis march (gift wrapping) for 2D convex hull in CCW order
+		int leftmost = 0;
+		for (int i = 1; i < numPts; i++) {
+			if (pgsS1[i] < pgsS1[leftmost] - 1e-6f
+					|| (Math.abs(pgsS1[i] - pgsS1[leftmost]) <= 1e-6f && pgsS2[i] < pgsS2[leftmost])) {
+				leftmost = i;
+			}
+		}
+
+		int hullCount = 0;
+		int p = leftmost;
+		do {
+			hullX[hullCount] = pgsS1[p];
+			hullY[hullCount] = pgsS2[p];
+			hullCount++;
+			int q = (p + 1) % numPts;
+			for (int r = 0; r < numPts; r++) {
+				if (r == p || r == q) {
+					continue;
+				}
+				float cross = (pgsS1[q] - pgsS1[p]) * (pgsS2[r] - pgsS2[p])
+						- (pgsS2[q] - pgsS2[p]) * (pgsS1[r] - pgsS1[p]);
+				if (cross < -1e-6f) {
+					q = r;
+				} else if (Math.abs(cross) <= 1e-6f) {
+					float dq = (pgsS1[q] - pgsS1[p]) * (pgsS1[q] - pgsS1[p]) + (pgsS2[q] - pgsS2[p]) * (pgsS2[q] - pgsS2[p]);
+					float dr = (pgsS1[r] - pgsS1[p]) * (pgsS1[r] - pgsS1[p]) + (pgsS2[r] - pgsS2[p]) * (pgsS2[r] - pgsS2[p]);
+					if (dr > dq) {
+						q = r;
+					}
+				}
+			}
+			p = q;
+		} while (p != leftmost && hullCount < numPts);
+
+		if (hullCount == 1) {
+			out[0] = hullX[0];
+			out[1] = hullY[0];
+			return;
+		}
+		if (hullCount == 2) {
+			closestPointOnSegmentToOrigin(hullX[0], hullY[0], hullX[1], hullY[1], out);
+			return;
+		}
+
+		// Check if (0, 0) lies inside or on the boundary of the CCW convex hull
+		boolean inside = true;
+		for (int e = 0; e < hullCount; e++) {
+			int next = (e + 1) % hullCount;
+			float cross = hullX[e] * hullY[next] - hullY[e] * hullX[next];
+			if (cross < -1e-5f) {
+				inside = false;
+				break;
+			}
+		}
+		if (inside) {
+			out[0] = 0.0f;
+			out[1] = 0.0f;
+			return;
+		}
+
+		// Outside hull: find closest point to (0, 0) over all hull edges
+		float bestDistSq = Float.MAX_VALUE;
+		float bestX = hullX[0];
+		float bestY = hullY[0];
+		for (int e = 0; e < hullCount; e++) {
+			int next = (e + 1) % hullCount;
+			closestPointOnSegmentToOrigin(hullX[e], hullY[e], hullX[next], hullY[next], out);
+			float dSq = out[0] * out[0] + out[1] * out[1];
+			if (dSq < bestDistSq) {
+				bestDistSq = dSq;
+				bestX = out[0];
+				bestY = out[1];
+			}
+		}
+		out[0] = bestX;
+		out[1] = bestY;
+	}
+
+	private static void closestPointOnSegmentToOrigin(float ax, float ay, float bx, float by, float[] out) {
+		float dx = bx - ax;
+		float dy = by - ay;
+		float lenSq = dx * dx + dy * dy;
+		float t = (lenSq > 1e-10f) ? Math.max(0.0f, Math.min(1.0f, -(ax * dx + ay * dy) / lenSq)) : 0.0f;
+		out[0] = ax + t * dx;
+		out[1] = ay + t * dy;
+	}
+
+	/**
+	 * Performs one physics iteration for a glued compound rigid body rooted at {@code asm.root}.
+	 */
+	private void performCompoundIteration(GluedAssembly asm, WWObject[] objects, int lastObjectIndex,
+	                                      long worldTime, float deltaTime, ArrayList<QueuedUpdate> queuedUpdates) {
+		WWObject root = asm.root;
+		long originalLastMoveTime = root.lastMoveTime;
+
+		root.getAbsolutePosition(position, worldTime);
+		root.getAbsoluteRotation(rotation, worldTime);
+		root.getVelocity(velocity);
+		root.getAngularVelocity(angularVelocity);
+
+		position.copyInto(originalPosition);
+		rotation.copyInto(originalRotation);
+		velocity.copyInto(originalVelocity);
+		angularVelocity.copyInto(originalAngularVelocity);
+
+		boolean hasComOffset1 = !asm.compoundLocalCom.isZero();
+		if (hasComOffset1) {
+			comOffset1.set(asm.compoundLocalCom);
+			rotation.rotateVector(comOffset1);
+			com1.set(position).add(comOffset1);
+			w1Rad.set(angularVelocity).scale(1.0f / FastMath.TODEGREES);
+			tempCross.set(w1Rad).cross(comOffset1);
+			velocity.add(tempCross);
+		} else {
+			comOffset1.zero();
+			com1.set(position);
+		}
+		com1.copyInto(originalCom1);
+
+		// 1. Sum thrust and torque from root and all glued physical descendants
+		totalForce.zero();
+		totalTorque.zero();
+		float invDeg = 1.0f / FastMath.TODEGREES;
+		w1Rad.set(angularVelocity).scale(invDeg);
+
+		int memberCount = asm.members.size();
+		for (int m = 0; m < memberCount; m++) {
+			WWObject member = asm.members.get(m);
+			WWVector mThrust = member.getThrust();
+			WWVector mTorque = member.getTorque();
+			if (mThrust.isZero() && mTorque.isZero()) {
+				continue;
+			}
+			computeMemberWorldPose(asm, m, position, rotation, memberPos, memberRot, memberCom);
+			float mMass = member.getMass();
+
+			if (!mThrust.isZero()) {
+				// World velocity at member's COM for thrustVelocity clamping
+				compTempVecA.set(memberCom).subtract(com1);
+				tempCross.set(w1Rad).cross(compTempVecA);
+				memVel.set(velocity).add(tempCross);
+
+				memForce.set(mThrust);
+				memberRot.rotateVector(memForce);
+				memThrustVel.set(member.getThrustVelocity());
+				memberRot.rotateVector(memThrustVel);
+				if (memThrustVel.x > 0 && memVel.x > memThrustVel.x) {
+					memForce.x = 0;
+				} else if (memThrustVel.x < 0 && memVel.x < memThrustVel.x) {
+					memForce.x = 0;
+				}
+				if (memThrustVel.y > 0 && memVel.y > memThrustVel.y) {
+					memForce.y = 0;
+				} else if (memThrustVel.y < 0 && memVel.y < memThrustVel.y) {
+					memForce.y = 0;
+				}
+				if (memThrustVel.z > 0 && memVel.z > memThrustVel.z) {
+					memForce.z = 0;
+				} else if (memThrustVel.z < 0 && memVel.z < memThrustVel.z) {
+					memForce.z = 0;
+				}
+
+				if (!memForce.isZero()) {
+					float weight = (asm.hasAnyMass && mMass > 0.0001f) ? (mMass / asm.totalMass) : 1.0f;
+					memForce.scale(weight);
+					totalForce.add(memForce);
+
+					// Off-center thrust generates torque (memberCom - com1) x F about compound COM
+					tempCross.set(compTempVecA).cross(memForce);
+					if (!tempCross.isZero()) {
+						applyAssemblyInverseInertia(tempCross, asm, rotation, tempAngDelta);
+						totalTorque.x += tempAngDelta.x * FastMath.TODEGREES;
+						totalTorque.y += tempAngDelta.y * FastMath.TODEGREES;
+						totalTorque.z += tempAngDelta.z * FastMath.TODEGREES;
+					}
+				}
+			}
+
+			if (!mTorque.isZero()) {
+				memTorque.set(mTorque);
+				memberRot.rotateVector(memTorque);
+				memTorqueVel.set(member.getTorqueVelocity());
+				memberRot.rotateVector(memTorqueVel);
+				if (memTorqueVel.x > 0 && angularVelocity.x > memTorqueVel.x) {
+					memTorque.x = 0;
+				} else if (memTorqueVel.x < 0 && angularVelocity.x < memTorqueVel.x) {
+					memTorque.x = 0;
+				}
+				if (memTorqueVel.y > 0 && angularVelocity.y > memTorqueVel.y) {
+					memTorque.y = 0;
+				} else if (memTorqueVel.y < 0 && angularVelocity.y < memTorqueVel.y) {
+					memTorque.y = 0;
+				}
+				if (memTorqueVel.z > 0 && angularVelocity.z > memTorqueVel.z) {
+					memTorque.z = 0;
+				} else if (memTorqueVel.z < 0 && angularVelocity.z < memTorqueVel.z) {
+					memTorque.z = 0;
+				}
+
+				if (!memTorque.isZero()) {
+					if (asm.hasAnyMass && mMass > 0.0001f) {
+						compTempVecB.set(memTorque);
+						memberRot.antirotateVector(compTempVecB);
+						member.getMomentOfInertia(tempInertia);
+						compTempVecB.x *= tempInertia.x;
+						compTempVecB.y *= tempInertia.y;
+						compTempVecB.z *= tempInertia.z;
+						memberRot.rotateVector(compTempVecB);
+						compTempVecB.scale(1.0f / asm.totalMass);
+						applyAssemblyInverseInertia(compTempVecB, asm, rotation, tempAngDelta);
+						totalTorque.add(tempAngDelta);
+					} else {
+						totalTorque.add(memTorque);
+					}
+				}
+			}
+		}
+
+		// 2. Gravity (acts at compound COM, zero net gravitational torque about compound COM)
+		boolean anyDensity = asm.hasAnyMass;
+		if (!anyDensity) {
+			for (int m = 0; m < memberCount; m++) {
+				if (asm.members.get(m).getDensity() > 0.0f) {
+					anyDensity = true;
+					break;
+				}
+			}
+		}
+		if (anyDensity) {
+			totalForce.z -= world.getGravity();
+		}
+
+		// 3. Detect interactions for all solid non-phantom members against all external objects
+		recycleMemberContacts();
+
+		for (int j = 0; j <= lastObjectIndex; j++) {
+			WWObject object2 = objects[j];
+			if (object2 == null || object2.phantom || object2.deleted) {
+				continue;
+			}
+			GluedAssembly asm2 = getAssemblyFor(object2);
+			if (asm2 == asm || object2.isDescendantOf(root)) {
+				continue;
+			}
+
+			object2.getAbsolutePosition(position2, worldTime);
+			boolean loadedRot2 = false;
+
+			for (int m = 0; m < memberCount; m++) {
+				WWObject member = asm.members.get(m);
+				if (member.phantom || member.deleted) {
+					continue;
+				}
+				computeMemberWorldPose(asm, m, position, rotation, memberPos, memberRot, memberCom);
+				float memberExtent = member.extent;
+				float maxExtentx = memberExtent + object2.extentx;
+				float maxExtenty = memberExtent + object2.extenty;
+				float maxExtentz = memberExtent + object2.extentz;
+				float px = Math.abs(position2.x - memberPos.x);
+				float py = Math.abs(position2.y - memberPos.y);
+				float pz = Math.abs(position2.z - memberPos.z);
+				if (px > maxExtentx || py > maxExtenty || pz > maxExtentz) {
+					continue;
+				}
+				if (!loadedRot2) {
+					object2.getAbsoluteRotation(rotation2, worldTime);
+					loadedRot2 = true;
+				}
+
+				member.getOverlap(object2, memberPos, memberRot, member.getRotationPoint(), position2, rotation2, worldTime, tempPoint, tempPoint2, overlapPoint, overlapVector);
+				object2.getOverlap(member, position2, rotation2, object2.getRotationPoint(), memberPos, memberRot, worldTime, tempPoint, tempPoint2, overlapPoint2, overlapVector2);
+				if (overlapVector2.isLongerThan(overlapVector)) {
+					overlapVector2.copyInto(overlapVector);
+					overlapPoint2.copyInto(overlapPoint);
+					overlapVector.scale(-1.0f);
+				}
+
+				float cachedRayDepth = -1.0f;
+				boolean restingContact = false;
+				if (member.solid && object2.solid) {
+					WWVector mLocalCom = asm.memberLocalComs.get(m);
+					float maxRayDist = memberExtent * 1.05f + mLocalCom.length();
+					if (!overlapVector.isZero() && overlapVector.length() <= 0.000002f) {
+						overlapVector.zero();
+					}
+					if (!overlapVector.isZero()) {
+						unitOverlapVector.set(overlapVector).normalize();
+						cachedRayDepth = findSurfaceDistance(member, memberPos, memberCom, memberRot, worldTime, unitOverlapVector, maxRayDist);
+						if (cachedRayDepth > 0.0f) {
+							probePoint.set(
+									memberCom.x + unitOverlapVector.x * cachedRayDepth,
+									memberCom.y + unitOverlapVector.y * cachedRayDepth,
+									memberCom.z + unitOverlapVector.z * cachedRayDepth
+							);
+							object2.getPenetration(probePoint, position2, rotation2, worldTime, tempPoint, tempPoint2);
+							if (tempPoint2.isLongerThan(overlapVector)) {
+								tempPoint2.copyInto(overlapVector);
+								probePoint.copyInto(overlapPoint);
+							}
+						} else {
+							suppLocalDir.set(unitOverlapVector);
+							memberRot.antirotateVector(suppLocalDir);
+							if (member.getSupportPoint(suppLocalDir, suppLocalPt)) {
+								memberRot.rotateVector(suppLocalPt);
+								suppLocalPt.add(memberPos);
+								object2.getPenetration(suppLocalPt, position2, rotation2, worldTime, tempPoint, tempPoint2);
+								if (tempPoint2.isLongerThan(overlapVector)) {
+									tempPoint2.copyInto(overlapVector);
+									suppLocalPt.copyInto(overlapPoint);
+								}
+							}
+						}
+					} else {
+						ObjectCollision prevCollision = findPreviousCollision(member, object2);
+						if (prevCollision != null && !prevCollision.overlapVector.isZero()) {
+							prevNormal.set(prevCollision.overlapVector).normalize();
+							cachedRayDepth = findSurfaceDistance(member, memberPos, memberCom, memberRot, worldTime, prevNormal, maxRayDist);
+							// Member velocity at memberCom for resting contact check
+							compTempVecA.set(memberCom).subtract(com1);
+							tempCross.set(w1Rad).cross(compTempVecA);
+							memberWorldVel.set(velocity).add(tempCross);
+							if (cachedRayDepth > 0.0f) {
+								probePoint.set(
+										memberCom.x + prevNormal.x * cachedRayDepth,
+										memberCom.y + prevNormal.y * cachedRayDepth,
+										memberCom.z + prevNormal.z * cachedRayDepth
+								);
+								object2.getPenetration(probePoint, position2, rotation2, worldTime, tempPoint, tempPoint2);
+								if (!tempPoint2.isZero() && tempPoint2.length() > 0.000002f) {
+									tempPoint2.copyInto(overlapVector);
+									probePoint.copyInto(overlapPoint);
+								} else {
+									getWorldVelocityAt(object2, probePoint, worldTime, obj2WorldVel);
+									relativeVelocity.set(memberWorldVel).subtract(obj2WorldVel);
+									if (relativeVelocity.dot(prevNormal) >= -0.01f && totalForce.dot(prevNormal) > 0.0f) {
+										float skin = Math.min(0.005f, 0.02f * memberExtent);
+										probeTemp.set(
+												probePoint.x + prevNormal.x * skin,
+												probePoint.y + prevNormal.y * skin,
+												probePoint.z + prevNormal.z * skin
+										);
+										object2.getPenetration(probeTemp, position2, rotation2, worldTime, tempPoint, tempPoint2);
+										if (!tempPoint2.isZero()) {
+											overlapVector.set(tempPoint2).normalize().scale(0.0001f);
+											probePoint.copyInto(overlapPoint);
+											restingContact = true;
+										}
+									}
+								}
+							} else {
+								buildTangentBasis(prevNormal, prevNormal, restAxis1, restAxis2);
+								boolean allowRestSkin = false;
+								getWorldVelocityAt(object2, position2, worldTime, obj2WorldVel);
+								relativeVelocity.set(memberWorldVel).subtract(obj2WorldVel);
+								if (relativeVelocity.dot(prevNormal) >= -0.01f && totalForce.dot(prevNormal) > 0.0f) {
+									allowRestSkin = true;
+								}
+								float skin = Math.min(0.005f, 0.02f * memberExtent);
+								float bestRestProj = -Float.MAX_VALUE;
+								boolean foundRest = false;
+
+								for (int c = 0; c < 6; c++) {
+									boolean validCand = false;
+									if (c < 5) {
+										if (c == 0) {
+											suppLocalDir.set(prevNormal);
+										} else if (c == 1) {
+											suppLocalDir.set(prevNormal).add(restAxis1.x * 0.02f, restAxis1.y * 0.02f, restAxis1.z * 0.02f);
+										} else if (c == 2) {
+											suppLocalDir.set(prevNormal).subtract(restAxis1.x * 0.02f, restAxis1.y * 0.02f, restAxis1.z * 0.02f);
+										} else if (c == 3) {
+											suppLocalDir.set(prevNormal).add(restAxis2.x * 0.02f, restAxis2.y * 0.02f, restAxis2.z * 0.02f);
+										} else {
+											suppLocalDir.set(prevNormal).subtract(restAxis2.x * 0.02f, restAxis2.y * 0.02f, restAxis2.z * 0.02f);
+										}
+										memberRot.antirotateVector(suppLocalDir);
+										if (member.getSupportPoint(suppLocalDir, restCand)) {
+											memberRot.rotateVector(restCand);
+											restCand.add(memberPos);
+											validCand = true;
+										}
+									} else if (prevCollision.hasLocalOverlapPoint) {
+										restCand.set(prevCollision.localOverlapPoint);
+										memberRot.rotateVector(restCand);
+										restCand.add(memberPos);
+										probePoint.set(
+												restCand.x - prevNormal.x * 0.001f,
+												restCand.y - prevNormal.y * 0.001f,
+												restCand.z - prevNormal.z * 0.001f
+										);
+										member.getPenetration(probePoint, memberPos, memberRot, worldTime, probeTemp, probePen);
+										validCand = !probePen.isZero();
+									}
+									if (!validCand) {
+										continue;
+									}
+									object2.getPenetration(restCand, position2, rotation2, worldTime, tempPoint, tempPoint2);
+									if (!tempPoint2.isZero() && tempPoint2.length() > 0.000002f) {
+										if (tempPoint2.isLongerThan(overlapVector)) {
+											tempPoint2.copyInto(overlapVector);
+											restCand.copyInto(overlapPoint);
+										}
+									} else if (allowRestSkin && overlapVector.isZero()) {
+										probeTemp.set(
+												restCand.x + prevNormal.x * skin,
+												restCand.y + prevNormal.y * skin,
+												restCand.z + prevNormal.z * skin
+										);
+										object2.getPenetration(probeTemp, position2, rotation2, worldTime, tempPoint, tempPoint2);
+										if (!tempPoint2.isZero()) {
+											float proj = restCand.dot(prevNormal);
+											if (!foundRest || proj > bestRestProj) {
+												bestRestProj = proj;
+												restCand.copyInto(bestRestPoint);
+												tempPoint2.copyInto(bestRestPen);
+												foundRest = true;
+											}
+										}
+									}
+								}
+								if (overlapVector.isZero() && foundRest) {
+									overlapVector.set(bestRestPen).normalize().scale(0.0001f);
+									bestRestPoint.copyInto(overlapPoint);
+									restingContact = true;
+								}
+							}
+						}
+					}
+				}
+
+				if (!overlapVector.isZero()) {
+					ObjectCollision collision = collisionPool.obtain(member, object2, overlapVector);
+					collision.localOverlapPoint.set(overlapPoint).subtract(memberPos);
+					memberRot.antirotateVector(collision.localOverlapPoint);
+					collision.hasLocalOverlapPoint = true;
+					newCollidedObjects.add(collision);
+
+					if (member.solid && object2.solid) {
+						MemberContact mc = obtainMemberContact();
+						mc.member = member;
+						memberPos.copyInto(mc.memberPos);
+						memberRot.copyInto(mc.memberRot);
+						memberCom.copyInto(mc.memberCom);
+						mc.object2 = object2;
+						mc.asm2 = asm2;
+						mc.root2 = (asm2 != null) ? asm2.root : object2;
+						position2.copyInto(mc.position2);
+						position2.copyInto(mc.originalPosition2);
+						rotation2.copyInto(mc.rotation2);
+						if (asm2 != null) {
+							mc.root2.getAbsolutePosition(mc.root2Pos, worldTime);
+							mc.root2.getAbsoluteRotation(mc.root2Rot, worldTime);
+						} else {
+							position2.copyInto(mc.root2Pos);
+							rotation2.copyInto(mc.root2Rot);
+						}
+						overlapPoint.copyInto(mc.overlapPoint);
+						overlapVector.copyInto(mc.overlapVector);
+						mc.unitNormal.set(overlapVector).normalize();
+						mc.cachedRayDepth = cachedRayDepth;
+						mc.restingContact = restingContact;
+						mc.grouped = false;
+						memberContacts.add(mc);
+					} else if (member.solid) {
+						// Archimedes buoyancy for this submerged member of the compound body
+						if (object2.getDensity() > 0.0 && member.size.z > 0.0f && asm.hasAnyMass) {
+							float objTop = memberPos.z + member.size.z / 2.0f;
+							float objBottom = memberPos.z - member.size.z / 2.0f;
+							float liquidTop = position2.z + object2.size.z / 2.0f;
+							float liquidBottom = position2.z - object2.size.z / 2.0f;
+
+							float subTop = Math.min(objTop, liquidTop);
+							float subBottom = Math.max(objBottom, liquidBottom);
+							float submergedHeight = Math.max(0.0f, subTop - subBottom);
+
+							if (submergedHeight > 0.0f) {
+								float subMid = (subTop + subBottom) / 2.0f;
+								float depth = Math.max(0.0f, liquidTop - subMid);
+								float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depth);
+								float effectiveLiquidDensity = (float) (object2.getDensity() * Math.exp(exponent));
+
+								float submergedFraction = Math.min(1.0f, submergedHeight / member.size.z);
+								float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity * member.getVolume() * submergedFraction) / asm.totalMass;
+								totalForce.z += buoyancyAccel;
+
+								// Off-center buoyant righting torque about compound COM
+								compTempVecA.set(memberCom).subtract(com1);
+								compTempVecB.set(0.0f, 0.0f, buoyancyAccel);
+								tempCross.set(compTempVecA).cross(compTempVecB);
+								if (!tempCross.isZero()) {
+									applyAssemblyInverseInertia(tempCross, asm, rotation, tempAngDelta);
+									totalTorque.x += tempAngDelta.x * FastMath.TODEGREES;
+									totalTorque.y += tempAngDelta.y * FastMath.TODEGREES;
+									totalTorque.z += tempAngDelta.z * FastMath.TODEGREES;
+								}
+							}
+						}
+
+						// Solid-in-liquid/gas drag weighted by member share
+						float friction = FastMath.min(member.friction, object2.friction);
+						if (friction > 0) {
+							float mMass = member.getMass();
+							float weight = (asm.hasAnyMass && mMass > 0.0001f) ? (mMass / asm.totalMass) : (1.0f / memberCount);
+							compTempVecA.set(memberCom).subtract(com1);
+							tempCross.set(w1Rad).cross(compTempVecA);
+							memberWorldVel.set(velocity).add(tempCross);
+							getWorldVelocityAt(object2, memberCom, worldTime, obj2WorldVel);
+							frictionVForce.set(obj2WorldVel).subtract(memberWorldVel).scale(10.0f * friction * weight);
+							totalForce.add(frictionVForce);
+
+							frictionAForce.zero().subtract(angularVelocity).scale(10.0f * friction * weight);
+							totalTorque.add(frictionAForce);
+						}
+					}
+				}
+			}
+		}
+
+		// 4. Non-duplicating depenetration across all collected solid contacts
+		int contactCount = memberContacts.size();
+		if (contactCount > 0) {
+			accumPosDelta.zero();
+			for (int c = 0; c < contactCount; c++) {
+				MemberContact mc = memberContacts.get(c);
+				if (mc.restingContact) {
+					continue;
+				}
+				float mass1 = asm.totalMass;
+				float mass2 = (mc.asm2 != null) ? mc.asm2.totalMass : mc.object2.getMass();
+				float totalMass = mass1 + mass2;
+				float ratio1 = 0.5f;
+				float ratio2 = 0.5f;
+				if (totalMass > 0.0001f) {
+					ratio1 = mass2 / totalMass;
+					ratio2 = mass1 / totalMass;
+				}
+				if (!mc.root2.physical) {
+					ratio1 = 1.0f;
+					ratio2 = 0.0f;
+				}
+
+				float overlapLen = mc.overlapVector.length();
+				float desiredShift1 = overlapLen * ratio1;
+				float alreadyShifted = -(accumPosDelta.dot(mc.unitNormal));
+				float remainingShift1 = Math.max(0.0f, desiredShift1 - alreadyShifted);
+				if (remainingShift1 > 0.0f) {
+					adjustVector.set(mc.unitNormal).scale(remainingShift1);
+					position.subtract(adjustVector);
+					accumPosDelta.subtract(adjustVector);
+					com1.set(position).add(comOffset1);
+				}
+
+				if (mc.root2.physical && ratio2 > 0.0f) {
+					tempPoint.set(mc.overlapVector).scale(ratio2);
+					applyMovementFreedom(tempPoint, mc.root2, mc.root2Rot);
+					if (!tempPoint.isZero()) {
+						mc.position2.add(tempPoint);
+						mc.root2Pos.add(tempPoint);
+						setObjectOrientationFromAbsolute(mc.root2, mc.root2Pos, mc.root2Rot, null, null, worldTime, mc.asm2);
+					}
+				}
+			}
+
+			// 5. Group coplanar contacts (matching normal and same root2 or both static with matching velocity)
+			// and solve each contact group as a unified multi-point contact manifold on the compound body.
+			for (int c = 0; c < contactCount; c++) {
+				MemberContact seed = memberContacts.get(c);
+				if (seed.grouped) {
+					continue;
+				}
+				groupContacts.clear();
+				groupContacts.add(seed);
+				seed.grouped = true;
+				for (int c2 = c + 1; c2 < contactCount; c2++) {
+					MemberContact other = memberContacts.get(c2);
+					if (other.grouped) {
+						continue;
+					}
+					if (seed.unitNormal.dot(other.unitNormal) > 0.99f) {
+						boolean sameSupport = (seed.root2 == other.root2);
+						if (!sameSupport && !seed.root2.physical && !other.root2.physical) {
+							WWVector v1 = seed.root2.getVelocity();
+							WWVector v2 = other.root2.getVelocity();
+							if (Math.abs(v1.x - v2.x) < 1e-3f && Math.abs(v1.y - v2.y) < 1e-3f && Math.abs(v1.z - v2.z) < 1e-3f) {
+								sameSupport = true;
+							}
+						}
+						if (sameSupport) {
+							groupContacts.add(other);
+							other.grouped = true;
+						}
+					}
+				}
+				resolveCompoundContactGroup(asm, groupContacts, worldTime, deltaTime);
+			}
+		}
+
+		// 6. Integrate linear and angular forces and apply root movement/rotation freedoms
+		velocity.x += totalForce.x * deltaTime;
+		velocity.y += totalForce.y * deltaTime;
+		velocity.z += totalForce.z * deltaTime;
+
+		angularVelocity.x += totalTorque.x * deltaTime;
+		angularVelocity.y += totalTorque.y * deltaTime;
+		angularVelocity.z += totalTorque.z * deltaTime;
+
+		applyRotationFreedom(angularVelocity, root, rotation);
+		if (hasComOffset1) {
+			w1Rad.set(angularVelocity).scale(invDeg);
+			tempCross.set(w1Rad).cross(comOffset1);
+			velocity.subtract(tempCross);
+		}
+		if (!root.freedomMoveX || !root.freedomMoveY || !root.freedomMoveZ) {
+			tempPoint.set(position).subtract(originalPosition);
+			applyMovementFreedom(tempPoint, root, rotation);
+			position.set(originalPosition).add(tempPoint);
+			applyMovementFreedom(velocity, root, rotation);
+		}
+
+		if (root.lastMoveTime == originalLastMoveTime && (!position.equals(originalPosition) || !rotation.equals(originalRotation) || !velocity.equals(originalVelocity) || !angularVelocity.equals(originalAngularVelocity))) {
+			if (position.length() > 10000) {
+				System.err.println("NewPhysicsThread blew object out of range.  Object: " + root.getName());
+			} else {
+				if (queueUpdates) {
+					queuedUpdates.add(new QueuedUpdate(root, position.clone(), rotation.clone(), velocity.clone(), angularVelocity.clone(), worldTime));
+				} else {
+					setObjectOrientationFromAbsolute(root, position, rotation, velocity, angularVelocity, worldTime, asm);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Measures the flat support patch of one contacting member {@code mc} intersected with {@code mc.object2},
+	 * expressed as {@code [s1Min, s1Max, s2Min, s2Max]} relative to {@code originalCom1} along {@code (t1, t2)}.
+	 * Also writes {@code mc.member}'s outward face normal into {@code memberFaceNormal} and returns its dot product
+	 * with {@code unitOverlapVector}.
+	 */
+	private float measureMemberSupportPatch(MemberContact mc, long worldTime, float[] outBounds) {
+		WWObject member = mc.member;
+		WWObject object2 = mc.object2;
+		WWVector mPos = mc.memberPos;
+		WWQuaternion mRot = mc.memberRot;
+		WWVector mCom = mc.memberCom;
+		WWVector o2OrigPos = mc.originalPosition2;
+		WWQuaternion o2Rot = mc.rotation2;
+		WWVector ovPt = mc.overlapPoint;
+		float overlapLen = mc.overlapVector.length();
+
+		object2.getCenterOfMass(localCom2);
+		if (!localCom2.isZero()) {
+			compTempVecA.set(localCom2);
+			o2Rot.rotateVector(compTempVecA);
+			originalCom2.set(o2OrigPos).add(compTempVecA);
+		} else {
+			originalCom2.set(o2OrigPos);
+		}
+
+		// Vector from member's own COM to overlapPoint
+		compTempVecB.set(ovPt).subtract(mCom);
+		float dOvMem = compTempVecB.dot(unitOverlapVector);
+		float dRay = mc.cachedRayDepth;
+		float maxDistMem = member.extent * 1.05f + mPos.distanceFrom(mCom);
+		if (dRay < 0.0f) {
+			dRay = findSurfaceDistance(member, mPos, mCom, mRot, worldTime, unitOverlapVector, maxDistMem);
+		}
+		float dMaxMem = Math.max(dOvMem, Math.max(dRay, 0.0f));
+		float dSurfaceMem = dOvMem - overlapLen;
+
+		// Outward surface normal on member along member's center ray (or near ovPt if hollow/torus)
+		float faceNormalDot;
+		if (dRay > 0.0f) {
+			float normalEps = Math.max(0.0015f, 0.002f * dRay);
+			probePoint.set(
+					mCom.x + unitOverlapVector.x * Math.max(0.0f, dRay - normalEps),
+					mCom.y + unitOverlapVector.y * Math.max(0.0f, dRay - normalEps),
+					mCom.z + unitOverlapVector.z * Math.max(0.0f, dRay - normalEps)
+			);
+			member.getPenetration(probePoint, mPos, mRot, worldTime, probeTemp, probePen);
+			if (!probePen.isZero()) {
+				memberFaceNormal.set(probePen).normalize().negate();
+			} else {
+				memberFaceNormal.set(unitOverlapVector);
+			}
+			faceNormalDot = memberFaceNormal.dot(unitOverlapVector);
+		} else {
+			float refDepth = Math.max(dOvMem, 0.1f);
+			float normalEps = Math.max(0.0015f, Math.min(0.005f, 0.004f * refDepth));
+			float latX = compTempVecB.x - dOvMem * unitOverlapVector.x;
+			float latY = compTempVecB.y - dOvMem * unitOverlapVector.y;
+			float latZ = compTempVecB.z - dOvMem * unitOverlapVector.z;
+			float[] fracs = {0.0f, 0.005f, 0.02f, -0.005f};
+			float bestDot = -2.0f;
+			boolean foundFace = false;
+			for (int s = 0; s < 2 && !foundFace; s++) {
+				float eps = normalEps * (s == 0 ? 1.0f : 2.5f);
+				for (int f = 0; f < fracs.length; f++) {
+					float frac = fracs[f];
+					probePoint.set(
+							ovPt.x - latX * frac - unitOverlapVector.x * eps,
+							ovPt.y - latY * frac - unitOverlapVector.y * eps,
+							ovPt.z - latZ * frac - unitOverlapVector.z * eps
+					);
+					member.getPenetration(probePoint, mPos, mRot, worldTime, probeTemp, probePen);
+					if (!probePen.isZero()) {
+						faceSampleBest.set(probePen).normalize().negate();
+						float dot = faceSampleBest.dot(unitOverlapVector);
+						if (!foundFace || dot > bestDot) {
+							bestDot = dot;
+							memberFaceNormal.set(faceSampleBest);
+							foundFace = true;
+						}
+						if (dot >= 0.95f) {
+							break;
+						}
+					}
+				}
+			}
+			if (foundFace) {
+				faceNormalDot = bestDot;
+			} else {
+				memberFaceNormal.set(unitOverlapVector);
+				faceNormalDot = 0.0f;
+			}
+		}
+
+		// Offset of member's own COM from compound originalCom1 along (t1, t2)
+		compTempVecC.set(mCom).subtract(originalCom1);
+		float s1Mem = compTempVecC.dot(t1);
+		float s2Mem = compTempVecC.dot(t2);
+
+		// Check if member's center ray is at contact depth and hits object2
+		boolean centerRayNearContact;
+		float centerCheckDepth;
+		if (dRay > 0.0f) {
+			centerRayNearContact = dRay >= dMaxMem - 0.015f * Math.max(dMaxMem, 0.01f) || dRay >= dSurfaceMem;
+			centerCheckDepth = Math.max(dOvMem, dRay);
+		} else {
+			float dFace = compTempVecB.dot(memberFaceNormal);
+			float dCenterAlongN = (faceNormalDot > 0.5f && dFace > 0.0f) ? (dFace / faceNormalDot) : -1.0f;
+			centerRayNearContact = dCenterAlongN > 0.0f && (dCenterAlongN >= dMaxMem - 0.015f * Math.max(dMaxMem, 0.01f) || dCenterAlongN >= dSurfaceMem);
+			centerCheckDepth = (dCenterAlongN > 0.0f) ? Math.max(dOvMem, dCenterAlongN) : dOvMem;
+		}
+		boolean centerRayHitsObj2 = false;
+		if (centerRayNearContact) {
+			float skin2 = mc.restingContact
+					? Math.min(0.005f, 0.02f * member.extent)
+					: Math.min(0.002f, 0.01f * Math.max(dMaxMem, 0.01f));
+			probePoint.set(
+					mCom.x + unitOverlapVector.x * centerCheckDepth,
+					mCom.y + unitOverlapVector.y * centerCheckDepth,
+					mCom.z + unitOverlapVector.z * centerCheckDepth
+			);
+			object2.getPenetration(probePoint, o2OrigPos, o2Rot, worldTime, probeTemp, probePen);
+			if (!probePen.isZero()) {
+				centerRayHitsObj2 = true;
+			} else {
+				probePoint.set(
+						mCom.x + unitOverlapVector.x * (centerCheckDepth + skin2),
+						mCom.y + unitOverlapVector.y * (centerCheckDepth + skin2),
+						mCom.z + unitOverlapVector.z * (centerCheckDepth + skin2)
+				);
+				object2.getPenetration(probePoint, o2OrigPos, o2Rot, worldTime, probeTemp, probePen);
+				if (!probePen.isZero()) {
+					centerRayHitsObj2 = true;
+				}
+			}
+		}
+
+		float mS1Min = 0.0f;
+		float mS1Max = 0.0f;
+		float mS2Min = 0.0f;
+		float mS2Max = 0.0f;
+		boolean enteredCentered = false;
+
+		if (centerRayNearContact && faceNormalDot > 0.99f) {
+			float faceDepth;
+			if (dRay > 0.0f) {
+				faceDepth = (faceNormalDot > 0.9999f)
+						? dRay
+						: findSurfaceDistance(member, mPos, mCom, mRot, worldTime, memberFaceNormal, maxDistMem);
+				if (faceDepth <= 0.0f) {
+					faceDepth = dRay;
+				}
+			} else {
+				faceDepth = compTempVecB.dot(memberFaceNormal);
+			}
+			buildTangentBasis(memberFaceNormal, t1, faceT1, faceT2);
+			float maxTan = member.extent + mPos.distanceFrom(mCom);
+			float s1Pos, s1Neg, s2Pos, s2Neg;
+			if (dRay > 0.0f) {
+				s1Pos = measureFlatSupportExtent(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT1, maxTan);
+				faceT1.negate();
+				s1Neg = measureFlatSupportExtent(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT1, maxTan);
+				s2Pos = measureFlatSupportExtent(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT2, maxTan);
+				faceT2.negate();
+				s2Neg = measureFlatSupportExtent(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT2, maxTan);
+			} else {
+				s1Pos = measureFlatSupportExtentHollow(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT1, maxTan);
+				faceT1.negate();
+				s1Neg = measureFlatSupportExtentHollow(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT1, maxTan);
+				s2Pos = measureFlatSupportExtentHollow(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT2, maxTan);
+				faceT2.negate();
+				s2Neg = measureFlatSupportExtentHollow(member, mPos, mCom, mRot, worldTime, memberFaceNormal, faceDepth, faceT2, maxTan);
+			}
+
+			obj2Anchor.set(
+					mCom.x + unitOverlapVector.x * centerCheckDepth,
+					mCom.y + unitOverlapVector.y * centerCheckDepth,
+					mCom.z + unitOverlapVector.z * centerCheckDepth
+			);
+			if (centerRayHitsObj2) {
+				float o2S1Pos = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, t1, s1Pos);
+				faceT1.set(t1).negate();
+				float o2S1Neg = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, faceT1, s1Neg);
+				float o2S2Pos = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, t2, s2Pos);
+				faceT2.set(t2).negate();
+				float o2S2Neg = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, faceT2, s2Neg);
+
+				mS1Min = s1Mem - Math.min(s1Neg, o2S1Neg);
+				mS1Max = s1Mem + Math.min(s1Pos, o2S1Pos);
+				mS2Min = s2Mem - Math.min(s2Neg, o2S2Neg);
+				mS2Max = s2Mem + Math.min(s2Pos, o2S2Pos);
+				if (dRay > 0.0f || (mS1Max - mS1Min > 0.002f && mS2Max - mS2Min > 0.002f)) {
+					enteredCentered = true;
+				}
+			} else if (s1Pos > 0.001f && s1Neg > 0.001f && s2Pos > 0.001f && s2Neg > 0.001f) {
+				float o2S1Pos = measureObject2FlatSupportExtentHollow(object2, o2OrigPos, o2Rot, worldTime, obj2Anchor, ovPt, unitOverlapVector, dMaxMem, overlapLen, mc.restingContact, t1, s1Pos);
+				faceT1.set(t1).negate();
+				float o2S1Neg = measureObject2FlatSupportExtentHollow(object2, o2OrigPos, o2Rot, worldTime, obj2Anchor, ovPt, unitOverlapVector, dMaxMem, overlapLen, mc.restingContact, faceT1, s1Neg);
+				float o2S2Pos = measureObject2FlatSupportExtentHollow(object2, o2OrigPos, o2Rot, worldTime, obj2Anchor, ovPt, unitOverlapVector, dMaxMem, overlapLen, mc.restingContact, t2, s2Pos);
+				faceT2.set(t2).negate();
+				float o2S2Neg = measureObject2FlatSupportExtentHollow(object2, o2OrigPos, o2Rot, worldTime, obj2Anchor, ovPt, unitOverlapVector, dMaxMem, overlapLen, mc.restingContact, faceT2, s2Neg);
+				if (o2S1Pos > 0.001f && o2S1Neg > 0.001f && o2S2Pos > 0.001f && o2S2Neg > 0.001f
+						&& confirmSimultaneousSupport(member, object2, mPos, mRot, mCom, o2OrigPos, o2Rot, worldTime, memberFaceNormal, faceDepth, obj2Anchor, unitOverlapVector, dMaxMem, t1, Math.min(s1Pos, o2S1Pos))
+						&& confirmSimultaneousSupport(member, object2, mPos, mRot, mCom, o2OrigPos, o2Rot, worldTime, memberFaceNormal, faceDepth, obj2Anchor, unitOverlapVector, dMaxMem, faceT1.set(t1).negate(), Math.min(s1Neg, o2S1Neg))
+						&& confirmSimultaneousSupport(member, object2, mPos, mRot, mCom, o2OrigPos, o2Rot, worldTime, memberFaceNormal, faceDepth, obj2Anchor, unitOverlapVector, dMaxMem, t2, Math.min(s2Pos, o2S2Pos))
+						&& confirmSimultaneousSupport(member, object2, mPos, mRot, mCom, o2OrigPos, o2Rot, worldTime, memberFaceNormal, faceDepth, obj2Anchor, unitOverlapVector, dMaxMem, faceT2.set(t2).negate(), Math.min(s2Neg, o2S2Neg))) {
+					mS1Min = s1Mem - Math.min(s1Neg, o2S1Neg);
+					mS1Max = s1Mem + Math.min(s1Pos, o2S1Pos);
+					mS2Min = s2Mem - Math.min(s2Neg, o2S2Neg);
+					mS2Max = s2Mem + Math.min(s2Pos, o2S2Pos);
+					enteredCentered = true;
+				}
+			}
+		}
+
+		if (!enteredCentered) {
+			r1.set(ovPt).subtract(originalCom1);
+			float s1Ov = r1.dot(t1);
+			float s2Ov = r1.dot(t2);
+			float maxProbe = (member.extent + mPos.distanceFrom(mCom)) * 2.0f;
+			float e1Pos = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, ovPt, unitOverlapVector, dMaxMem, t1, maxProbe, true);
+			faceT1.set(t1).negate();
+			float e1Neg = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, ovPt, unitOverlapVector, dMaxMem, faceT1, maxProbe, true);
+			float e2Pos = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, ovPt, unitOverlapVector, dMaxMem, t2, maxProbe, true);
+			faceT2.set(t2).negate();
+			float e2Neg = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, ovPt, unitOverlapVector, dMaxMem, faceT2, maxProbe, true);
+
+			float o2E1Pos = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, ovPt, unitOverlapVector, dMaxMem, overlapLen, t1, e1Pos);
+			faceT1.set(t1).negate();
+			float o2E1Neg = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, ovPt, unitOverlapVector, dMaxMem, overlapLen, faceT1, e1Neg);
+			float o2E2Pos = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, ovPt, unitOverlapVector, dMaxMem, overlapLen, t2, e2Pos);
+			faceT2.set(t2).negate();
+			float o2E2Neg = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, ovPt, unitOverlapVector, dMaxMem, overlapLen, faceT2, e2Neg);
+
+			mS1Min = s1Ov - Math.min(e1Neg, o2E1Neg);
+			mS1Max = s1Ov + Math.min(e1Pos, o2E1Pos);
+			mS2Min = s2Ov - Math.min(e2Neg, o2E2Neg);
+			mS2Max = s2Ov + Math.min(e2Pos, o2E2Pos);
+
+			float s1Mid = 0.5f * (mS1Min + mS1Max);
+			float s2Mid = 0.5f * (mS2Min + mS2Max);
+			float ds1 = s1Mid - s1Ov;
+			float ds2 = s2Mid - s2Ov;
+			if (Math.abs(ds1) > 0.01f || Math.abs(ds2) > 0.01f) {
+				obj2Anchor.set(
+						ovPt.x + t1.x * ds1 + t2.x * ds2,
+						ovPt.y + t1.y * ds1 + t2.y * ds2,
+						ovPt.z + t1.z * ds1 + t2.z * ds2
+				);
+				float m1Pos = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, t1, maxProbe, true);
+				faceT1.set(t1).negate();
+				float m1Neg = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, faceT1, maxProbe, true);
+				float m2Pos = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, t2, maxProbe, true);
+				faceT2.set(t2).negate();
+				float m2Neg = measureFlatSupportExtentFromPoint(member, mPos, mCom, mRot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, faceT2, maxProbe, true);
+
+				float mo21Pos = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, t1, m1Pos);
+				faceT1.set(t1).negate();
+				float mo21Neg = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, faceT1, m1Neg);
+				float mo22Pos = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, t2, m2Pos);
+				faceT2.set(t2).negate();
+				float mo22Neg = measureObject2FlatSupportExtentFromPoint(object2, o2OrigPos, originalCom2, o2Rot, worldTime, obj2Anchor, unitOverlapVector, dMaxMem, overlapLen, faceT2, m2Neg);
+
+				mS1Min = Math.min(mS1Min, s1Mid - Math.min(m1Neg, mo21Neg));
+				mS1Max = Math.max(mS1Max, s1Mid + Math.min(m1Pos, mo21Pos));
+				mS2Min = Math.min(mS2Min, s2Mid - Math.min(m2Neg, mo22Neg));
+				mS2Max = Math.max(mS2Max, s2Mid + Math.min(m2Pos, mo22Pos));
+			}
+
+			// Mirror contact check across member's own center-ray plane to avoid off-axis vertex tie-breaking twist
+			if (overlapLen > 0.00005f) {
+				float s1RelMem = s1Ov - s1Mem;
+				float s2RelMem = s2Ov - s2Mem;
+				float skinMirror = mc.restingContact ? Math.min(0.005f, 0.02f * member.extent) : 0.0f;
+				float penThresh = mc.restingContact ? 0.00005f : 0.98f * overlapLen;
+				if (Math.abs(s2RelMem) > 0.01f && (mS2Min - s2Mem > 0.001f || mS2Max - s2Mem < -0.001f)) {
+					probePoint.set(
+							ovPt.x - 2.0f * s2RelMem * t2.x + unitOverlapVector.x * skinMirror,
+							ovPt.y - 2.0f * s2RelMem * t2.y + unitOverlapVector.y * skinMirror,
+							ovPt.z - 2.0f * s2RelMem * t2.z + unitOverlapVector.z * skinMirror
+					);
+					object2.getPenetration(probePoint, o2OrigPos, o2Rot, worldTime, probeTemp, probePen);
+					if (probePen.length() >= penThresh) {
+						probePoint.set(
+								ovPt.x - 2.0f * s2RelMem * t2.x - unitOverlapVector.x * 0.002f,
+								ovPt.y - 2.0f * s2RelMem * t2.y - unitOverlapVector.y * 0.002f,
+								ovPt.z - 2.0f * s2RelMem * t2.z - unitOverlapVector.z * 0.002f
+						);
+						member.getPenetration(probePoint, mPos, mRot, worldTime, probeTemp, probePen);
+						if (!probePen.isZero()) {
+							mS2Min = Math.min(mS2Min, s2Mem - s2RelMem);
+							mS2Max = Math.max(mS2Max, s2Mem - s2RelMem);
+						}
+					}
+				}
+				if (Math.abs(s1RelMem) > 0.01f && (mS1Min - s1Mem > 0.001f || mS1Max - s1Mem < -0.001f)) {
+					probePoint.set(
+							ovPt.x - 2.0f * s1RelMem * t1.x + unitOverlapVector.x * skinMirror,
+							ovPt.y - 2.0f * s1RelMem * t1.y + unitOverlapVector.y * skinMirror,
+							ovPt.z - 2.0f * s1RelMem * t1.z + unitOverlapVector.z * skinMirror
+					);
+					object2.getPenetration(probePoint, o2OrigPos, o2Rot, worldTime, probeTemp, probePen);
+					if (probePen.length() >= penThresh) {
+						probePoint.set(
+								ovPt.x - 2.0f * s1RelMem * t1.x - unitOverlapVector.x * 0.002f,
+								ovPt.y - 2.0f * s1RelMem * t1.y - unitOverlapVector.y * 0.002f,
+								ovPt.z - 2.0f * s1RelMem * t1.z - unitOverlapVector.z * 0.002f
+						);
+						member.getPenetration(probePoint, mPos, mRot, worldTime, probeTemp, probePen);
+						if (!probePen.isZero()) {
+							mS1Min = Math.min(mS1Min, s1Mem - s1RelMem);
+							mS1Max = Math.max(mS1Max, s1Mem - s1RelMem);
+						}
+					}
+				}
+			}
+		}
+
+		outBounds[0] = mS1Min;
+		outBounds[1] = mS1Max;
+		outBounds[2] = mS2Min;
+		outBounds[3] = mS2Max;
+		return faceNormalDot;
+	}
+
+	/**
+	 * Resolves a coplanar group of one or more member contacts on compound body {@code asm} as a single
+	 * unified multi-point support manifold (PGS normal impact/restitution + coupled ZMP/2x2 friction solver).
+	 */
+	private void resolveCompoundContactGroup(GluedAssembly asm, ArrayList<MemberContact> group, long worldTime, float deltaTime) {
+		WWObject root = asm.root;
+		int gSize = group.size();
+		MemberContact primary = group.get(0);
+		WWObject root2 = primary.root2;
+		GluedAssembly asm2 = primary.asm2;
+
+		// Average contact normal across coplanar group
+		if (gSize == 1) {
+			unitOverlapVector.set(primary.unitNormal);
+		} else {
+			unitOverlapVector.zero();
+			for (int g = 0; g < gSize; g++) {
+				unitOverlapVector.add(group.get(g).unitNormal);
+			}
+			unitOverlapVector.normalize();
+		}
+
+		// 1. Cancel external force component pushing into the surface
+		float forceIntoSurface = totalForce.dot(unitOverlapVector);
+		float normalAccel = 0.0f;
+		if (forceIntoSurface > 0.0f) {
+			normalAccel = forceIntoSurface;
+			repelForce.set(unitOverlapVector).scale(-forceIntoSurface);
+			totalForce.add(repelForce);
+		}
+		normalForceComponent.set(unitOverlapVector).scale(totalForce.dot(unitOverlapVector));
+		tangentialForce.set(totalForce).subtract(normalForceComponent);
+
+		// Build orthonormal tangent basis (t1, t2) perpendicular to unitOverlapVector
+		r1.set(primary.overlapPoint).subtract(originalCom1);
+		if (tangentialForce.length() > 0.0001f) {
+			buildTangentBasis(unitOverlapVector, tangentialForce, t1, t2);
+		} else {
+			getWorldVelocityAt(primary.object2, primary.overlapPoint, worldTime, obj2WorldVel);
+			relativeVelocity.set(velocity).subtract(obj2WorldVel);
+			float relVelDot = relativeVelocity.dot(unitOverlapVector);
+			vTangential.set(
+					relativeVelocity.x - relVelDot * unitOverlapVector.x,
+					relativeVelocity.y - relVelDot * unitOverlapVector.y,
+					relativeVelocity.z - relVelDot * unitOverlapVector.z
+			);
+			if (vTangential.length() > 0.0001f) {
+				buildTangentBasis(unitOverlapVector, vTangential, t1, t2);
+			} else {
+				spinTangentHint.set(angularVelocity).cross(unitOverlapVector);
+				if (spinTangentHint.length() > 0.01f) {
+					buildTangentBasis(unitOverlapVector, spinTangentHint, t1, t2);
+				} else {
+					buildTangentBasis(unitOverlapVector, r1, t1, t2);
+				}
+			}
+		}
+
+		// 2. Measure support patches for every member contact in the group and collect PGS extreme points
+		boolean pitchRollLocked = !root.freedomRotateX && !root.freedomRotateY;
+		int numPts = 0;
+		float dMaxSum = 0.0f;
+		float frictionSum = 0.0f;
+		float maxRestitution = 0.0f;
+		float settleNormalDot = 0.0f;
+		boolean allowSettleClamp = false;
+		settleNormal.set(unitOverlapVector);
+
+		for (int g = 0; g < gSize; g++) {
+			MemberContact mc = group.get(g);
+			float mFaceDot = measureMemberSupportPatch(mc, worldTime, patchBounds);
+			float mS1Min = patchBounds[0];
+			float mS1Max = patchBounds[1];
+			float mS2Min = patchBounds[2];
+			float mS2Max = patchBounds[3];
+
+			compTempVecA.set(mc.overlapPoint).subtract(originalCom1);
+			float dOv = compTempVecA.dot(unitOverlapVector);
+			dMaxSum += dOv;
+
+			frictionSum += FastMath.min(mc.member.friction, mc.object2.friction);
+			float rest = computeRestitution(mc.member.elasticity, mc.object2.elasticity);
+			if (rest > maxRestitution) {
+				maxRestitution = rest;
+			}
+
+			boolean mSpan1 = (mS1Max - mS1Min) > 0.001f;
+			boolean mSpan2 = (mS2Max - mS2Min) > 0.001f;
+			if ((mSpan1 || mSpan2) && mFaceDot > settleNormalDot) {
+				settleNormalDot = mFaceDot;
+				settleNormal.set(memberFaceNormal);
+				allowSettleClamp = true;
+			}
+
+			if (!pitchRollLocked) {
+				float mS1Mid = Math.max(mS1Min, Math.min(mS1Max, 0.0f));
+				float mS2Mid = Math.max(mS2Min, Math.min(mS2Max, 0.0f));
+				if (!mSpan1 && !mSpan2) {
+					ensurePgsCapacity(numPts + 1);
+					pgsS1[numPts] = mS1Mid;
+					pgsS2[numPts] = mS2Mid;
+					numPts++;
+				} else if (mSpan1 && !mSpan2) {
+					ensurePgsCapacity(numPts + 2);
+					pgsS1[numPts] = mS1Min; pgsS2[numPts] = mS2Mid; numPts++;
+					pgsS1[numPts] = mS1Max; pgsS2[numPts] = mS2Mid; numPts++;
+				} else if (!mSpan1) {
+					ensurePgsCapacity(numPts + 2);
+					pgsS1[numPts] = mS1Mid; pgsS2[numPts] = mS2Min; numPts++;
+					pgsS1[numPts] = mS1Mid; pgsS2[numPts] = mS2Max; numPts++;
+				} else {
+					ensurePgsCapacity(numPts + 4);
+					pgsS1[numPts] = mS1Min; pgsS2[numPts] = mS2Min; numPts++;
+					pgsS1[numPts] = mS1Max; pgsS2[numPts] = mS2Min; numPts++;
+					pgsS1[numPts] = mS1Min; pgsS2[numPts] = mS2Max; numPts++;
+					pgsS1[numPts] = mS1Max; pgsS2[numPts] = mS2Max; numPts++;
+				}
+			}
+		}
+
+		float dMax = dMaxSum / gSize;
+		float friction = frictionSum / gSize;
+		float restitution = maxRestitution;
+
+		if (pitchRollLocked || numPts == 0) {
+			ensurePgsCapacity(1);
+			numPts = 1;
+			pgsS1[0] = 0.0f;
+			pgsS2[0] = 0.0f;
+		}
+
+		// Closest point on the 2D convex hull of all support vertices to compound COM projection (0, 0)
+		closestPointOnConvexHullToOrigin(numPts, patchBounds);
+		float s1Zero = patchBounds[0];
+		float s2Zero = patchBounds[1];
+		rAnchor.set(
+				unitOverlapVector.x * dMax + t1.x * s1Zero + t2.x * s2Zero,
+				unitOverlapVector.y * dMax + t1.y * s1Zero + t2.y * s2Zero,
+				unitOverlapVector.z * dMax + t1.z * s1Zero + t2.z * s2Zero
+		);
+
+		// Setup object2 / root2 rigid body state
+		boolean hasComOffset2;
+		if (asm2 != null) {
+			hasComOffset2 = !asm2.compoundLocalCom.isZero();
+			if (hasComOffset2) {
+				comOffset2.set(asm2.compoundLocalCom);
+				primary.root2Rot.rotateVector(comOffset2);
+				com2.set(primary.root2Pos).add(comOffset2);
+			} else {
+				comOffset2.zero();
+				com2.set(primary.root2Pos);
+			}
+		} else {
+			root2.getCenterOfMass(localCom2);
+			hasComOffset2 = !localCom2.isZero();
+			if (hasComOffset2) {
+				comOffset2.set(localCom2);
+				primary.root2Rot.rotateVector(comOffset2);
+				com2.set(primary.root2Pos).add(comOffset2);
+			} else {
+				comOffset2.zero();
+				com2.set(primary.root2Pos);
+			}
+		}
+
+		// Average contact point for root2 lever arm (exact for single contact or multi-contact centroid)
+		float avgPtX = 0.0f, avgPtY = 0.0f, avgPtZ = 0.0f;
+		for (int g = 0; g < gSize; g++) {
+			WWVector op = group.get(g).overlapPoint;
+			avgPtX += op.x;
+			avgPtY += op.y;
+			avgPtZ += op.z;
+		}
+		r2.set(avgPtX / gSize - com2.x, avgPtY / gSize - com2.y, avgPtZ / gSize - com2.z);
+
+		// 3. Multi-point Projected Gauss-Seidel normal impact / bounce solver
+		float invDeg = 1.0f / FastMath.TODEGREES;
+		w1Rad.set(angularVelocity).scale(invDeg);
+		obj2Velocity.set(root2.getVelocity());
+		obj2AngularVelocity.set(root2.getAngularVelocity());
+		w2Rad.set(obj2AngularVelocity).scale(invDeg);
+		if (hasComOffset2) {
+			tempCross2.set(w2Rad).cross(comOffset2);
+			obj2Velocity.add(tempCross2);
+		}
+		obj2SpinVel.set(w2Rad).cross(r2);
+		v2Contact.set(obj2Velocity).add(obj2SpinVel);
+
+		float mass1 = Math.max(asm.totalMass, 0.0001f);
+		float mass2 = root2.physical ? Math.max((asm2 != null ? asm2.totalMass : root2.getMass()), 0.0001f) : 0.0f;
+		float invMass1 = 1.0f / mass1;
+		float invMass2 = root2.physical ? (1.0f / mass2) : 0.0f;
+		boolean obj2VelModified = false;
+
+		float bounceThreshold = 1.5f * world.getGravity() * deltaTime;
+
+		float vCmNInit = (velocity.x - v2Contact.x) * unitOverlapVector.x
+				+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+				+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+		float c1Init = -w1Rad.dot(t2);
+		float c2Init = w1Rad.dot(t1);
+		boolean anyApproaching = false;
+		float minNeeded = Float.MAX_VALUE;
+		for (int k = 0; k < numPts; k++) {
+			float v0 = vCmNInit + c1Init * pgsS1[k] + c2Init * pgsS2[k];
+			pgsTarget[k] = (v0 > bounceThreshold) ? (-restitution * v0) : 0.0f;
+			pgsAcc[k] = 0.0f;
+			float needed = v0 - pgsTarget[k];
+			if (needed < minNeeded) {
+				minNeeded = needed;
+			}
+			if (v0 > 0.0f) {
+				anyApproaching = true;
+			}
+		}
+
+		if (anyApproaching) {
+			if (numPts > 1 && minNeeded > 0.00001f) {
+				float s1Avg = 0.0f;
+				float s2Avg = 0.0f;
+				for (int k = 0; k < numPts; k++) {
+					s1Avg += pgsS1[k];
+					s2Avg += pgsS2[k];
+				}
+				s1Avg /= numPts;
+				s2Avg /= numPts;
+				rLead.set(
+						unitOverlapVector.x * dMax + t1.x * s1Avg + t2.x * s2Avg,
+						unitOverlapVector.y * dMax + t1.y * s1Avg + t2.y * s2Avg,
+						unitOverlapVector.z * dMax + t1.z * s1Avg + t2.z * s2Avg
+				);
+				tempCross.set(rLead).cross(unitOverlapVector);
+				applyAssemblyInverseInertia(tempCross, asm, originalRotation, tempInvInertia);
+				float rotTerm1 = tempCross.dot(tempInvInertia);
+
+				float rotTerm2 = 0.0f;
+				if (root2.physical) {
+					tempCross2.set(r2).cross(unitOverlapVector);
+					applyBodyInverseInertia(tempCross2, root2, asm2, primary.root2Rot, tempInvInertia2);
+					rotTerm2 = tempCross2.dot(tempInvInertia2);
+				}
+
+				float denom = invMass1 * (1.0f + rotTerm1) + invMass2 * (1.0f + rotTerm2);
+				if (denom > 0.00001f) {
+					float jSym = (minNeeded / denom) * invMass1;
+					float jEach = jSym / numPts;
+					for (int k = 0; k < numPts; k++) {
+						pgsAcc[k] = jEach;
+					}
+					velocity.x -= jSym * unitOverlapVector.x;
+					velocity.y -= jSym * unitOverlapVector.y;
+					velocity.z -= jSym * unitOverlapVector.z;
+					if (rotTerm1 > 0.0f) {
+						angularVelocity.x -= jSym * tempInvInertia.x * FastMath.TODEGREES;
+						angularVelocity.y -= jSym * tempInvInertia.y * FastMath.TODEGREES;
+						angularVelocity.z -= jSym * tempInvInertia.z * FastMath.TODEGREES;
+						w1Rad.set(angularVelocity).scale(invDeg);
+					}
+					if (root2.physical) {
+						float jSym2 = jSym * mass1 * invMass2;
+						obj2Velocity.x += jSym2 * unitOverlapVector.x;
+						obj2Velocity.y += jSym2 * unitOverlapVector.y;
+						obj2Velocity.z += jSym2 * unitOverlapVector.z;
+						if (rotTerm2 > 0.0f) {
+							obj2AngularVelocity.x += jSym2 * tempInvInertia2.x * FastMath.TODEGREES;
+							obj2AngularVelocity.y += jSym2 * tempInvInertia2.y * FastMath.TODEGREES;
+							obj2AngularVelocity.z += jSym2 * tempInvInertia2.z * FastMath.TODEGREES;
+							w2Rad.set(obj2AngularVelocity).scale(invDeg);
+							obj2SpinVel.set(w2Rad).cross(r2);
+						}
+						v2Contact.set(obj2Velocity).add(obj2SpinVel);
+						obj2VelModified = true;
+					}
+				}
+			}
+
+			int passes = (numPts == 1) ? 1 : ((numPts > 4) ? 12 : 8);
+			for (int pass = 0; pass < passes; pass++) {
+				for (int idx = 0; idx < numPts; idx++) {
+					int k = ((pass & 1) == 0) ? idx : (numPts - 1 - idx);
+					float sk1 = pgsS1[k];
+					float sk2 = pgsS2[k];
+					float vCmNNow = (velocity.x - v2Contact.x) * unitOverlapVector.x
+							+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+							+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+					float vKn = vCmNNow + (-w1Rad.dot(t2)) * sk1 + (w1Rad.dot(t1)) * sk2;
+
+					float rotTerm1 = 0.0f;
+					if (!pitchRollLocked) {
+						rLead.set(
+								unitOverlapVector.x * dMax + t1.x * sk1 + t2.x * sk2,
+								unitOverlapVector.y * dMax + t1.y * sk1 + t2.y * sk2,
+								unitOverlapVector.z * dMax + t1.z * sk1 + t2.z * sk2
+						);
+						tempCross.set(rLead).cross(unitOverlapVector);
+						applyAssemblyInverseInertia(tempCross, asm, originalRotation, tempInvInertia);
+						rotTerm1 = tempCross.dot(tempInvInertia);
+					}
+
+					float rotTerm2 = 0.0f;
+					if (root2.physical) {
+						tempCross2.set(r2).cross(unitOverlapVector);
+						applyBodyInverseInertia(tempCross2, root2, asm2, primary.root2Rot, tempInvInertia2);
+						rotTerm2 = tempCross2.dot(tempInvInertia2);
+					}
+
+					float denom = invMass1 * (1.0f + rotTerm1) + invMass2 * (1.0f + rotTerm2);
+					if (denom <= 0.00001f) {
+						continue;
+					}
+					float dj1 = ((vKn - pgsTarget[k]) / denom) * invMass1;
+					float oldJ = pgsAcc[k];
+					float newJ = Math.max(0.0f, oldJ + dj1);
+					float appliedJ1 = newJ - oldJ;
+					if (Math.abs(appliedJ1) <= 0.000001f) {
+						continue;
+					}
+					pgsAcc[k] = newJ;
+
+					velocity.x -= appliedJ1 * unitOverlapVector.x;
+					velocity.y -= appliedJ1 * unitOverlapVector.y;
+					velocity.z -= appliedJ1 * unitOverlapVector.z;
+
+					if (rotTerm1 > 0.0f) {
+						angularVelocity.x -= appliedJ1 * tempInvInertia.x * FastMath.TODEGREES;
+						angularVelocity.y -= appliedJ1 * tempInvInertia.y * FastMath.TODEGREES;
+						angularVelocity.z -= appliedJ1 * tempInvInertia.z * FastMath.TODEGREES;
+						w1Rad.set(angularVelocity).scale(invDeg);
+					}
+
+					if (root2.physical) {
+						float appliedJ2 = appliedJ1 * mass1 * invMass2;
+						obj2Velocity.x += appliedJ2 * unitOverlapVector.x;
+						obj2Velocity.y += appliedJ2 * unitOverlapVector.y;
+						obj2Velocity.z += appliedJ2 * unitOverlapVector.z;
+						if (rotTerm2 > 0.0f) {
+							obj2AngularVelocity.x += appliedJ2 * tempInvInertia2.x * FastMath.TODEGREES;
+							obj2AngularVelocity.y += appliedJ2 * tempInvInertia2.y * FastMath.TODEGREES;
+							obj2AngularVelocity.z += appliedJ2 * tempInvInertia2.z * FastMath.TODEGREES;
+							w2Rad.set(obj2AngularVelocity).scale(invDeg);
+							obj2SpinVel.set(w2Rad).cross(r2);
+						}
+						v2Contact.set(obj2Velocity).add(obj2SpinVel);
+						obj2VelModified = true;
+					}
+				}
+			}
+		}
+
+		float jnImpact = 0.0f;
+		float mImpact1 = 0.0f;
+		float mImpact2 = 0.0f;
+		for (int k = 0; k < numPts; k++) {
+			jnImpact += pgsAcc[k];
+			mImpact1 += pgsS1[k] * pgsAcc[k];
+			mImpact2 += pgsS2[k] * pgsAcc[k];
+		}
+
+		// 4 & 5. Coupled Coulomb Friction and Support-Polygon Normal Torque (ZMP + 2x2 Pivot Solver)
+		float jnForce = normalAccel * deltaTime;
+		float jnTotal = jnImpact + jnForce;
+		boolean appliedSlipAndNormal = false;
+
+		if (friction > 0.0f) {
+			float normalSpin = angularVelocity.dot(unitOverlapVector);
+			float spinScale = Math.max(0.0f, 1.0f - 10.0f * friction * deltaTime);
+			float spinReduction = (1.0f - spinScale) * normalSpin;
+			angularVelocity.x -= spinReduction * unitOverlapVector.x;
+			angularVelocity.y -= spinReduction * unitOverlapVector.y;
+			angularVelocity.z -= spinReduction * unitOverlapVector.z;
+			w1Rad.set(angularVelocity).scale(invDeg);
+
+			if (jnTotal > 0.0f) {
+				vPred.set(
+						velocity.x + totalForce.x * deltaTime,
+						velocity.y + totalForce.y * deltaTime,
+						velocity.z + totalForce.z * deltaTime
+				);
+				wPredRad.set(
+						w1Rad.x + totalTorque.x * invDeg * deltaTime,
+						w1Rad.y + totalTorque.y * invDeg * deltaTime,
+						w1Rad.z + totalTorque.z * invDeg * deltaTime
+				);
+				if (pitchRollLocked) {
+					surfaceVelocity.set(vPred);
+				} else {
+					spinVel.set(wPredRad).cross(rAnchor);
+					surfaceVelocity.set(vPred).add(spinVel);
+				}
+
+				relativeSurfaceVelocity.set(surfaceVelocity).subtract(v2Contact);
+				float relNormal = relativeSurfaceVelocity.dot(unitOverlapVector);
+				vTangential.set(
+						relativeSurfaceVelocity.x - relNormal * unitOverlapVector.x,
+						relativeSurfaceVelocity.y - relNormal * unitOverlapVector.y,
+						relativeSurfaceVelocity.z - relNormal * unitOverlapVector.z
+				);
+
+				float slipSpeed = vTangential.length();
+				if (slipSpeed > 0.0001f) {
+					appliedSlipAndNormal = true;
+					slipDir.set(vTangential).scale(1.0f / slipSpeed);
+					slipPerp.set(unitOverlapVector).cross(slipDir).normalize();
+
+					// Project exact convex-hull support vertices onto slipDir and slipPerp
+					float a1 = slipDir.dot(t1);
+					float a2 = slipDir.dot(t2);
+					float b1 = slipPerp.dot(t1);
+					float b2 = slipPerp.dot(t2);
+					float sSlipMin = Float.MAX_VALUE;
+					float sSlipMax = -Float.MAX_VALUE;
+					float sPerpMin = Float.MAX_VALUE;
+					float sPerpMax = -Float.MAX_VALUE;
+					for (int k = 0; k < numPts; k++) {
+						float ps = a1 * pgsS1[k] + a2 * pgsS2[k];
+						float pp = b1 * pgsS1[k] + b2 * pgsS2[k];
+						if (ps < sSlipMin) sSlipMin = ps;
+						if (ps > sSlipMax) sSlipMax = ps;
+						if (pp < sPerpMin) sPerpMin = pp;
+						if (pp > sPerpMax) sPerpMax = pp;
+					}
+
+					float mAlready = a1 * mImpact1 + a2 * mImpact2;
+					float dMMin = sSlipMin * jnTotal - mAlready;
+					float dMMax = sSlipMax * jnTotal - mAlready;
+
+					float maxFrictionImpulse = friction * jnTotal;
+					float jtTrans = Math.min(slipSpeed, maxFrictionImpulse);
+					float dMReq = dMax * jtTrans;
+
+					boolean offCenterPivot = (sSlipMin > 0.0001f || sSlipMax < -0.0001f);
+
+					if (pitchRollLocked || (!offCenterPivot && dMReq >= dMMin && dMReq <= dMMax)) {
+						velocity.x -= jtTrans * slipDir.x;
+						velocity.y -= jtTrans * slipDir.y;
+						velocity.z -= jtTrans * slipDir.z;
+					} else {
+						rollAxis.set(slipDir).cross(unitOverlapVector);
+						float rollAxisLen = rollAxis.length();
+						if (rollAxisLen > 0.0001f) {
+							rollAxis.scale(1.0f / rollAxisLen);
+							applyAssemblyInverseInertia(rollAxis, asm, originalRotation, tempInvInertia);
+							float invI = rollAxis.dot(tempInvInertia);
+
+							float deltaJn = 0.0f;
+							float jt;
+							float netAngImpulse;
+
+							if (offCenterPivot) {
+								float sEff = (sSlipMin > 0.0001f) ? sSlipMin : sSlipMax;
+								float vPnFree = relNormal + jnForce;
+								float jnEdge;
+								if (vPnFree <= 0.0f) {
+									jnEdge = 0.0f;
+									float maxF0 = friction * jnImpact;
+									float wt0 = 1.0f + dMax * dMax * invI;
+									jt = Math.max(-maxF0, Math.min(maxF0, slipSpeed / wt0));
+								} else {
+									float aNN = 1.0f + sEff * sEff * invI;
+									float aTT = 1.0f + dMax * dMax * invI;
+									float aNT = sEff * dMax * invI;
+									float det = 1.0f + (sEff * sEff + dMax * dMax) * invI;
+									jnEdge = (aTT * vPnFree + aNT * slipSpeed) / det;
+									jt = (aNT * vPnFree + aNN * slipSpeed) / det;
+
+									if (jnEdge < 0.0f) {
+										jnEdge = 0.0f;
+										float maxF0 = friction * jnImpact;
+										jt = Math.max(-maxF0, Math.min(maxF0, slipSpeed / aTT));
+									} else {
+										float maxF = friction * (jnImpact + jnEdge);
+										if (jt > maxF) {
+											float slipDenom = aNN - friction * aNT;
+											if (slipDenom > 0.1f) {
+												jnEdge = Math.max(0.0f, (vPnFree + friction * aNT * jnImpact) / slipDenom);
+												jt = friction * (jnImpact + jnEdge);
+											} else {
+												jnEdge = vPnFree / aNN;
+												jt = Math.min(slipSpeed, friction * (jnImpact + jnEdge));
+											}
+										} else if (jt < -maxF) {
+											float slipDenom = aNN + friction * aNT;
+											if (slipDenom > 0.1f) {
+												jnEdge = Math.max(0.0f, (vPnFree - friction * aNT * jnImpact) / slipDenom);
+												jt = -friction * (jnImpact + jnEdge);
+											} else {
+												jnEdge = vPnFree / aNN;
+												jt = -Math.min(Math.abs(slipSpeed), friction * (jnImpact + jnEdge));
+											}
+										}
+									}
+								}
+								deltaJn = jnEdge - jnForce;
+								netAngImpulse = dMax * jt - sEff * jnEdge;
+							} else {
+								float dM = Math.max(dMMin, Math.min(dMMax, dMReq));
+								float wt = 1.0f + dMax * dMax * invI;
+								float jtRoll = (slipSpeed + dMax * invI * dM) / wt;
+								jt = Math.max(0.0f, Math.min(jtRoll, maxFrictionImpulse));
+								netAngImpulse = dMax * jt - dM;
+							}
+
+							velocity.x -= deltaJn * unitOverlapVector.x + jt * slipDir.x;
+							velocity.y -= deltaJn * unitOverlapVector.y + jt * slipDir.y;
+							velocity.z -= deltaJn * unitOverlapVector.z + jt * slipDir.z;
+
+							if (Math.abs(netAngImpulse) > 0.00001f && invI > 0.0f) {
+								tempAngImpulse.set(rollAxis).scale(netAngImpulse);
+								applyAssemblyInverseInertia(tempAngImpulse, asm, originalRotation, tempAngDelta);
+								if (allowSettleClamp) {
+									clampFlatFaceSettling(tempAngDelta, w1Rad, settleNormalDot, deltaTime);
+								}
+								angularVelocity.x += tempAngDelta.x * FastMath.TODEGREES;
+								angularVelocity.y += tempAngDelta.y * FastMath.TODEGREES;
+								angularVelocity.z += tempAngDelta.z * FastMath.TODEGREES;
+								w1Rad.set(angularVelocity).scale(invDeg);
+							}
+						} else {
+							velocity.x -= jtTrans * slipDir.x;
+							velocity.y -= jtTrans * slipDir.y;
+							velocity.z -= jtTrans * slipDir.z;
+						}
+					}
+
+					if (!pitchRollLocked) {
+						float sPerpZero = Math.max(sPerpMin, Math.min(sPerpMax, 0.0f));
+						if (jnForce > 0.0f && Math.abs(sPerpZero) > 0.0001f) {
+							rNormalOffset.set(slipPerp).scale(sPerpZero);
+							tempCross.set(rNormalOffset).cross(unitOverlapVector);
+							applyAssemblyInverseInertia(tempCross, asm, originalRotation, tempInvInertia);
+							float rotTerm = tempCross.dot(tempInvInertia);
+							float jnCorner = jnForce / (1.0f + rotTerm);
+							tempAngDelta.set(tempInvInertia).scale(-jnCorner);
+							if (allowSettleClamp) {
+								clampFlatFaceSettling(tempAngDelta, w1Rad, settleNormalDot, deltaTime);
+							}
+							angularVelocity.x += tempAngDelta.x * FastMath.TODEGREES;
+							angularVelocity.y += tempAngDelta.y * FastMath.TODEGREES;
+							angularVelocity.z += tempAngDelta.z * FastMath.TODEGREES;
+							w1Rad.set(angularVelocity).scale(invDeg);
+						}
+					}
+				}
+			}
+		}
+
+		// Off-center resting normal torque when slip path did not run (e.g., frictionless floor or pure vertical overhang)
+		if (!pitchRollLocked && !appliedSlipAndNormal && jnForce > 0.0f && (Math.abs(s1Zero) > 0.0001f || Math.abs(s2Zero) > 0.0001f)) {
+			rNormalOffset.set(
+					t1.x * s1Zero + t2.x * s2Zero,
+					t1.y * s1Zero + t2.y * s2Zero,
+					t1.z * s1Zero + t2.z * s2Zero
+			);
+			tempCross.set(rNormalOffset).cross(unitOverlapVector);
+			applyAssemblyInverseInertia(tempCross, asm, originalRotation, tempInvInertia);
+			float rotTerm = tempCross.dot(tempInvInertia);
+			float jnCorner = jnForce / (1.0f + rotTerm);
+			float deltaJn = jnCorner - jnForce;
+			velocity.x -= deltaJn * unitOverlapVector.x;
+			velocity.y -= deltaJn * unitOverlapVector.y;
+			velocity.z -= deltaJn * unitOverlapVector.z;
+			tempAngDelta.set(tempInvInertia).scale(-jnCorner);
+			if (allowSettleClamp) {
+				clampFlatFaceSettling(tempAngDelta, w1Rad, settleNormalDot, deltaTime);
+			}
+			angularVelocity.x += tempAngDelta.x * FastMath.TODEGREES;
+			angularVelocity.y += tempAngDelta.y * FastMath.TODEGREES;
+			angularVelocity.z += tempAngDelta.z * FastMath.TODEGREES;
+		}
+
+		if (totalTorque.isZero() && angularVelocity.length() < 0.01f) {
+			angularVelocity.zero();
+		}
+
+		if (obj2VelModified) {
+			applyRotationFreedom(obj2AngularVelocity, root2, primary.root2Rot);
+			if (hasComOffset2) {
+				w2Rad.set(obj2AngularVelocity).scale(invDeg);
+				tempCross2.set(w2Rad).cross(comOffset2);
+				obj2Velocity.subtract(tempCross2);
+			}
+			applyMovementFreedom(obj2Velocity, root2, primary.root2Rot);
+			setObjectOrientationFromAbsolute(root2, primary.root2Pos, primary.root2Rot, obj2Velocity, obj2AngularVelocity, worldTime, asm2);
 		}
 	}
 }
