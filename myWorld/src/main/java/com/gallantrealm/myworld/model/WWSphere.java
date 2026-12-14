@@ -704,4 +704,193 @@ public class WWSphere extends WWSimpleShape {
 		storeMassPropsCache(totalV, comX, comY, comZ, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
 	}
 
+	@Override
+	public float getProjectedArea(WWVector localDir) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || localDir.isZero()
+				|| hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			return 0.0f;
+		}
+		float len = localDir.length();
+		if (len <= 1e-6f) {
+			return 0.0f;
+		}
+		float dx = localDir.x / len;
+		float dy = localDir.y / len;
+		float dz = localDir.z / len;
+		float fxMid = Math.max(0.1f, Math.abs(1.0f - 0.5f * taperX));
+		float fyMid = Math.max(0.1f, Math.abs(1.0f - 0.5f * taperY));
+		float a = 0.5f * size.x * fxMid;
+		float b = 0.5f * size.y * fyMid;
+		float c = 0.5f * size.z;
+		float cutSpan = Math.max(0.0f, Math.min(cutoutEnd, 1.0f) - Math.max(0.0f, cutoutStart));
+		float area = (float) (Math.PI * Math.sqrt((b * c * dx) * (b * c * dx) + (a * c * dy) * (a * c * dy) + (a * b * dz) * (a * b * dz)));
+		if (cutSpan < 1.0f) {
+			area *= (0.35f + 0.65f * cutSpan);
+		}
+		return area;
+	}
+
+	@Override
+	public float getSubmergedProperties(WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		outCenterOfBuoyancy.zero();
+		double sx = size.x;
+		double sy = size.y;
+		double sz = size.z;
+		if (sx <= 0.0 || sy <= 0.0 || sz <= 0.0 || hMax <= hMin
+				|| hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			return 0.0f;
+		}
+
+		double nx = localUp.x;
+		double ny = localUp.y;
+		double nz = localUp.z;
+		double h = Math.max(0.0, Math.min(hollow, 1.0));
+
+		if (!hasTaperOrShear() && !hasCutout() && twist == 0.0f) {
+			double a = 0.5 * sx;
+			double b = 0.5 * sy;
+			double c = 0.5 * sz;
+			double m = Math.sqrt(a * a * nx * nx + b * b * ny * ny + c * c * nz * nz);
+			if (m <= 1e-12 || hMax <= -m || hMin >= m) {
+				return 0.0f;
+			}
+			if (hMin <= -m && hMax >= m) {
+				getCenterOfMass(outCenterOfBuoyancy);
+				return getVolume();
+			}
+			double kx = a * nx / m;
+			double ky = b * ny / m;
+			double kz = c * nz / m;
+
+			double sMin = Math.max(-1.0, Math.min(1.0, hMin / m));
+			double sMax = Math.max(-1.0, Math.min(1.0, hMax / m));
+			double vOut = (Math.PI / 3.0) * ((2.0 + 3.0 * sMax - sMax * sMax * sMax) - (2.0 + 3.0 * sMin - sMin * sMin * sMin));
+			double omMax = 1.0 - sMax * sMax;
+			double omMin = 1.0 - sMin * sMin;
+			double mKOut = -(Math.PI / 4.0) * (omMax * omMax - omMin * omMin);
+
+			double vIn = 0.0;
+			double mKIn = 0.0;
+			if (h > 0.0) {
+				double sMinIn = Math.max(-1.0, Math.min(1.0, (hMin / m) / h));
+				double sMaxIn = Math.max(-1.0, Math.min(1.0, (hMax / m) / h));
+				if (sMaxIn > sMinIn) {
+					double h3 = h * h * h;
+					double h4 = h3 * h;
+					vIn = h3 * (Math.PI / 3.0) * ((2.0 + 3.0 * sMaxIn - sMaxIn * sMaxIn * sMaxIn)
+							- (2.0 + 3.0 * sMinIn - sMinIn * sMinIn * sMinIn));
+					double omMaxIn = 1.0 - sMaxIn * sMaxIn;
+					double omMinIn = 1.0 - sMinIn * sMinIn;
+					mKIn = h4 * (-(Math.PI / 4.0) * (omMaxIn * omMaxIn - omMinIn * omMinIn));
+				}
+			}
+
+			double vNet = vOut - vIn;
+			if (vNet <= 1e-12) {
+				return 0.0f;
+			}
+			double q = (mKOut - mKIn) / vNet;
+			outCenterOfBuoyancy.set((float) (a * q * kx), (float) (b * q * ky), (float) (c * q * kz));
+			return (float) (a * b * c * vNet);
+		}
+
+		// Modified sphere (cutout / taper / shear / twist): check support bounds first
+		WWVector sup = new WWVector();
+		float pMaxEst = Float.MAX_VALUE;
+		float pMinEst = -Float.MAX_VALUE;
+		if (getSupportPoint(localUp, sup)) {
+			pMaxEst = sup.dot(localUp);
+		}
+		WWVector negUp = new WWVector(-localUp.x, -localUp.y, -localUp.z);
+		if (getSupportPoint(negUp, sup)) {
+			pMinEst = sup.dot(localUp);
+		}
+		float margin = Math.max(1e-3f, 0.01f * extent);
+		if (pMinEst <= pMaxEst) {
+			if (hMax <= pMinEst - margin || hMin >= pMaxEst + margin) {
+				return 0.0f;
+			}
+			if (hMin <= pMinEst - margin && hMax >= pMaxEst + margin) {
+				getCenterOfMass(outCenterOfBuoyancy);
+				return getVolume();
+			}
+		}
+
+		double cs = Math.max(0.0, Math.min(cutoutStart, 1.0));
+		double ce = Math.max(0.0, Math.min(cutoutEnd, 1.0));
+		double phi1 = 2.0 * Math.PI * cs;
+		double phi2 = 2.0 * Math.PI * ce;
+		int segments = (twist == 0.0f) ? 2 : Math.max(2, Math.min(16, (int) Math.ceil(Math.abs(twist) * 2.0) + 1));
+		double duSeg = 1.0 / segments;
+		double twoPiTwist = twist * 2.0 * Math.PI;
+		boolean hasTwist = (twist != 0.0f);
+		double[] phiRes = new double[3];
+
+		double totalV = 0.0;
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+
+		for (int seg = 0; seg < segments; seg++) {
+			double u0 = seg * duSeg;
+			for (int it = 0; it < 8; it++) {
+				double uTheta = u0 + GL8_T[it] * duSeg;
+				double wTheta = GL8_W[it] * duSeg;
+				double theta = Math.PI * uTheta;
+				double sinT = Math.sin(theta);
+				double cosT = Math.cos(theta);
+				double zNorm = -0.5 * cosT;
+				double rOut = 0.5 * sinT;
+				double rInSq = 0.25 * h * h - zNorm * zNorm;
+				double rIn = (h > 0.0 && rInSq > 0.0) ? Math.sqrt(rInSq) : 0.0;
+				double rSpan = rOut - rIn;
+				if (rSpan <= 1e-12) {
+					continue;
+				}
+				double dz = sz * wTheta * 0.5 * sinT * Math.PI;
+				double z = zNorm * sz;
+				double t = zNorm + 0.5;
+				double fx = 1.0 - taperX * t;
+				double fy = 1.0 - taperY * t;
+				double absScale = Math.abs(fx * fy);
+				if (absScale <= 1e-12) {
+					continue;
+				}
+				double shx = shearX * t * sx;
+				double shy = shearY * t * sy;
+				double twTheta = hasTwist ? (t * twoPiTwist) : 0.0;
+				double cTw = hasTwist ? Math.cos(twTheta) : 1.0;
+				double sTw = hasTwist ? Math.sin(twTheta) : 0.0;
+				double nxEff = hasTwist ? (cTw * nx - sTw * ny) : nx;
+				double nyEff = hasTwist ? (sTw * nx + cTw * ny) : ny;
+				double c0 = shx * nxEff + shy * nyEff + z * nz;
+
+				for (int ir = 0; ir < 8; ir++) {
+					double r = rIn + rSpan * GL8_T[ir];
+					double dr = rSpan * GL8_W[ir];
+					double cU = sx * fx * r * nxEff;
+					double cV = sy * fy * r * nyEff;
+					integratePhiArcSlab(c0, cV, -cU, hMin, hMax, phi1, phi2, phiRes);
+					if (phiRes[0] <= 0.0) {
+						continue;
+					}
+					double ringScale = sx * sy * absScale * r * dr * dz;
+					double dV = ringScale * phiRes[0];
+					double lx = shx * phiRes[0] + sx * fx * r * phiRes[1];
+					double ly = shy * phiRes[0] + sy * fy * r * phiRes[2];
+					double wx = hasTwist ? (cTw * lx + sTw * ly) : lx;
+					double wy = hasTwist ? (cTw * ly - sTw * lx) : ly;
+					totalV += dV;
+					sumX += ringScale * wx;
+					sumY += ringScale * wy;
+					sumZ += dV * z;
+				}
+			}
+		}
+
+		if (totalV <= 1e-12) {
+			return 0.0f;
+		}
+		outCenterOfBuoyancy.set((float) (sumX / totalV), (float) (sumY / totalV), (float) (sumZ / totalV));
+		return (float) totalV;
+	}
+
 }

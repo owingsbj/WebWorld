@@ -729,4 +729,200 @@ public class WWBox extends WWSimpleShape {
 
 		shape.integrateExtrudedCrossSection(m0, mu, mv, muu, mvv, muv);
 	}
+
+	@Override
+	public float getProjectedArea(WWVector localDir) {
+		return getBoxProjectedArea(this, localDir);
+	}
+
+	static float getBoxProjectedArea(WWSimpleShape shape, WWVector localDir) {
+		if (shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f || localDir.isZero()) {
+			return 0.0f;
+		}
+		float len = localDir.length();
+		if (len <= 1e-6f) {
+			return 0.0f;
+		}
+		float dx = Math.abs(localDir.x) / len;
+		float dy = Math.abs(localDir.y) / len;
+		float dz = Math.abs(localDir.z) / len;
+		float h = Math.max(0.0f, Math.min(shape.hollow, 1.0f));
+		float cutSpan = Math.max(0.0f, Math.min(shape.cutoutEnd, 1.0f) - Math.max(0.0f, shape.cutoutStart));
+		float fxMid = 1.0f - 0.5f * shape.taperX;
+		float fyMid = 1.0f - 0.5f * shape.taperY;
+		float ax = shape.size.y * shape.size.z * Math.max(0.1f, Math.abs(fyMid));
+		float ay = shape.size.x * shape.size.z * Math.max(0.1f, Math.abs(fxMid));
+		float az = shape.size.x * shape.size.y * (1.0f - h * h) * cutSpan * Math.max(0.1f, Math.abs(fxMid * fyMid));
+		return dx * ax + dy * ay + dz * az;
+	}
+
+	@Override
+	public float getSubmergedProperties(WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		return getBoxSubmergedProperties(this, localUp, hMin, hMax, outCenterOfBuoyancy);
+	}
+
+	static float getBoxSubmergedProperties(WWSimpleShape shape, WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		outCenterOfBuoyancy.zero();
+		float sx = shape.size.x;
+		float sy = shape.size.y;
+		float sz = shape.size.z;
+		if (sx <= 0.0f || sy <= 0.0f || sz <= 0.0f || hMax <= hMin
+				|| shape.hollow >= 1.0f || shape.cutoutEnd <= shape.cutoutStart) {
+			return 0.0f;
+		}
+
+		double nx = localUp.x;
+		double ny = localUp.y;
+		double nz = localUp.z;
+		double h = Math.max(0.0, Math.min(shape.hollow, 1.0));
+
+		if (!shape.hasTaperOrShear() && !shape.hasCutout() && shape.twist == 0.0f) {
+			double hx = 0.5 * sx;
+			double hy = 0.5 * sy;
+			double hz = 0.5 * sz;
+			double pMax = Math.abs(nx) * hx + Math.abs(ny) * hy + Math.abs(nz) * hz;
+			if (hMax <= -pMax || hMin >= pMax) {
+				return 0.0f;
+			}
+			if (hMin <= -pMax && hMax >= pMax) {
+				shape.getCenterOfMass(outCenterOfBuoyancy);
+				return shape.getVolume();
+			}
+			SlabAccumulator acc = new SlabAccumulator();
+			SlabAccumulator.addBoxToSlab(acc, -hx, hx, -hy, hy, -hz, hz, nx, ny, nz, hMin, hMax, 1.0);
+			if (h > 0.0) {
+				SlabAccumulator.addBoxToSlab(acc, -hx * h, hx * h, -hy * h, hy * h, -hz, hz, nx, ny, nz, hMin, hMax, -1.0);
+			}
+			return acc.finish(outCenterOfBuoyancy);
+		}
+
+		if (!shape.hasCutout() && shape.twist == 0.0f && shape.taperX <= 1.0f && shape.taperY <= 1.0f) {
+			double hx = 0.5 * sx;
+			double hy = 0.5 * sy;
+			double hz = 0.5 * sz;
+			double fxTop = 1.0 - shape.taperX;
+			double fyTop = 1.0 - shape.taperY;
+			double shxTop = shape.shearX * sx;
+			double shyTop = shape.shearY * sy;
+
+			double[] vx = { -hx, hx, hx, -hx, -hx * fxTop + shxTop, hx * fxTop + shxTop, hx * fxTop + shxTop, -hx * fxTop + shxTop };
+			double[] vy = { -hy, -hy, hy, hy, -hy * fyTop + shyTop, -hy * fyTop + shyTop, hy * fyTop + shyTop, hy * fyTop + shyTop };
+			double[] vz = { -hz, -hz, -hz, -hz, hz, hz, hz, hz };
+
+			double pMin = Double.MAX_VALUE;
+			double pMax = -Double.MAX_VALUE;
+			for (int i = 0; i < 8; i++) {
+				double p = vx[i] * nx + vy[i] * ny + vz[i] * nz;
+				if (p < pMin) pMin = p;
+				if (p > pMax) pMax = p;
+			}
+			if (hMax <= pMin || hMin >= pMax) {
+				return 0.0f;
+			}
+			if (hMin <= pMin && hMax >= pMax) {
+				shape.getCenterOfMass(outCenterOfBuoyancy);
+				return shape.getVolume();
+			}
+			SlabAccumulator acc = new SlabAccumulator();
+			SlabAccumulator.addHexahedronToSlab(acc, vx, vy, vz, nx, ny, nz, hMin, hMax, 1.0, false);
+			if (h > 0.0) {
+				double[] ivx = { -hx * h, hx * h, hx * h, -hx * h,
+						-hx * h * fxTop + shxTop, hx * h * fxTop + shxTop, hx * h * fxTop + shxTop, -hx * h * fxTop + shxTop };
+				double[] ivy = { -hy * h, -hy * h, hy * h, hy * h,
+						-hy * h * fyTop + shyTop, -hy * h * fyTop + shyTop, hy * h * fyTop + shyTop, hy * h * fyTop + shyTop };
+				SlabAccumulator.addHexahedronToSlab(acc, ivx, ivy, vz, nx, ny, nz, hMin, hMax, -1.0, false);
+			}
+			return acc.finish(outCenterOfBuoyancy);
+		}
+
+		// General modified box (cutout / twist / extreme taper): check support bounds first
+		WWVector sup = new WWVector();
+		float pMaxEst = Float.MAX_VALUE;
+		float pMinEst = -Float.MAX_VALUE;
+		if (getBoxSupportPoint(shape, localUp, sup)) {
+			pMaxEst = sup.dot(localUp);
+		}
+		WWVector negUp = new WWVector(-localUp.x, -localUp.y, -localUp.z);
+		if (getBoxSupportPoint(shape, negUp, sup)) {
+			pMinEst = sup.dot(localUp);
+		}
+		if (pMinEst <= pMaxEst) {
+			float margin = (shape.twist != 0.0f) ? Math.max(1e-3f, 0.01f * shape.extent) : 1e-4f;
+			if (hMax <= pMinEst - margin || hMin >= pMaxEst + margin) {
+				return 0.0f;
+			}
+			if (hMin <= pMinEst - margin && hMax >= pMaxEst + margin) {
+				shape.getCenterOfMass(outCenterOfBuoyancy);
+				return shape.getVolume();
+			}
+		}
+
+		double cs = Math.max(0.0, Math.min(shape.cutoutStart, 1.0));
+		double ce = Math.max(0.0, Math.min(shape.cutoutEnd, 1.0));
+		int nSlices = (shape.twist == 0.0f) ? 1 : Math.max(8, Math.min(24, (int) Math.ceil(Math.abs(shape.twist) * 16.0)));
+		double[] breaks = {0.125, 0.375, 0.625, 0.875, 1.0};
+		double twoPiTwist = shape.twist * 2.0 * Math.PI;
+		boolean hasTwist = (shape.twist != 0.0f);
+		SlabAccumulator acc = new SlabAccumulator();
+		double[] vx = new double[8];
+		double[] vy = new double[8];
+		double[] vz = new double[8];
+
+		for (int s = 0; s < nSlices; s++) {
+			double t0 = (double) s / nSlices;
+			double t1 = (double) (s + 1) / nSlices;
+			double z0 = (t0 - 0.5) * sz;
+			double z1 = (t1 - 0.5) * sz;
+			double fx0 = 1.0 - shape.taperX * t0;
+			double fy0 = 1.0 - shape.taperY * t0;
+			double fx1 = 1.0 - shape.taperX * t1;
+			double fy1 = 1.0 - shape.taperY * t1;
+			double shx0 = shape.shearX * t0 * sx;
+			double shy0 = shape.shearY * t0 * sy;
+			double shx1 = shape.shearX * t1 * sx;
+			double shy1 = shape.shearY * t1 * sy;
+			double c0 = hasTwist ? Math.cos(t0 * twoPiTwist) : 1.0;
+			double s0 = hasTwist ? Math.sin(t0 * twoPiTwist) : 0.0;
+			double c1 = hasTwist ? Math.cos(t1 * twoPiTwist) : 1.0;
+			double s1 = hasTwist ? Math.sin(t1 * twoPiTwist) : 0.0;
+
+			double cur = cs;
+			for (double b : breaks) {
+				if (cur >= ce) {
+					break;
+				}
+				double next = Math.min(ce, b);
+				if (next > cur + 1e-9) {
+					double phi1 = 2.0 * Math.PI * cur;
+					double su1 = -Math.sin(phi1), sv1 = Math.cos(phi1);
+					double m1 = Math.max(Math.abs(su1), Math.abs(sv1));
+					double u1 = 0.5 * su1 / m1, v1 = 0.5 * sv1 / m1;
+
+					double phi2 = 2.0 * Math.PI * next;
+					double su2 = -Math.sin(phi2), sv2 = Math.cos(phi2);
+					double m2 = Math.max(Math.abs(su2), Math.abs(sv2));
+					double u2 = 0.5 * su2 / m2, v2 = 0.5 * sv2 / m2;
+
+					double[] uPts = { h * u1, u1, u2, h * u2 };
+					double[] vPts = { h * v1, v1, v2, h * v2 };
+					for (int k = 0; k < 4; k++) {
+						double xb = sx * fx0 * uPts[k] + shx0;
+						double yb = sy * fy0 * vPts[k] + shy0;
+						vx[k] = hasTwist ? (c0 * xb + s0 * yb) : xb;
+						vy[k] = hasTwist ? (c0 * yb - s0 * xb) : yb;
+						vz[k] = z0;
+
+						double xt = sx * fx1 * uPts[k] + shx1;
+						double yt = sy * fy1 * vPts[k] + shy1;
+						vx[4 + k] = hasTwist ? (c1 * xt + s1 * yt) : xt;
+						vy[4 + k] = hasTwist ? (c1 * yt - s1 * xt) : yt;
+						vz[4 + k] = z1;
+					}
+					SlabAccumulator.addHexahedronToSlab(acc, vx, vy, vz, nx, ny, nz, hMin, hMax, 1.0, hasTwist);
+				}
+				cur = next;
+			}
+		}
+		return acc.finish(outCenterOfBuoyancy);
+	}
 }

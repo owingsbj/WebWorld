@@ -906,6 +906,58 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		unitMomentOfInertia.set((sy2 + sz2) / 12.0f, (sx2 + sz2) / 12.0f, (sx2 + sy2) / 12.0f);
 	}
 
+	/**
+	 * Returns the projected cross-sectional area of this object onto a plane perpendicular to
+	 * {@code localDir} (expressed in local coordinates).
+	 */
+	public float getProjectedArea(WWVector localDir) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || localDir.isZero()) {
+			return 0.0f;
+		}
+		float len = localDir.length();
+		if (len <= 1e-6f) {
+			return 0.0f;
+		}
+		float dx = Math.abs(localDir.x) / len;
+		float dy = Math.abs(localDir.y) / len;
+		float dz = Math.abs(localDir.z) / len;
+		return dx * size.y * size.z + dy * size.x * size.z + dz * size.x * size.y;
+	}
+
+	/**
+	 * Computes the submerged geometric volume and local-space center of buoyancy (centroid of the
+	 * submerged volume) for the portion of this object lying between signed projections
+	 * {@code hMin} and {@code hMax} along unit vector {@code localUp} (world +Z expressed in
+	 * local coordinates).
+	 *
+	 * @param localUp unit vector in local coordinates representing world +Z
+	 * @param hMin    minimum signed projection along {@code localUp} (fluid bottom - origin Z)
+	 * @param hMax    maximum signed projection along {@code localUp} (fluid top - origin Z)
+	 * @param outCenterOfBuoyancy receives the local-space centroid of the submerged volume
+	 * @return submerged volume in cubic world units
+	 */
+	public float getSubmergedProperties(WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		outCenterOfBuoyancy.zero();
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || hMax <= hMin) {
+			return 0.0f;
+		}
+		float hx = 0.5f * size.x;
+		float hy = 0.5f * size.y;
+		float hz = 0.5f * size.z;
+		float pMax = Math.abs(localUp.x) * hx + Math.abs(localUp.y) * hy + Math.abs(localUp.z) * hz;
+		float pMin = -pMax;
+		if (hMax <= pMin || hMin >= pMax) {
+			return 0.0f;
+		}
+		if (hMin <= pMin && hMax >= pMax) {
+			getCenterOfMass(outCenterOfBuoyancy);
+			return getVolume();
+		}
+		SlabAccumulator acc = new SlabAccumulator();
+		SlabAccumulator.addBoxToSlab(acc, -hx, hx, -hy, hy, -hz, hz, localUp.x, localUp.y, localUp.z, hMin, hMax, 1.0);
+		return acc.finish(outCenterOfBuoyancy);
+	}
+
 	public final float getElasticity() {
 		return elasticity;
 	}

@@ -137,4 +137,14 @@ public class WWSculpty extends WWSimpleShape {
 		WWBox.ensureBoxMassProperties(this);
 		unitMomentOfInertia.set(cachedUnitIx, cachedUnitIy, cachedUnitIz);
 	}
+
+	@Override
+	public float getProjectedArea(WWVector localDir) {
+		return WWBox.getBoxProjectedArea(this, localDir);
+	}
+
+	@Override
+	public float getSubmergedProperties(WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		return WWBox.getBoxSubmergedProperties(this, localUp, hMin, hMax, outCenterOfBuoyancy);
+	}
 }

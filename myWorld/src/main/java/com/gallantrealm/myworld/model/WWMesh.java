@@ -653,4 +653,131 @@ public class WWMesh extends WWObject {
 		unitMomentOfInertia.set((float) (vy + vz), (float) (vx + vz), (float) (vx + vy));
 	}
 
+	@Override
+	public float getProjectedArea(WWVector localDir) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || localDir.isZero()) {
+			return 0.0f;
+		}
+		float len = localDir.length();
+		if (len <= 1e-6f) {
+			return 0.0f;
+		}
+		float dx = Math.abs(localDir.x) / len;
+		float dy = Math.abs(localDir.y) / len;
+		float dz = Math.abs(localDir.z) / len;
+		float szEff = getVolume() / (size.x * size.y);
+		return dx * size.y * szEff + dy * size.x * szEff + dz * size.x * size.y;
+	}
+
+	@Override
+	public float getSubmergedProperties(WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		outCenterOfBuoyancy.zero();
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || cellsX <= 0 || cellsY <= 0 || hMax <= hMin) {
+			return 0.0f;
+		}
+		double sx = size.x;
+		double sy = size.y;
+		double sz = size.z;
+		double nx = localUp.x;
+		double ny = localUp.y;
+		double nz = localUp.z;
+
+		double pMaxBound = Math.abs(nx) * 0.5 * sx + Math.abs(ny) * 0.5 * sy + Math.abs(nz) * 0.5 * sz;
+		if (hMax <= -pMaxBound || hMin >= pMaxBound) {
+			return 0.0f;
+		}
+		if (hMin <= -pMaxBound && hMax >= pMaxBound) {
+			getCenterOfMass(outCenterOfBuoyancy);
+			return getVolume();
+		}
+
+		double dx = sx / cellsX;
+		double dy = sy / cellsY;
+		double zBot = -0.5 * sz;
+		SlabAccumulator acc = new SlabAccumulator();
+
+		for (int cy = 0; cy < cellsY; cy++) {
+			double y0 = cy * dy - 0.5 * sy;
+			double y1 = y0 + dy;
+			for (int cx = 0; cx < cellsX; cx++) {
+				double x0 = cx * dx - 0.5 * sx;
+				double x1 = x0 + dx;
+
+				double h1 = getMeshPoint(cx, cy);
+				double h2 = getMeshPoint(cx + 1, cy);
+				double h3 = getMeshPoint(cx, cy + 1);
+				double h4 = getMeshPoint(cx + 1, cy + 1);
+
+				addMeshPrismToSlab(acc, x0, y0, h1, x1, y0, h2, x0, y1, h3, zBot, sz, nx, ny, nz, hMin, hMax);
+				addMeshPrismToSlab(acc, x1, y1, h4, x0, y1, h3, x1, y0, h2, zBot, sz, nx, ny, nz, hMin, hMax);
+			}
+		}
+		return acc.finish(outCenterOfBuoyancy);
+	}
+
+	private static void addMeshPrismToSlab(SlabAccumulator acc,
+	                                       double px0, double py0, double h0,
+	                                       double px1, double py1, double h1,
+	                                       double px2, double py2, double h2,
+	                                       double zBot, double sz,
+	                                       double nx, double ny, double nz,
+	                                       double hMin, double hMax) {
+		if (h0 <= 1e-9 && h1 <= 1e-9 && h2 <= 1e-9) {
+			return;
+		}
+		double zt0 = zBot + h0 * sz;
+		double zt1 = zBot + h1 * sz;
+		double zt2 = zBot + h2 * sz;
+
+		double dB0 = px0 * nx + py0 * ny + zBot * nz;
+		double dB1 = px1 * nx + py1 * ny + zBot * nz;
+		double dB2 = px2 * nx + py2 * ny + zBot * nz;
+		double dT0 = px0 * nx + py0 * ny + zt0 * nz;
+		double dT1 = px1 * nx + py1 * ny + zt1 * nz;
+		double dT2 = px2 * nx + py2 * ny + zt2 * nz;
+
+		double pMin = Math.min(Math.min(dB0, dB1), Math.min(dB2, Math.min(dT0, Math.min(dT1, dT2))));
+		double pMax = Math.max(Math.max(dB0, dB1), Math.max(dB2, Math.max(dT0, Math.max(dT1, dT2))));
+		if (hMax <= pMin || hMin >= pMax) {
+			return;
+		}
+		if (hMin <= pMin && hMax >= pMax) {
+			// Fully submerged prism: accumulate its 5 boundary faces directly (0 clipping)
+			acc.addTriangle(px0, py0, zBot, px2, py2, zBot, px1, py1, zBot, 1.0);
+			acc.addTriangle(px0, py0, zt0, px1, py1, zt1, px2, py2, zt2, 1.0);
+			addPrismSideDirect(acc, px0, py0, zt0, px1, py1, zt1, zBot);
+			addPrismSideDirect(acc, px1, py1, zt1, px2, py2, zt2, zBot);
+			addPrismSideDirect(acc, px2, py2, zt2, px0, py0, zt0, zBot);
+			return;
+		}
+
+		// Bottom triangle (CCW viewed from -Z)
+		acc.setTri(px0, py0, zBot, px2, py2, zBot, px1, py1, zBot);
+		acc.addClippedFace(3, nx, ny, nz, hMin, hMax, 1.0);
+		// Top triangle (CCW viewed from +Z)
+		acc.setTri(px0, py0, zt0, px1, py1, zt1, px2, py2, zt2);
+		acc.addClippedFace(3, nx, ny, nz, hMin, hMax, 1.0);
+		// Three vertical quads
+		if (zt0 > zBot + 1e-9 || zt1 > zBot + 1e-9) {
+			acc.setQuad(px0, py0, zBot, px1, py1, zBot, px1, py1, zt1, px0, py0, zt0);
+			acc.addClippedFace(4, nx, ny, nz, hMin, hMax, 1.0);
+		}
+		if (zt1 > zBot + 1e-9 || zt2 > zBot + 1e-9) {
+			acc.setQuad(px1, py1, zBot, px2, py2, zBot, px2, py2, zt2, px1, py1, zt1);
+			acc.addClippedFace(4, nx, ny, nz, hMin, hMax, 1.0);
+		}
+		if (zt2 > zBot + 1e-9 || zt0 > zBot + 1e-9) {
+			acc.setQuad(px2, py2, zBot, px0, py0, zBot, px0, py0, zt0, px2, py2, zt2);
+			acc.addClippedFace(4, nx, ny, nz, hMin, hMax, 1.0);
+		}
+	}
+
+	private static void addPrismSideDirect(SlabAccumulator acc,
+	                                       double x0, double y0, double zt0,
+	                                       double x1, double y1, double zt1,
+	                                       double zBot) {
+		acc.addTriangle(x0, y0, zBot, x1, y1, zBot, x1, y1, zt1, 1.0);
+		acc.addTriangle(x0, y0, zBot, x1, y1, zt1, x0, y0, zt0, 1.0);
+	}
+
 }

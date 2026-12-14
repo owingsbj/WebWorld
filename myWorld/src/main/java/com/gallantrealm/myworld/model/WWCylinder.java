@@ -608,4 +608,296 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 
 		integrateExtrudedCrossSection(m0, mu, mv, muu, mvv, muv);
 	}
+
+	@Override
+	public float getProjectedArea(WWVector localDir) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || localDir.isZero()
+				|| hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			return 0.0f;
+		}
+		float len = localDir.length();
+		if (len <= 1e-6f) {
+			return 0.0f;
+		}
+		float dx = localDir.x / len;
+		float dy = localDir.y / len;
+		float dz = Math.abs(localDir.z) / len;
+		float a = 0.5f * size.x;
+		float b = 0.5f * size.y;
+		float h = Math.max(0.0f, Math.min(hollow, 1.0f));
+		float cutSpan = Math.max(0.0f, Math.min(cutoutEnd, 1.0f) - Math.max(0.0f, cutoutStart));
+		float fxMid = Math.max(0.1f, Math.abs(1.0f - 0.5f * taperX));
+		float fyMid = Math.max(0.1f, Math.abs(1.0f - 0.5f * taperY));
+		float endArea = (float) (Math.PI * a * b * (1.0f - h * h) * cutSpan * fxMid * fyMid);
+		float sideArea = 2.0f * size.z * (float) Math.sqrt((a * fxMid * dy) * (a * fxMid * dy) + (b * fyMid * dx) * (b * fyMid * dx));
+		if (cutSpan < 0.5f) {
+			sideArea *= (0.5f + cutSpan);
+		}
+		return dz * endArea + sideArea;
+	}
+
+	@Override
+	public float getSubmergedProperties(WWVector localUp, float hMin, float hMax, WWVector outCenterOfBuoyancy) {
+		outCenterOfBuoyancy.zero();
+		double sx = size.x;
+		double sy = size.y;
+		double sz = size.z;
+		if (sx <= 0.0 || sy <= 0.0 || sz <= 0.0 || hMax <= hMin
+				|| hollow >= 1.0f || cutoutEnd <= cutoutStart) {
+			return 0.0f;
+		}
+
+		WWVector sup = new WWVector();
+		float pMaxEst = Float.MAX_VALUE;
+		float pMinEst = -Float.MAX_VALUE;
+		if (getSupportPoint(localUp, sup)) {
+			pMaxEst = sup.dot(localUp);
+		}
+		WWVector negUp = new WWVector(-localUp.x, -localUp.y, -localUp.z);
+		if (getSupportPoint(negUp, sup)) {
+			pMinEst = sup.dot(localUp);
+		}
+		float margin = (twist != 0.0f) ? Math.max(1e-3f, 0.01f * extent) : 1e-4f;
+		if (pMinEst <= pMaxEst) {
+			if (hMax <= pMinEst - margin || hMin >= pMaxEst + margin) {
+				return 0.0f;
+			}
+			if (hMin <= pMinEst - margin && hMax >= pMaxEst + margin) {
+				getCenterOfMass(outCenterOfBuoyancy);
+				return getVolume();
+			}
+		}
+
+		double nx = localUp.x;
+		double ny = localUp.y;
+		double nz = localUp.z;
+		double h = Math.max(0.0, Math.min(hollow, 1.0));
+		double totalV = 0.0;
+		double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+
+		if (!hasCutout() && twist == 0.0f) {
+			if (!hasTaperOrShear()) {
+				// Standard or hollow elliptical cylinder: exact sub-interval split along t in [0, 1]
+				double a = 0.5 * sx;
+				double b = 0.5 * sy;
+				double rProj = Math.hypot(a * nx, b * ny);
+				double[] breaks = new double[6];
+				int nb = 0;
+				breaks[nb++] = 0.0;
+				breaks[nb++] = 1.0;
+				if (Math.abs(nz * sz) > 1e-7) {
+					double invNzSz = 1.0 / (nz * sz);
+					double[] crit = {
+							0.5 + (hMin - rProj) * invNzSz,
+							0.5 + (hMin + rProj) * invNzSz,
+							0.5 + (hMax - rProj) * invNzSz,
+							0.5 + (hMax + rProj) * invNzSz
+					};
+					for (double c : crit) {
+						if (c > 1e-7 && c < 1.0 - 1e-7) {
+							breaks[nb++] = c;
+						}
+					}
+				}
+				java.util.Arrays.sort(breaks, 0, nb);
+
+				double kx = (rProj > 1e-9) ? (a * nx / rProj) : 1.0;
+				double ky = (rProj > 1e-9) ? (b * ny / rProj) : 0.0;
+
+				for (int seg = 0; seg + 1 < nb; seg++) {
+					double t0 = breaks[seg];
+					double t1 = breaks[seg + 1];
+					double dtSeg = t1 - t0;
+					if (dtSeg <= 1e-8) {
+						continue;
+					}
+					double tMid = 0.5 * (t0 + t1);
+					double zMid = (tMid - 0.5) * sz;
+					double d0Mid = zMid * nz;
+					if (d0Mid + rProj <= hMin - 1e-7 || d0Mid - rProj >= hMax + 1e-7) {
+						continue;
+					}
+					if (d0Mid - rProj >= hMin - 1e-7 && d0Mid + rProj <= hMax + 1e-7) {
+						double dz = dtSeg * sz;
+						double dV = Math.PI * a * b * (1.0 - h * h) * dz;
+						totalV += dV;
+						sumZ += dV * zMid;
+						continue;
+					}
+					for (int i = 0; i < 8; i++) {
+						double t = t0 + GL8_T[i] * dtSeg;
+						double dz = GL8_W[i] * dtSeg * sz;
+						double z = (t - 0.5) * sz;
+						double d0 = z * nz;
+						double areaNorm, momK;
+						if (rProj <= 1e-9) {
+							if (d0 >= hMin && d0 <= hMax) {
+								areaNorm = Math.PI * (1.0 - h * h);
+								momK = 0.0;
+							} else {
+								continue;
+							}
+						} else {
+							double sMin = Math.max(-1.0, Math.min(1.0, (hMin - d0) / rProj));
+							double sMax = Math.max(-1.0, Math.min(1.0, (hMax - d0) / rProj));
+							if (sMax <= sMin) {
+								continue;
+							}
+							areaNorm = (Math.acos(-sMax) + sMax * Math.sqrt(Math.max(0.0, 1.0 - sMax * sMax)))
+									- (Math.acos(-sMin) + sMin * Math.sqrt(Math.max(0.0, 1.0 - sMin * sMin)));
+							double omMax = Math.max(0.0, 1.0 - sMax * sMax);
+							double omMin = Math.max(0.0, 1.0 - sMin * sMin);
+							momK = -(2.0 / 3.0) * (omMax * Math.sqrt(omMax) - omMin * Math.sqrt(omMin));
+							if (h > 0.0) {
+								double sMinIn = Math.max(-1.0, Math.min(1.0, (hMin - d0) / (rProj * h)));
+								double sMaxIn = Math.max(-1.0, Math.min(1.0, (hMax - d0) / (rProj * h)));
+								if (sMaxIn > sMinIn) {
+									double aIn = (Math.acos(-sMaxIn) + sMaxIn * Math.sqrt(Math.max(0.0, 1.0 - sMaxIn * sMaxIn)))
+											- (Math.acos(-sMinIn) + sMinIn * Math.sqrt(Math.max(0.0, 1.0 - sMinIn * sMinIn)));
+									double omMaxIn = Math.max(0.0, 1.0 - sMaxIn * sMaxIn);
+									double omMinIn = Math.max(0.0, 1.0 - sMinIn * sMinIn);
+									double mIn = -(2.0 / 3.0) * (omMaxIn * Math.sqrt(omMaxIn) - omMinIn * Math.sqrt(omMinIn));
+									areaNorm -= h * h * aIn;
+									momK -= h * h * h * mIn;
+								}
+							}
+						}
+						double dV = a * b * areaNorm * dz;
+						totalV += dV;
+						sumX += a * b * (a * kx * momK) * dz;
+						sumY += a * b * (b * ky * momK) * dz;
+						sumZ += dV * z;
+					}
+				}
+			} else {
+				// Tapered / sheared cylinder (cone, frustum): 3 segments of 8-pt GL along t with exact 2D ellipse clip
+				int segments = 3;
+				double dtSeg = 1.0 / segments;
+				for (int seg = 0; seg < segments; seg++) {
+					double t0 = seg * dtSeg;
+					for (int i = 0; i < 8; i++) {
+						double t = t0 + GL8_T[i] * dtSeg;
+						double dz = GL8_W[i] * dtSeg * sz;
+						double z = (t - 0.5) * sz;
+						double fx = 1.0 - taperX * t;
+						double fy = 1.0 - taperY * t;
+						double absScale = Math.abs(fx * fy);
+						if (absScale <= 1e-12) {
+							continue;
+						}
+						double ax = 0.5 * sx * fx;
+						double by = 0.5 * sy * fy;
+						double cx = shearX * t * sx;
+						double cy = shearY * t * sy;
+						double d0 = cx * nx + cy * ny + z * nz;
+						double rProj = Math.hypot(ax * nx, by * ny);
+						double areaNorm, momK;
+						double kx = (rProj > 1e-9) ? (ax * nx / rProj) : 1.0;
+						double ky = (rProj > 1e-9) ? (by * ny / rProj) : 0.0;
+						if (rProj <= 1e-9) {
+							if (d0 >= hMin && d0 <= hMax) {
+								areaNorm = Math.PI * (1.0 - h * h);
+								momK = 0.0;
+							} else {
+								continue;
+							}
+						} else {
+							double sMin = Math.max(-1.0, Math.min(1.0, (hMin - d0) / rProj));
+							double sMax = Math.max(-1.0, Math.min(1.0, (hMax - d0) / rProj));
+							if (sMax <= sMin) {
+								continue;
+							}
+							areaNorm = (Math.acos(-sMax) + sMax * Math.sqrt(Math.max(0.0, 1.0 - sMax * sMax)))
+									- (Math.acos(-sMin) + sMin * Math.sqrt(Math.max(0.0, 1.0 - sMin * sMin)));
+							double omMax = Math.max(0.0, 1.0 - sMax * sMax);
+							double omMin = Math.max(0.0, 1.0 - sMin * sMin);
+							momK = -(2.0 / 3.0) * (omMax * Math.sqrt(omMax) - omMin * Math.sqrt(omMin));
+							if (h > 0.0) {
+								double sMinIn = Math.max(-1.0, Math.min(1.0, (hMin - d0) / (rProj * h)));
+								double sMaxIn = Math.max(-1.0, Math.min(1.0, (hMax - d0) / (rProj * h)));
+								if (sMaxIn > sMinIn) {
+									double aIn = (Math.acos(-sMaxIn) + sMaxIn * Math.sqrt(Math.max(0.0, 1.0 - sMaxIn * sMaxIn)))
+											- (Math.acos(-sMinIn) + sMinIn * Math.sqrt(Math.max(0.0, 1.0 - sMinIn * sMinIn)));
+									double omMaxIn = Math.max(0.0, 1.0 - sMaxIn * sMaxIn);
+									double omMinIn = Math.max(0.0, 1.0 - sMinIn * sMinIn);
+									double mIn = -(2.0 / 3.0) * (omMaxIn * Math.sqrt(omMaxIn) - omMinIn * Math.sqrt(omMinIn));
+									areaNorm -= h * h * aIn;
+									momK -= h * h * h * mIn;
+								}
+							}
+						}
+						double ab = 0.25 * sx * sy * absScale;
+						double dV = ab * areaNorm * dz;
+						totalV += dV;
+						sumX += ab * (cx * areaNorm + ax * kx * momK) * dz;
+						sumY += ab * (cy * areaNorm + by * ky * momK) * dz;
+						sumZ += dV * z;
+					}
+				}
+			}
+		} else {
+			// Cutout and/or twisted cylinder: GL in (t, rho) + analytical phi arc
+			double cs = Math.max(0.0, Math.min(cutoutStart, 1.0));
+			double ce = Math.max(0.0, Math.min(cutoutEnd, 1.0));
+			double phi1 = 2.0 * Math.PI * cs;
+			double phi2 = 2.0 * Math.PI * ce;
+			int segments = (twist == 0.0f) ? 2 : Math.max(2, Math.min(16, (int) Math.ceil(Math.abs(twist) * 2.0) + 1));
+			double dtSeg = 1.0 / segments;
+			double rhoSpan = 1.0 - h;
+			double twoPiTwist = twist * 2.0 * Math.PI;
+			boolean hasTwist = (twist != 0.0f);
+			double[] phiRes = new double[3];
+
+			for (int seg = 0; seg < segments; seg++) {
+				double t0 = seg * dtSeg;
+				for (int it = 0; it < 8; it++) {
+					double t = t0 + GL8_T[it] * dtSeg;
+					double dz = GL8_W[it] * dtSeg * sz;
+					double z = (t - 0.5) * sz;
+					double fx = 1.0 - taperX * t;
+					double fy = 1.0 - taperY * t;
+					double absScale = Math.abs(fx * fy);
+					if (absScale <= 1e-12) {
+						continue;
+					}
+					double shx = shearX * t * sx;
+					double shy = shearY * t * sy;
+					double twTheta = hasTwist ? (t * twoPiTwist) : 0.0;
+					double cTw = hasTwist ? Math.cos(twTheta) : 1.0;
+					double sTw = hasTwist ? Math.sin(twTheta) : 0.0;
+					double nxEff = hasTwist ? (cTw * nx - sTw * ny) : nx;
+					double nyEff = hasTwist ? (sTw * nx + cTw * ny) : ny;
+					double c0 = shx * nxEff + shy * nyEff + z * nz;
+
+					for (int ir = 0; ir < 8; ir++) {
+						double rho = h + rhoSpan * GL8_T[ir];
+						double rNorm = 0.5 * rho;
+						double dRho = rhoSpan * GL8_W[ir];
+						double cU = sx * fx * rNorm * nxEff;
+						double cV = sy * fy * rNorm * nyEff;
+						integratePhiArcSlab(c0, cV, -cU, hMin, hMax, phi1, phi2, phiRes);
+						if (phiRes[0] <= 0.0) {
+							continue;
+						}
+						double ringScale = 0.25 * sx * sy * absScale * rho * dRho * dz;
+						double dV = ringScale * phiRes[0];
+						double lx = shx * phiRes[0] + sx * fx * rNorm * phiRes[1];
+						double ly = shy * phiRes[0] + sy * fy * rNorm * phiRes[2];
+						double wx = hasTwist ? (cTw * lx + sTw * ly) : lx;
+						double wy = hasTwist ? (cTw * ly - sTw * lx) : ly;
+						totalV += dV;
+						sumX += ringScale * wx;
+						sumY += ringScale * wy;
+						sumZ += dV * z;
+					}
+				}
+			}
+		}
+
+		if (totalV <= 1e-12) {
+			return 0.0f;
+		}
+		outCenterOfBuoyancy.set((float) (sumX / totalV), (float) (sumY / totalV), (float) (sumZ / totalV));
+		return (float) totalV;
+	}
 }

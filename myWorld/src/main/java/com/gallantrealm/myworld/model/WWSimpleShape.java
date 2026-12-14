@@ -514,4 +514,87 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 		double meanZ2 = Math.max(0.0, sumZ2 / totalV - comZ * comZ);
 		storeMassPropsCache(totalV, comX, comY, comZ, meanY2 + meanZ2, meanX2 + meanZ2, meanX2 + meanY2);
 	}
+
+	/**
+	 * Analytically integrates {@code (1, -sin(phi), cos(phi))} over the subset of
+	 * {@code phi in [phiStart, phiEnd]} satisfying {@code hMin <= c0 + c1*cos(phi) + c2*sin(phi) <= hMax}.
+	 * Writes {@code [int_1, int_(-sin phi), int_(cos phi)]} into {@code out3}.
+	 */
+	protected static void integratePhiArcSlab(double c0, double c1, double c2,
+	                                          double hMin, double hMax,
+	                                          double phiStart, double phiEnd,
+	                                          double[] out3) {
+		out3[0] = 0.0;
+		out3[1] = 0.0;
+		out3[2] = 0.0;
+		if (phiEnd <= phiStart || hMax <= hMin) {
+			return;
+		}
+		double amp = Math.hypot(c1, c2);
+		if (amp <= 1e-9) {
+			if (c0 >= hMin && c0 <= hMax) {
+				out3[0] = phiEnd - phiStart;
+				out3[1] = Math.cos(phiEnd) - Math.cos(phiStart);
+				out3[2] = Math.sin(phiEnd) - Math.sin(phiStart);
+			}
+			return;
+		}
+		double qMin = (hMin - c0) / amp;
+		double qMax = (hMax - c0) / amp;
+		if (qMax <= -1.0 || qMin >= 1.0) {
+			return;
+		}
+		if (qMin <= -1.0 && qMax >= 1.0) {
+			out3[0] = phiEnd - phiStart;
+			out3[1] = Math.cos(phiEnd) - Math.cos(phiStart);
+			out3[2] = Math.sin(phiEnd) - Math.sin(phiStart);
+			return;
+		}
+
+		double psiMax = (qMax >= 1.0) ? 0.0 : Math.acos(Math.max(-1.0, qMax));
+		double psiMin = (qMin <= -1.0) ? Math.PI : Math.acos(Math.min(1.0, qMin));
+		if (psiMax >= psiMin) {
+			return;
+		}
+		double phi0 = Math.atan2(c2, c1);
+		double twoPi = 2.0 * Math.PI;
+		double s0 = 0.0, su = 0.0, sv = 0.0;
+
+		if (psiMax <= 1e-12) {
+			double a = phi0 - psiMin;
+			double b = phi0 + psiMin;
+			for (int k = -1; k <= 2; k++) {
+				double p0 = Math.max(phiStart, a + k * twoPi);
+				double p1 = Math.min(phiEnd, b + k * twoPi);
+				if (p1 > p0) {
+					s0 += p1 - p0;
+					su += Math.cos(p1) - Math.cos(p0);
+					sv += Math.sin(p1) - Math.sin(p0);
+				}
+			}
+		} else {
+			double a1 = phi0 - psiMin, b1 = phi0 - psiMax;
+			double a2 = phi0 + psiMax, b2 = phi0 + psiMin;
+			for (int k = -1; k <= 2; k++) {
+				double shift = k * twoPi;
+				double p0 = Math.max(phiStart, a1 + shift);
+				double p1 = Math.min(phiEnd, b1 + shift);
+				if (p1 > p0) {
+					s0 += p1 - p0;
+					su += Math.cos(p1) - Math.cos(p0);
+					sv += Math.sin(p1) - Math.sin(p0);
+				}
+				p0 = Math.max(phiStart, a2 + shift);
+				p1 = Math.min(phiEnd, b2 + shift);
+				if (p1 > p0) {
+					s0 += p1 - p0;
+					su += Math.cos(p1) - Math.cos(p0);
+					sv += Math.sin(p1) - Math.sin(p0);
+				}
+			}
+		}
+		out3[0] = s0;
+		out3[1] = su;
+		out3[2] = sv;
+	}
 }
