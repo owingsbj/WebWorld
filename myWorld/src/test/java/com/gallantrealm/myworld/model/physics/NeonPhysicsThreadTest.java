@@ -3294,6 +3294,870 @@ public class NeonPhysicsThreadTest {
                 parentKeel.getPosition().z > -1.3f && parentKeel.getPosition().z < 0.2f);
         Assert.assertEquals("Glued float child local Z must remain 1.0", 1.0f, childFloat.getPosition().z, 1e-5f);
     }
+
+    @Test
+    public void testAvatarPushingInsideHollowCylinderRollsCylinderBothOrders() {
+        // Test both object insertion orders and both high and low inner friction
+        boolean[] cylinderFirstCases = { true, false };
+        float[] avatarFrictionCases = { 0.8f, 0.05f };
+        for (boolean cylinderFirst : cylinderFirstCases) {
+            for (float avatarFriction : avatarFrictionCases) {
+                WWWorld world = new WWWorld();
+
+                WWBox floor = new WWBox(80.0f, 20.0f, 2.0f);
+                floor.setPosition(0.0f, 0.0f, -1.0f);
+                floor.solid = true;
+                floor.physical = false;
+                floor.friction = 0.8f;
+                world.addObject(floor);
+
+                // Hollow cylinder lying on its side (axis along Y, outer R=2.0, inner R=1.6, wall thickness=0.4)
+                WWCylinder cyl = new WWCylinder(4.0f, 4.0f, 4.0f);
+                cyl.setHollow(0.8f);
+                cyl.setPosition(0.0f, 0.0f, 2.0f);
+                cyl.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+                cyl.solid = true;
+                cyl.physical = true;
+                cyl.density = 0.5f;
+                cyl.friction = 0.8f;
+
+                // Physical avatar inside the hollow cylinder resting on the inner bottom wall, thrusting in +X
+                WWSphere avatar = new WWSphere(1.0f, 1.0f, 1.0f);
+                avatar.setPosition(0.0f, 0.0f, 0.9f); // inner bottom is at z = 2.0 - 1.6 = 0.4; sphere radius = 0.5
+                avatar.solid = true;
+                avatar.physical = true;
+                avatar.density = 1.0f;
+                avatar.friction = avatarFriction;
+                avatar.setFreedomRotate(new boolean[]{false, false, true});
+                avatar.setThrust(new WWVector(15.0f, 0.0f, 0.0f));
+                avatar.setThrustVelocity(new WWVector(8.0f, 0.0f, 0.0f));
+
+                if (cylinderFirst) {
+                    world.addObject(cyl);
+                    world.addObject(avatar);
+                } else {
+                    world.addObject(avatar);
+                    world.addObject(cyl);
+                }
+
+                NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+                for (int i = 0; i < 200; i++) { // 4.0 seconds
+                    thread.updateDynamicProperties(20);
+                    thread.performIteration(20);
+                }
+
+                String label = "cylinderFirst=" + cylinderFirst + ", avatarFriction=" + avatarFriction;
+                Assert.assertTrue("Hollow cylinder should roll forward in +X (" + label + "): cylX=" + cyl.getPosition().x
+                        + ", cylVx=" + cyl.getVelocity().x + ", cylWy=" + cyl.getAngularVelocity().y,
+                        cyl.getPosition().x > 1.0f);
+                Assert.assertTrue("Hollow cylinder should have positive rolling spin about Y (" + label + "): cylWy=" + cyl.getAngularVelocity().y,
+                        cyl.getAngularVelocity().y > 15.0f);
+                float expectedRollVx = 2.0f * (cyl.getAngularVelocity().y / FastMath.TODEGREES);
+                Assert.assertEquals("Hollow cylinder linear speed should match rolling speed R*w (" + label + ")",
+                        expectedRollVx, cyl.getVelocity().x, 0.25f);
+                Assert.assertEquals("Hollow cylinder should stay at radius height z=2.0 (" + label + ")",
+                        2.0f, cyl.getPosition().z, 0.05f);
+                float dx = avatar.getPosition().x - cyl.getPosition().x;
+                float dz = avatar.getPosition().z - cyl.getPosition().z;
+                float radialDist = (float) Math.sqrt(dx * dx + dz * dz);
+                Assert.assertTrue("Avatar should remain inside cylinder bore (" + label + "): radialDist=" + radialDist,
+                        radialDist < 1.35f);
+                Assert.assertTrue("Avatar should advance with the rolling cylinder (" + label + "): avatarX=" + avatar.getPosition().x,
+                        avatar.getPosition().x > 1.0f);
+            }
+        }
+    }
+
+    @Test
+    public void testGluedCompoundAvatarInsideHollowCylinderRollsCylinder() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(80.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        WWCylinder cyl = new WWCylinder(4.0f, 4.0f, 4.0f);
+        cyl.setHollow(0.8f);
+        cyl.setPosition(0.0f, 0.0f, 2.0f);
+        cyl.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 0.5f;
+        cyl.friction = 0.8f;
+        world.addObject(cyl);
+
+        // 2-part glued compound avatar (body + head) inside the hollow cylinder
+        WWBox body = new WWBox(0.8f, 0.8f, 1.0f);
+        body.setPosition(0.0f, 0.0f, 0.95f);
+        body.solid = true;
+        body.physical = true;
+        body.density = 1.0f;
+        body.friction = 0.6f;
+        body.setFreedomRotate(new boolean[]{false, false, true});
+        body.setThrust(new WWVector(15.0f, 0.0f, 0.0f));
+        body.setThrustVelocity(new WWVector(8.0f, 0.0f, 0.0f));
+        world.addObject(body);
+
+        WWSphere head = new WWSphere(0.5f, 0.5f, 0.5f);
+        head.setPosition(0.0f, 0.0f, 0.75f);
+        head.solid = true;
+        head.physical = true;
+        head.density = 0.5f;
+        head.friction = 0.6f;
+        head.setGluedToParent(true);
+        body.addChild(head);
+        world.addObject(head);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 200; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertTrue("Glued compound avatar should roll hollow cylinder forward: cylX=" + cyl.getPosition().x
+                + ", cylWy=" + cyl.getAngularVelocity().y,
+                cyl.getPosition().x > 1.0f && cyl.getAngularVelocity().y > 15.0f);
+        Assert.assertEquals("Cylinder should remain at radius height z=2.0", 2.0f, cyl.getPosition().z, 0.05f);
+    }
+
+    @Test
+    public void testRestingWeightPlacedGentlyTipsBalancedSeesaw() {
+        WWWorld world = new WWWorld();
+
+        // Narrow fulcrum at x in [-0.2, 0.2], top at z = 1.0
+        WWBox fulcrum = new WWBox(0.4f, 2.0f, 1.0f);
+        fulcrum.setPosition(0.0f, 0.0f, 0.5f);
+        fulcrum.solid = true;
+        fulcrum.physical = false;
+        fulcrum.friction = 0.8f;
+        world.addObject(fulcrum);
+
+        // Balanced 10m plank centered at x = 0, top surface at z = 1.2
+        WWBox plank = new WWBox(10.0f, 1.0f, 0.2f);
+        plank.setPosition(0.0f, 0.0f, 1.1f);
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 1.0f;
+        plank.friction = 0.8f;
+        world.addObject(plank);
+
+        // Heavy weight placed gently at rest (zero initial velocity, flush on top of plank)
+        WWBox weight = new WWBox(1.0f, 1.0f, 1.0f);
+        weight.setPosition(3.5f, 0.0f, 1.699f);
+        weight.solid = true;
+        weight.physical = true;
+        weight.density = 2.0f;
+        weight.friction = 0.8f;
+        world.addObject(weight);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 60; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector rightEnd = new WWVector(5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(rightEnd);
+        rightEnd.add(plank.getPosition());
+        WWVector leftEnd = new WWVector(-5.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(leftEnd);
+        leftEnd.add(plank.getPosition());
+
+        Assert.assertTrue("Resting weight placed gently on right end should tip seesaw (rightZ=" + rightEnd.z + ", leftZ=" + leftEnd.z + ")",
+                rightEnd.z < 0.4f && leftEnd.z > 1.5f);
+    }
+
+    @Test
+    public void testHeavyBoxStackedOnLightBoxOnFloorStaysStable() {
+        WWWorld world = new WWWorld();
+
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        // Light bottom box (10:1 mass ratio under heavy top box)
+        WWBox bottomBox = new WWBox(2.0f, 2.0f, 1.0f);
+        bottomBox.setPosition(0.0f, 0.0f, 0.5f);
+        bottomBox.solid = true;
+        bottomBox.physical = true;
+        bottomBox.density = 0.5f;
+        bottomBox.friction = 0.8f;
+        bottomBox.elasticity = 0.5f;
+        world.addObject(bottomBox);
+
+        WWBox topBox = new WWBox(1.5f, 1.5f, 1.0f);
+        topBox.setPosition(0.0f, 0.0f, 1.5f);
+        topBox.solid = true;
+        topBox.physical = true;
+        topBox.density = 5.0f;
+        topBox.friction = 0.8f;
+        topBox.elasticity = 0.5f;
+        world.addObject(topBox);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 80; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertEquals("Light bottom box should remain flush on floor at z=0.5", 0.5f, bottomBox.getPosition().z, 0.02f);
+        Assert.assertEquals("Heavy top box should remain flush on bottom box at z=1.5", 1.5f, topBox.getPosition().z, 0.03f);
+        Assert.assertTrue("Bottom box should not bounce or jitter vertically: vz=" + bottomBox.getVelocity().z,
+                Math.abs(bottomBox.getVelocity().z) < 0.05f);
+        Assert.assertTrue("Top box should not bounce or jitter vertically: vz=" + topBox.getVelocity().z,
+                Math.abs(topBox.getVelocity().z) < 0.05f);
+    }
+
+    @Test
+    public void testTwoBodyFrictionReactionAndTurntableSpin() {
+        // Part A: Sliding block on top of a free physical sled on a frictionless floor drags the sled forward
+        WWWorld sledWorld = new WWWorld();
+        WWBox iceFloor = new WWBox(40.0f, 20.0f, 2.0f);
+        iceFloor.setPosition(0.0f, 0.0f, -1.0f);
+        iceFloor.solid = true;
+        iceFloor.physical = false;
+        iceFloor.friction = 0.0f;
+        sledWorld.addObject(iceFloor);
+
+        WWBox sled = new WWBox(6.0f, 2.0f, 0.5f);
+        sled.setPosition(0.0f, 0.0f, 0.25f);
+        sled.solid = true;
+        sled.physical = true;
+        sled.density = 1.0f;
+        sled.friction = 0.8f;
+        sledWorld.addObject(sled);
+
+        WWBox rider = new WWBox(1.0f, 1.0f, 1.0f);
+        rider.setPosition(0.0f, 0.0f, 1.0f);
+        rider.solid = true;
+        rider.physical = true;
+        rider.density = 2.0f;
+        rider.friction = 0.8f;
+        rider.setVelocity(new WWVector(4.0f, 0.0f, 0.0f));
+        sledWorld.addObject(rider);
+
+        float mSled = sled.getMass();
+        float mRider = rider.getMass();
+        float expectedCommonVx = (mRider * 4.0f) / (mSled + mRider);
+
+        NeonPhysicsThread sledThread = new NeonPhysicsThread(sledWorld, 20);
+        for (int i = 0; i < 60; i++) {
+            sledThread.updateDynamicProperties(20);
+            sledThread.performIteration(20);
+        }
+
+        Assert.assertEquals("Sled should accelerate to momentum-conserving common velocity",
+                expectedCommonVx, sled.getVelocity().x, 0.15f);
+        Assert.assertEquals("Rider should decelerate to momentum-conserving common velocity",
+                expectedCommonVx, rider.getVelocity().x, 0.15f);
+
+        // Part B: Block resting on a spinning kinematic turntable spins up with the turntable
+        WWWorld tableWorld = new WWWorld();
+        WWCylinder turntable = new WWCylinder(6.0f, 6.0f, 1.0f);
+        turntable.setPosition(0.0f, 0.0f, -0.5f);
+        turntable.solid = true;
+        turntable.physical = false;
+        turntable.friction = 0.8f;
+        turntable.setAngularVelocity(new WWVector(0.0f, 0.0f, 90.0f));
+        tableWorld.addObject(turntable);
+
+        WWBox cube = new WWBox(1.0f, 1.0f, 1.0f);
+        cube.setPosition(0.0f, 0.0f, 0.5f);
+        cube.solid = true;
+        cube.physical = true;
+        cube.density = 1.0f;
+        cube.friction = 0.8f;
+        tableWorld.addObject(cube);
+
+        NeonPhysicsThread tableThread = new NeonPhysicsThread(tableWorld, 20);
+        for (int i = 0; i < 60; i++) {
+            tableThread.updateDynamicProperties(20);
+            tableThread.performIteration(20);
+        }
+
+        Assert.assertEquals("Cube centered on spinning turntable should match turntable angular velocity",
+                90.0f, cube.getAngularVelocity().z, 2.0f);
+    }
+
+    @Test
+    public void testFreeFallingStackedBoxesFallTogetherAtGravity() {
+        WWWorld world = new WWWorld();
+
+        WWBox lower = new WWBox(2.0f, 2.0f, 1.0f);
+        lower.setPosition(0.0f, 0.0f, 10.0f);
+        lower.solid = true;
+        lower.physical = true;
+        lower.density = 1.0f;
+        lower.friction = 0.8f;
+        world.addObject(lower);
+
+        WWBox upper = new WWBox(1.0f, 1.0f, 1.0f);
+        upper.setPosition(0.0f, 0.0f, 11.0f);
+        upper.solid = true;
+        upper.physical = true;
+        upper.density = 2.0f;
+        upper.friction = 0.8f;
+        world.addObject(upper);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 25; i++) { // 0.5s
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        float expectedVz = -world.getGravity() * 0.5f;
+        Assert.assertEquals("Lower free-falling box should fall at 1g", expectedVz, lower.getVelocity().z, 0.1f);
+        Assert.assertEquals("Upper free-falling box should fall at 1g", expectedVz, upper.getVelocity().z, 0.1f);
+        Assert.assertEquals("Stacked boxes in free fall should maintain 1.0m vertical spacing",
+                1.0f, upper.getPosition().z - lower.getPosition().z, 0.02f);
+    }
+
+    @Test
+    public void testThinWalledHollowCylinderPushedFromInsideRollsBothOrders() {
+        for (boolean cylinderFirst : new boolean[]{false, true}) {
+            WWWorld world = new WWWorld();
+            WWBox floor = new WWBox(200.0f, 200.0f, 2.0f);
+            floor.setPosition(0.0f, 0.0f, -1.0f);
+            floor.solid = true;
+            floor.physical = false;
+            floor.friction = 0.9f;
+            world.addObject(floor);
+
+            // Thin-walled lightweight hollow cylinder (hollow = 0.95) where avatar mass > cylinder mass
+            float rOut = 1.5f;
+            float rIn = rOut * 0.95f;
+            WWCylinder cyl = new WWCylinder(3.0f, 3.0f, 3.0f);
+            cyl.setHollow(0.95f);
+            cyl.setPosition(0.0f, 0.0f, rOut);
+            cyl.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+            cyl.solid = true;
+            cyl.physical = true;
+            cyl.density = 1.0f;
+            cyl.friction = 0.9f;
+
+            WWBox avatar = new WWBox(0.8f, 0.8f, 1.8f);
+            avatar.setPosition(0.0f, 0.0f, rOut - rIn + 0.92f);
+            avatar.solid = true;
+            avatar.physical = true;
+            avatar.density = 1.0f;
+            avatar.friction = 0.9f;
+            avatar.setFreedomRotate(new boolean[]{false, false, false});
+            avatar.setThrust(new WWVector(40.0f, 0.0f, 0.0f));
+            avatar.setThrustVelocity(new WWVector(4.0f, 0.0f, 0.0f));
+
+            if (cylinderFirst) {
+                world.addObject(cyl);
+                world.addObject(avatar);
+            } else {
+                world.addObject(avatar);
+                world.addObject(cyl);
+            }
+
+            NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+            for (int i = 0; i < 120; i++) {
+                thread.updateDynamicProperties(25);
+                thread.performIteration(25);
+            }
+
+            String label = "cylinderFirst=" + cylinderFirst;
+            float vel = cyl.getVelocity().x;
+            float rollVel = rOut * (cyl.getAngularVelocity().y / FastMath.TODEGREES);
+            Assert.assertTrue(label + ": thin-walled cylinder should roll forward (x=" + cyl.getPosition().x + ")",
+                    cyl.getPosition().x > 2.0f);
+            Assert.assertTrue(label + ": cylinder should have positive forward velocity (v=" + vel + ")",
+                    vel > 0.5f);
+            Assert.assertTrue(label + ": cylinder should roll rather than slide (R*w=" + rollVel + ", v=" + vel + ")",
+                    rollVel / vel > 0.85f);
+            Assert.assertEquals(label + ": cylinder should remain on floor", rOut, cyl.getPosition().z, 0.08f);
+        }
+    }
+
+    @Test
+    public void testTransmittedWeightIncreasesLowerBodyFloorFrictionBothOrders() {
+        for (boolean lowerFirst : new boolean[]{true, false}) {
+            WWWorld world = new WWWorld();
+            WWBox floor = new WWBox(40.0f, 20.0f, 2.0f);
+            floor.setPosition(0.0f, 0.0f, -1.0f);
+            floor.solid = true;
+            floor.physical = false;
+            floor.friction = 0.5f;
+            world.addObject(floor);
+
+            // Light lower sled (mass = 1) with heavy upper cargo (mass = 9) -> total weight = 10*g.
+            // Floor friction = 0.5, so max static friction on sled = 0.5 * 10 * 9.8 = 49 N (49 m/s^2 on mass 1).
+            // A thrust of 20 N (exceeding unloaded sled friction 4.9 N, but below loaded friction 49 N)
+            // must be held stationary once weight transmits to the floor!
+            WWBox sled = new WWBox(2.0f, 2.0f, 0.25f);
+            sled.setPosition(0.0f, 0.0f, 0.125f);
+            sled.solid = true;
+            sled.physical = true;
+            sled.density = 1.0f;
+            sled.friction = 0.5f;
+            sled.setFreedomRotate(new boolean[]{false, false, false});
+
+            WWBox cargo = new WWBox(1.5f, 1.5f, 1.0f);
+            cargo.setPosition(0.0f, 0.0f, 0.75f);
+            cargo.solid = true;
+            cargo.physical = true;
+            cargo.density = 4.0f; // mass = 1.5 * 1.5 * 1.0 * 4 = 9.0 vs sled mass = 1.0
+            cargo.friction = 0.9f;
+            cargo.setFreedomRotate(new boolean[]{false, false, false});
+
+            if (lowerFirst) {
+                world.addObject(sled);
+                world.addObject(cargo);
+            } else {
+                world.addObject(cargo);
+                world.addObject(sled);
+            }
+
+            NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+            // Settle for 10 steps, then apply horizontal thrust of 20 m/s^2 to the mass-1 sled
+            for (int i = 0; i < 10; i++) {
+                thread.updateDynamicProperties(20);
+                thread.performIteration(20);
+            }
+            sled.setThrust(new WWVector(20.0f, 0.0f, 0.0f));
+            sled.setThrustVelocity(new WWVector(10.0f, 0.0f, 0.0f));
+            for (int i = 0; i < 50; i++) {
+                thread.updateDynamicProperties(20);
+                thread.performIteration(20);
+            }
+
+            String label = "lowerFirst=" + lowerFirst;
+            Assert.assertTrue(label + ": heavy cargo weight should hold sled nearly stationary under 20N push (x="
+                            + sled.getPosition().x + ", vx=" + sled.getVelocity().x + ")",
+                    Math.abs(sled.getPosition().x) < 0.05f && Math.abs(sled.getVelocity().x) < 0.05f);
+        }
+    }
+
+    @Test
+    public void testSlightlyTiltedRollingCylinderRestoresTiltWithoutBrakingSpin() {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(80.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        float radius = 2.0f;
+        WWCylinder cyl = new WWCylinder(4.0f, 4.0f, 4.0f);
+        cyl.setHollow(0.8f);
+        cyl.setPosition(0.0f, 0.0f, radius + 0.01f);
+        // Roll axis along Y with a slight 1.5-degree tilt around X and a small lateral velocity
+        cyl.setRotation(new WWQuaternion(91.5f, 0.0f, 0.0f));
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 1.0f;
+        cyl.friction = 0.8f;
+
+        float v0 = 2.0f;
+        float w0Deg = (v0 / radius) * FastMath.TODEGREES; // pure rolling: v = R*w
+        cyl.setVelocity(new WWVector(v0, 0.05f, 0.0f));
+        cyl.setAngularVelocity(new WWVector(0.0f, w0Deg, 0.0f));
+        world.addObject(cyl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 100; i++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        WWVector axis = new WWVector(0.0f, 0.0f, 1.0f);
+        cyl.getRotation().rotateVector(axis);
+        Assert.assertTrue("Cylinder tilt should settle flat on floor (|axis.z|=" + Math.abs(axis.z) + ")",
+                Math.abs(axis.z) < 0.005f);
+        Assert.assertTrue("Settling tilt should not brake rolling velocity (vx=" + cyl.getVelocity().x + ")",
+                cyl.getVelocity().x > 1.8f);
+        Assert.assertTrue("Settling tilt should preserve rolling spin (wy=" + cyl.getAngularVelocity().y + ")",
+                cyl.getAngularVelocity().y > w0Deg * 0.9f);
+    }
+
+    @Test
+    public void testPhysicalAvatarWithNonPhysicalGluedLimbsRollsHollowCylinder() {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(200.0f, 200.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.9f;
+        world.addObject(floor);
+
+        float rOut = 2.0f;
+        float rIn = rOut * 0.9f;
+        WWCylinder cyl = new WWCylinder(4.0f, 4.0f, 4.0f);
+        cyl.setHollow(0.9f);
+        cyl.setPosition(0.0f, 0.0f, rOut);
+        cyl.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 1.0f;
+        cyl.friction = 0.9f;
+
+        // Matches WebWorld's World.runWorldScript(): only avatar root is physical=true;
+        // child limbs are solid=true, physical=false, gluedToParent=true (default).
+        WWBox torso = new WWBox(0.5f, 0.5f, 0.7f);
+        torso.setPosition(0.0f, 0.0f, rOut - rIn + 1.15f);
+        torso.solid = true;
+        torso.physical = true;
+        torso.density = 1.0f;
+        torso.friction = 0.9f;
+        torso.setFreedomRotate(new boolean[]{false, false, false});
+        torso.setThrust(new WWVector(40.0f, 0.0f, 0.0f));
+        torso.setThrustVelocity(new WWVector(4.0f, 0.0f, 0.0f));
+        world.addObject(torso);
+
+        WWBox leftLeg = new WWBox(0.2f, 0.2f, 0.8f);
+        leftLeg.setPosition(0.0f, -0.15f, -0.75f);
+        leftLeg.solid = true;
+        leftLeg.physical = false;
+        torso.addChild(leftLeg);
+        world.addObject(leftLeg);
+
+        WWBox rightLeg = new WWBox(0.2f, 0.2f, 0.8f);
+        rightLeg.setPosition(0.0f, 0.15f, -0.75f);
+        rightLeg.solid = true;
+        rightLeg.physical = false;
+        torso.addChild(rightLeg);
+        world.addObject(rightLeg);
+
+        WWSphere head = new WWSphere(0.35f, 0.35f, 0.35f);
+        head.setPosition(0.0f, 0.0f, 0.55f);
+        head.solid = true;
+        head.physical = false;
+        torso.addChild(head);
+        world.addObject(head);
+
+        world.addObject(cyl);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+        for (int i = 0; i < 120; i++) {
+            thread.updateDynamicProperties(25);
+            thread.performIteration(25);
+        }
+
+        float vel = cyl.getVelocity().x;
+        float rollVel = rOut * (cyl.getAngularVelocity().y / FastMath.TODEGREES);
+        Assert.assertTrue("Avatar with non-physical glued limbs should roll hollow cylinder forward (x="
+                + cyl.getPosition().x + ")", cyl.getPosition().x > 0.8f);
+        Assert.assertTrue("Cylinder should roll without sliding (R*w=" + rollVel + ", v=" + vel + ")",
+                vel > 0.3f && rollVel / vel > 0.85f);
+        Assert.assertEquals("Cylinder should remain at radius height", rOut, cyl.getPosition().z, 0.08f);
+    }
+
+    /**
+     * Regression test for avatar turning with nested non-physical glued visual limbs:
+     * a WebWorld humanoid avatar (physical WWSphere(0.75, 0.5, 2.0), density 0.8, yaw-only
+     * freedomRotate) with nested non-physical WWSculpty children must turn at the same full
+     * rate as a standalone sphere across frame rates (dt = 16, 25, 50 ms), because non-physical
+     * glued children must not inflate assembly mass, inertia, or buoyancy.
+     */
+    @Test
+    public void testHumanoidAvatarWithNonPhysicalLimbsTurnsAtFullSpeed() {
+        for (int dt : new int[]{16, 25, 50}) {
+            float[] singleResult = runAvatarTurnCase(dt, false);
+            float[] limbsResult = runAvatarTurnCase(dt, true);
+
+            Assert.assertTrue("Avatar with non-physical limbs should reach full turn speed at dt=" + dt
+                    + " (wz=" + limbsResult[0] + ", single=" + singleResult[0] + ")",
+                    limbsResult[0] >= 28.0f);
+            Assert.assertEquals("Avatar with non-physical limbs should match standalone turn rate at dt=" + dt,
+                    singleResult[0], limbsResult[0], 1.5f);
+            Assert.assertEquals("Avatar with non-physical limbs should match standalone yaw after 1s at dt=" + dt,
+                    singleResult[1], limbsResult[1], 2.0f);
+        }
+    }
+
+    private float[] runAvatarTurnCase(int dtMs, boolean withLimbs) {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(200.0f, 200.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.9f;
+        world.addObject(floor);
+
+        WWSphere av = new WWSphere(0.75f, 0.5f, 2.0f);
+        av.setPosition(0.0f, 0.0f, 1.0f);
+        av.solid = true;
+        av.physical = true;
+        av.density = 0.8f;
+        av.friction = 0.9f;
+        av.setFreedomRotate(new boolean[]{false, false, true});
+        av.setTorque(new WWVector(0.0f, 0.0f, 300.0f));
+        av.setTorqueVelocity(new WWVector(0.0f, 0.0f, 30.0f));
+        if (withLimbs) {
+            addSculptyHumanoidLimbs(av);
+        }
+        world.addObject(av);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, dtMs);
+        int steps = 1000 / dtMs;
+        for (int i = 0; i < steps; i++) {
+            thread.updateDynamicProperties(dtMs);
+            thread.performIteration(dtMs);
+        }
+        return new float[]{av.getAngularVelocity().z, av.getRotation().getYaw()};
+    }
+
+    /**
+     * Regression test for rolling a large low-density hollow cylinder (size 5x5x5, density 0.1)
+     * from the inside with an avatar (WWSphere 0.75x0.5x2.0, density 0.8), including gentle
+     * off-axis walking thrusts and nested non-physical limbs.
+     */
+    @Test
+    public void testAvatarRollsLargeHollowCylinderFromInsideAtAngledWalkSpeeds() {
+        for (boolean withLimbs : new boolean[]{false, true}) {
+            // Gentle 45-degree off-axis walk (WebWorld walk level 1: thrust = 10)
+            float[] gentle = runLargeHollowCylinderRollCase(withLimbs, 45.0f, 10.0f);
+            Assert.assertTrue("Cylinder should roll forward under gentle 45-deg push (withLimbs=" + withLimbs
+                    + ", disp=" + gentle[0] + ")", gentle[0] > 0.6f);
+            Assert.assertTrue("Cylinder should rotate rather than lock under gentle 45-deg push (withLimbs="
+                    + withLimbs + ", wx=" + gentle[1] + ", ratio=" + gentle[2] + ")",
+                    gentle[1] > 8.0f && gentle[2] > 0.65f);
+            Assert.assertEquals("Cylinder should remain at radius height (gentle, withLimbs=" + withLimbs + ")",
+                    2.5f, gentle[3], 0.08f);
+
+            // Brisk 30-degree off-axis walk (WebWorld walk level 3: thrust = 30)
+            float[] brisk = runLargeHollowCylinderRollCase(withLimbs, 30.0f, 30.0f);
+            Assert.assertTrue("Cylinder should roll strongly under brisk 30-deg push (withLimbs=" + withLimbs
+                    + ", disp=" + brisk[0] + ")", brisk[0] > 2.5f);
+            Assert.assertTrue("Cylinder should roll cleanly with low slip under brisk push (withLimbs="
+                    + withLimbs + ", wx=" + brisk[1] + ", ratio=" + brisk[2] + ")",
+                    brisk[1] > 30.0f && brisk[2] > 0.85f);
+            Assert.assertEquals("Cylinder should remain at radius height (brisk, withLimbs=" + withLimbs + ")",
+                    2.5f, brisk[3], 0.08f);
+        }
+    }
+
+    private float[] runLargeHollowCylinderRollCase(boolean withLimbs, float angleDeg, float thrust) {
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(200.0f, 200.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.9f;
+        world.addObject(floor);
+
+        float rOut = 2.5f;
+        float rIn = rOut * 0.9f;
+        WWCylinder cyl = new WWCylinder(5.0f, 5.0f, 5.0f);
+        cyl.setHollow(0.9f);
+        cyl.setPosition(0.0f, 0.0f, rOut);
+        cyl.setRotation(new WWQuaternion(0.0f, 90.0f, 0.0f));
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 0.1f;
+        cyl.friction = 0.9f;
+
+        WWSphere av = new WWSphere(0.75f, 0.5f, 2.0f);
+        av.setPosition(0.0f, 0.0f, rOut - rIn + 1.05f);
+        av.setRotation(new WWQuaternion(0.0f, 0.0f, angleDeg));
+        av.solid = true;
+        av.physical = true;
+        av.density = 0.8f;
+        av.friction = 0.9f;
+        av.setFreedomRotate(new boolean[]{false, false, true});
+        av.setThrust(new WWVector(0.0f, -thrust, 0.0f));
+        av.setThrustVelocity(new WWVector(0.0f, -thrust / 10.0f, 0.0f));
+        if (withLimbs) {
+            addSculptyHumanoidLimbs(av);
+        }
+        world.addObject(cyl);
+        world.addObject(av);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+        for (int i = 0; i < 120; i++) {
+            thread.updateDynamicProperties(25);
+            thread.performIteration(25);
+        }
+        float disp = -cyl.getPosition().y;
+        float wx = cyl.getAngularVelocity().x;
+        float idealWx = -cyl.getVelocity().y / rOut * FastMath.TODEGREES;
+        float ratio = Math.abs(idealWx) > 0.5f ? wx / idealWx : 0.0f;
+        return new float[]{disp, wx, ratio, cyl.getPosition().z};
+    }
+
+    private void addSculptyHumanoidLimbs(WWObject av) {
+        com.gallantrealm.myworld.model.WWSculpty torso = new com.gallantrealm.myworld.model.WWSculpty(0.5f, 0.35f, 0.7f);
+        torso.setPosition(0.0f, 0.0f, 0.15f);
+        torso.solid = true;
+        torso.physical = false;
+        av.addChild(torso);
+
+        com.gallantrealm.myworld.model.WWSculpty head = new com.gallantrealm.myworld.model.WWSculpty(0.35f, 0.35f, 0.4f);
+        head.setPosition(0.0f, 0.0f, 0.65f);
+        head.solid = true;
+        head.physical = false;
+        torso.addChild(head);
+
+        for (int side : new int[]{-1, 1}) {
+            com.gallantrealm.myworld.model.WWSculpty uArm = new com.gallantrealm.myworld.model.WWSculpty(0.2f, 0.2f, 0.45f);
+            uArm.setPosition(side * 0.38f, 0.0f, 0.15f);
+            uArm.solid = true;
+            uArm.physical = false;
+            torso.addChild(uArm);
+
+            com.gallantrealm.myworld.model.WWSculpty fArm = new com.gallantrealm.myworld.model.WWSculpty(0.18f, 0.18f, 0.45f);
+            fArm.setPosition(0.0f, 0.0f, -0.35f);
+            fArm.solid = true;
+            fArm.physical = false;
+            uArm.addChild(fArm);
+
+            com.gallantrealm.myworld.model.WWSculpty leg = new com.gallantrealm.myworld.model.WWSculpty(0.22f, 0.22f, 0.5f);
+            leg.setPosition(side * 0.18f, 0.0f, -0.45f);
+            leg.solid = true;
+            leg.physical = false;
+            torso.addChild(leg);
+
+            com.gallantrealm.myworld.model.WWSculpty calf = new com.gallantrealm.myworld.model.WWSculpty(0.20f, 0.20f, 0.5f);
+            calf.setPosition(0.0f, 0.0f, -0.45f);
+            calf.solid = true;
+            calf.physical = false;
+            leg.addChild(calf);
+
+            com.gallantrealm.myworld.model.WWSculpty foot = new com.gallantrealm.myworld.model.WWSculpty(0.22f, 0.38f, 0.16f);
+            foot.setPosition(0.0f, -0.08f, -0.25f);
+            foot.solid = true;
+            foot.physical = false;
+            calf.addChild(foot);
+        }
+    }
+
+    @Test
+    public void testUltraLightHollowCylinderRollsOnMeshAcrossOrdersAndOrientations() {
+        // Exact WebWorld scenario: hollow=0.9, density=0.01, size=<5,5,5> cylinder on WWMesh,
+        // tested across all object insertion orders (including FCA produced by World.restored()),
+        // thin and tall meshes, both rolling orientations, lower/higher thrusts, and glued limbs.
+        int[] orders = {0, 1, 2}; // 0=AFC, 1=FAC, 2=FCA
+        float[] meshHeights = {20.0f, 2.0f, 5.0f};
+        for (float meshH : meshHeights) {
+            for (int order : orders) {
+                float[] res = runUltraLightMeshHollowCylinderCase(meshH, order, false, 30.0f, false);
+                String tag = "meshH=" + meshH + " ord=" + order + " rot90Y limbs=false";
+                Assert.assertTrue("Cylinder should roll forward (" + tag + ", disp=" + res[0] + ")", res[0] > 7.0f);
+                Assert.assertTrue("Cylinder should maintain positive forward rolling ratio (" + tag
+                        + ", avgRatio=" + res[1] + ", minRollW=" + res[2] + ")", res[1] > 0.85f && res[2] > -2.0f);
+                Assert.assertEquals("Cylinder should stay on mesh (" + tag + ")", 2.5f, res[3], 0.08f);
+                Assert.assertTrue("Avatar should remain inside cylinder (" + tag + ", relAv=" + res[4] + ")", res[4] < 2.25f);
+            }
+        }
+
+        // Verify rot90X orientation, glued humanoid limbs, and gentler thrust in FCA & AFC orders
+        for (int order : new int[]{0, 2}) {
+            float[] rotX = runUltraLightMeshHollowCylinderCase(20.0f, order, false, 30.0f, true);
+            String tagX = "rot90X ord=" + order;
+            Assert.assertTrue("Cylinder should roll forward (" + tagX + ", disp=" + rotX[0] + ")", rotX[0] > 7.0f);
+            Assert.assertTrue("Cylinder should roll without sliding trap (" + tagX
+                    + ", avgRatio=" + rotX[1] + ", minRollW=" + rotX[2] + ")", rotX[1] > 0.80f && rotX[2] > -2.0f);
+            Assert.assertEquals("Cylinder should stay on mesh (" + tagX + ")", 2.5f, rotX[3], 0.08f);
+
+            float[] limbs = runUltraLightMeshHollowCylinderCase(20.0f, order, true, 30.0f, false);
+            String tagL = "limbs=true ord=" + order;
+            Assert.assertTrue("Cylinder should roll forward with humanoid limbs (" + tagL
+                    + ", disp=" + limbs[0] + ")", limbs[0] > 5.0f);
+            Assert.assertTrue("Cylinder should roll cleanly with humanoid limbs (" + tagL
+                    + ", avgRatio=" + limbs[1] + ", minRollW=" + limbs[2] + ")", limbs[1] > 0.85f && limbs[2] > -2.0f);
+            Assert.assertEquals("Cylinder should stay on mesh with limbs (" + tagL + ")", 2.5f, limbs[3], 0.08f);
+            Assert.assertTrue("Avatar should stay inside cylinder with limbs (" + tagL
+                    + ", relAv=" + limbs[4] + ")", limbs[4] < 2.25f);
+
+            float[] gentle = runUltraLightMeshHollowCylinderCase(20.0f, order, false, 10.0f, false);
+            String tagG = "thrust=10 ord=" + order;
+            Assert.assertTrue("Cylinder should roll forward under gentle thrust (" + tagG
+                    + ", disp=" + gentle[0] + ")", gentle[0] > 1.5f);
+            Assert.assertTrue("Cylinder should roll cleanly under gentle thrust (" + tagG
+                    + ", avgRatio=" + gentle[1] + ", minRollW=" + gentle[2]
+                    + ", backwardFrames=" + (int) gentle[5] + ")",
+                    gentle[1] > 0.90f && gentle[5] <= 2.0f);
+        }
+    }
+
+    private float[] runUltraLightMeshHollowCylinderCase(float meshHeight, int order, boolean withLimbs,
+                                                        float thrust, boolean rot90X) {
+        WWWorld world = new WWWorld();
+        com.gallantrealm.myworld.model.WWMesh floor =
+                new com.gallantrealm.myworld.model.WWMesh(200.0f, 200.0f, meshHeight);
+        floor.setPosition(0.0f, 0.0f, 0.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.9f;
+
+        float groundZ = floor.getMeshValue(new WWVector(0.0f, 0.0f, 0.0f));
+        float rOut = 2.5f;
+        float rIn = rOut * 0.9f;
+        WWCylinder cyl = new WWCylinder(5.0f, 5.0f, 5.0f);
+        cyl.setHollow(0.9f);
+        cyl.setPosition(0.0f, 0.0f, groundZ + rOut);
+        cyl.setRotation(rot90X ? new WWQuaternion(90.0f, 0.0f, 0.0f) : new WWQuaternion(0.0f, 90.0f, 0.0f));
+        cyl.solid = true;
+        cyl.physical = true;
+        cyl.density = 0.01f;
+        cyl.friction = 0.9f;
+
+        WWSphere av = new WWSphere(0.75f, 0.5f, 2.0f);
+        av.setPosition(0.0f, 0.0f, groundZ + rOut - rIn + 1.05f);
+        av.setRotation(new WWQuaternion(0.0f, 0.0f, rot90X ? 90.0f : 0.0f));
+        av.solid = true;
+        av.physical = true;
+        av.density = 0.8f;
+        av.friction = 0.9f;
+        av.setFreedomRotate(new boolean[]{false, false, true});
+        av.setThrust(new WWVector(0.0f, -thrust, 0.0f));
+        av.setThrustVelocity(new WWVector(0.0f, -thrust / 10.0f, 0.0f));
+        if (withLimbs) {
+            addSculptyHumanoidLimbs(av);
+        }
+
+        if (order == 0) {
+            world.addObject(av);
+            world.addObject(floor);
+            world.addObject(cyl);
+        } else if (order == 1) {
+            world.addObject(floor);
+            world.addObject(av);
+            world.addObject(cyl);
+        } else {
+            world.addObject(floor);
+            world.addObject(cyl);
+            world.addObject(av);
+        }
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+        float sumRollV = 0.0f;
+        float sumLinearV = 0.0f;
+        float minForwardRollW = Float.MAX_VALUE;
+        int backwardFrames = 0;
+        for (int i = 0; i < 120; i++) {
+            thread.updateDynamicProperties(25);
+            thread.performIteration(25);
+            if (i >= 20) {
+                float linearV = rot90X ? cyl.getVelocity().x : -cyl.getVelocity().y;
+                float rollWDeg = rot90X ? cyl.getAngularVelocity().y : cyl.getAngularVelocity().x;
+                if (linearV > 0.1f) {
+                    if (rollWDeg < minForwardRollW) {
+                        minForwardRollW = rollWDeg;
+                    }
+                    if (rollWDeg < -1.0f) {
+                        backwardFrames++;
+                    }
+                    sumRollV += rOut * (rollWDeg / FastMath.TODEGREES);
+                    sumLinearV += linearV;
+                }
+            }
+        }
+        float disp = rot90X ? cyl.getPosition().x : -cyl.getPosition().y;
+        float avgRatio = sumLinearV > 0.1f ? sumRollV / sumLinearV : 0.0f;
+        float relAv = (float) Math.hypot(av.getPosition().x - cyl.getPosition().x, av.getPosition().y - cyl.getPosition().y);
+        return new float[]{disp, avgRatio, minForwardRollW, cyl.getPosition().z - groundZ, relAv, backwardFrames};
+    }
 }
 
 
