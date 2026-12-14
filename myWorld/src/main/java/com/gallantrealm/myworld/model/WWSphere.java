@@ -52,6 +52,49 @@ public class WWSphere extends WWSimpleShape {
 	}
 
 	@Override
+	protected boolean hasHollowInterior() {
+		return hollow > 0.0f && size.x > 0.0f && size.y > 0.0f && size.z > 0.0f;
+	}
+
+	@Override
+	protected boolean getHollowInnerWallDirection(WWVector localPoint, WWVector out) {
+		if (hollow <= 0.0f || size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return false;
+		}
+		if (Math.abs(localPoint.x) > 0.5f * size.x
+				|| Math.abs(localPoint.y) > 0.5f * size.y
+				|| Math.abs(localPoint.z) > 0.5f * size.z) {
+			return false;
+		}
+		out.set(
+				localPoint.x / (size.x * size.x),
+				localPoint.y / (size.y * size.y),
+				localPoint.z / (size.z * size.z)
+		);
+		return out.length() >= 1e-6f;
+	}
+
+	@Override
+	public boolean getRestingPlaneNormal(WWVector localNormal, WWVector out) {
+		if (Math.abs((cutoutEnd - cutoutStart) - 0.5f) < 0.01f) {
+			float cutAngle = (1.0f - cutoutStart) * 2.0f * (float) Math.PI;
+			out.set(
+					(float) Math.cos(cutAngle) / Math.max(size.x, 0.001f),
+					-(float) Math.sin(cutAngle) / Math.max(size.y, 0.001f),
+					0.0f
+			).normalize();
+			float cutDot = out.dot(localNormal);
+			if (Math.abs(cutDot) > 0.99f) {
+				if (cutDot < 0.0f) {
+					out.negate();
+				}
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {

@@ -365,6 +365,20 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 		return taperX != 0.0f || taperY != 0.0f || shearX != 0.0f || shearY != 0.0f;
 	}
 
+	@Override
+	protected void getLocalOverlapHalfExtents(WWVector out) {
+		float hx = 0.5f * size.x;
+		float hy = 0.5f * size.y;
+		float hz = 0.5f * size.z;
+		if (hasTaperOrShear()) {
+			float maxMod = 1.0f + Math.max(Math.abs(taperX), Math.abs(taperY))
+					+ Math.max(Math.abs(shearX), Math.abs(shearY)) * 2.0f;
+			hx *= maxMod;
+			hy *= maxMod;
+		}
+		out.set(hx, hy, hz);
+	}
+
 	protected final boolean hasCutout() {
 		return cutoutStart > 0.0f || cutoutEnd < 1.0f;
 	}

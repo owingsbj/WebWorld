@@ -56,6 +56,38 @@ public class WWBox extends WWSimpleShape {
 	}
 
 	@Override
+	protected boolean hasHollowInterior() {
+		return hollow > 0.0f && size.x > 0.0f && size.y > 0.0f && size.z > 0.0f;
+	}
+
+	@Override
+	protected boolean getHollowInnerWallDirection(WWVector localPoint, WWVector out) {
+		return getBoxHollowInnerWallDirection(this, localPoint, out);
+	}
+
+	static boolean getBoxHollowInnerWallDirection(WWSimpleShape shape, WWVector localPoint, WWVector out) {
+		if (shape.hollow <= 0.0f || shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f) {
+			return false;
+		}
+		if (Math.abs(localPoint.x) > 0.5f * shape.size.x
+				|| Math.abs(localPoint.y) > 0.5f * shape.size.y
+				|| Math.abs(localPoint.z) > 0.5f * shape.size.z) {
+			return false;
+		}
+		float ax = Math.abs(localPoint.x) / shape.size.x;
+		float ay = Math.abs(localPoint.y) / shape.size.y;
+		float az = Math.abs(localPoint.z) / shape.size.z;
+		if (ax >= ay && ax >= az) {
+			out.set(localPoint.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+		} else if (ay >= az) {
+			out.set(0.0f, localPoint.y >= 0.0f ? 1.0f : -1.0f, 0.0f);
+		} else {
+			out.set(0.0f, 0.0f, localPoint.z >= 0.0f ? 1.0f : -1.0f);
+		}
+		return true;
+	}
+
+	@Override
 	protected WWVector[] createExtraOverlapPoints() {
 		return createBoxExtraOverlapPoints(this);
 	}

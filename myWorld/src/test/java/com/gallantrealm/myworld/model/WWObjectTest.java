@@ -128,4 +128,82 @@ public class WWObjectTest {
         // Second overlap call should execute without NullPointerException
         box1.getOverlap(box2, position1, rotation1, rotationPoint1, position2, rotation2, 0, tempPoint, tempPoint2, overlapPoint, overlapVector);
     }
+
+    @Test
+    public void testPreferredContactTangentAxis() {
+        WWVector out = new WWVector();
+
+        WWCylinder cylinder = new WWCylinder(2.0f, 2.0f, 4.0f);
+        // Lateral contact (normal in XY plane) should align with cylinder generator axis (0, 0, 1)
+        Assert.assertTrue(cylinder.getPreferredContactTangentAxis(new WWVector(1.0f, 0.0f, 0.0f), out));
+        Assert.assertEquals(0.0f, out.x, EPSILON);
+        Assert.assertEquals(0.0f, out.y, EPSILON);
+        Assert.assertEquals(1.0f, out.z, EPSILON);
+        // End-cap contact (normal along Z) should not impose a preferred tangent axis
+        Assert.assertFalse(cylinder.getPreferredContactTangentAxis(new WWVector(0.0f, 0.0f, -1.0f), out));
+
+        // Non-cylindrical shapes have no preferred 1D line-contact tangent axis
+        Assert.assertFalse(new WWBox(2.0f, 2.0f, 2.0f).getPreferredContactTangentAxis(new WWVector(1.0f, 0.0f, 0.0f), out));
+        Assert.assertFalse(new WWSphere(2.0f, 2.0f, 2.0f).getPreferredContactTangentAxis(new WWVector(1.0f, 0.0f, 0.0f), out));
+        Assert.assertFalse(new WWTorus(2.0f, 2.0f, 1.0f).getPreferredContactTangentAxis(new WWVector(1.0f, 0.0f, 0.0f), out));
+    }
+
+    @Test
+    public void testRestingPlaneNormal() {
+        WWVector out = new WWVector();
+
+        // Torus resting flat along +/-Z returns aligned ring-plane normal; on edge returns false
+        WWTorus torus = new WWTorus(4.0f, 4.0f, 1.0f);
+        Assert.assertTrue(torus.getRestingPlaneNormal(new WWVector(0.02f, 0.0f, -0.9998f), out));
+        Assert.assertEquals(0.0f, out.x, EPSILON);
+        Assert.assertEquals(0.0f, out.y, EPSILON);
+        Assert.assertEquals(-1.0f, out.z, EPSILON);
+        Assert.assertFalse(torus.getRestingPlaneNormal(new WWVector(1.0f, 0.0f, 0.0f), out));
+
+        // Full sphere has no analytic resting plane; hemisphere does along its cut plane
+        WWSphere fullSphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        Assert.assertFalse(fullSphere.getRestingPlaneNormal(new WWVector(1.0f, 0.0f, 0.0f), out));
+
+        WWSphere hemisphere = new WWSphere(2.0f, 2.0f, 2.0f);
+        hemisphere.setCutoutStart(0.0f);
+        hemisphere.setCutoutEnd(0.5f);
+        Assert.assertTrue(hemisphere.getRestingPlaneNormal(new WWVector(0.999f, 0.01f, 0.0f), out));
+        Assert.assertEquals(1.0f, out.x, EPSILON);
+        Assert.assertEquals(0.0f, out.y, EPSILON);
+        Assert.assertEquals(0.0f, out.z, EPSILON);
+        Assert.assertFalse(hemisphere.getRestingPlaneNormal(new WWVector(0.0f, 0.0f, -1.0f), out));
+    }
+
+    @Test
+    public void testOverlapHalfExtentsAndHollowInnerWallDirection() {
+        WWVector out = new WWVector();
+
+        WWTorus torus = new WWTorus(4.0f, 2.0f, 1.0f);
+        torus.getLocalOverlapHalfExtents(out);
+        Assert.assertEquals(4.0f * 0.5625f, out.x, EPSILON);
+        Assert.assertEquals(2.0f * 0.5625f, out.y, EPSILON);
+        Assert.assertEquals(0.5f, out.z, EPSILON);
+
+        WWCylinder hollowCyl = new WWCylinder(5.0f, 5.0f, 5.0f);
+        Assert.assertFalse(hollowCyl.hasHollowInterior());
+        hollowCyl.setHollow(0.9f);
+        Assert.assertTrue(hollowCyl.hasHollowInterior());
+        Assert.assertTrue(hollowCyl.getHollowInnerWallDirection(new WWVector(1.0f, -0.5f, 1.0f), out));
+        Assert.assertTrue(out.x > 0.0f && out.y < 0.0f);
+        Assert.assertEquals(0.0f, out.z, EPSILON);
+
+        WWSphere hollowSphere = new WWSphere(4.0f, 4.0f, 4.0f);
+        hollowSphere.setHollow(0.8f);
+        Assert.assertTrue(hollowSphere.hasHollowInterior());
+        Assert.assertTrue(hollowSphere.getHollowInnerWallDirection(new WWVector(0.5f, 0.0f, -1.0f), out));
+        Assert.assertTrue(out.x > 0.0f && out.z < 0.0f);
+
+        WWBox hollowBox = new WWBox(4.0f, 4.0f, 4.0f);
+        hollowBox.setHollow(0.8f);
+        Assert.assertTrue(hollowBox.hasHollowInterior());
+        Assert.assertTrue(hollowBox.getHollowInnerWallDirection(new WWVector(0.2f, -1.2f, 0.1f), out));
+        Assert.assertEquals(0.0f, out.x, EPSILON);
+        Assert.assertEquals(-1.0f, out.y, EPSILON);
+        Assert.assertEquals(0.0f, out.z, EPSILON);
+    }
 }

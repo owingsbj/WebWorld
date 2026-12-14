@@ -1343,8 +1343,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		WWVector dynDir = new WWVector();
 		WWVector dynPoint = new WWVector();
 		overlapVector.zero();
-		boolean hasHollowInnerProbe = (object instanceof WWSimpleShape && ((WWSimpleShape) object).hollow > 0.0f
-				&& object.size.x > 0.0f && object.size.y > 0.0f && object.size.z > 0.0f);
+		boolean hasHollowInnerProbe = object.hasHollowInterior();
 		int dynCount = hasHollowInnerProbe ? 3 : 2;
 		int totalIterations = edgePointsLength + dynCount + (transformedExtraPoints != null ? extraPointsLength : 0);
 		for (int i = 0; i < totalIterations; i++) {
@@ -1374,22 +1373,10 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				}
 				dynDir.set(position).subtract(objectPosition);
 				WWObject.antiRotate(dynDir, objectRotation);
-				float halfScaleXY = (object instanceof WWTorus) ? 0.5625f : 0.5f;
-				float hx = halfScaleXY * object.size.x;
-				float hy = halfScaleXY * object.size.y;
-				float hz = 0.5f * object.size.z;
-				if (object instanceof WWSimpleShape) {
-					WWSimpleShape s2 = (WWSimpleShape) object;
-					if (s2.hasTaperOrShear()) {
-						float maxMod = 1.0f + Math.max(Math.abs(s2.taperX), Math.abs(s2.taperY))
-								+ Math.max(Math.abs(s2.shearX), Math.abs(s2.shearY)) * 2.0f;
-						hx *= maxMod;
-						hy *= maxMod;
-					}
-				}
-				dynDir.x = Math.max(-hx, Math.min(hx, dynDir.x));
-				dynDir.y = Math.max(-hy, Math.min(hy, dynDir.y));
-				dynDir.z = Math.max(-hz, Math.min(hz, dynDir.z));
+				object.getLocalOverlapHalfExtents(dynPoint);
+				dynDir.x = Math.max(-dynPoint.x, Math.min(dynPoint.x, dynDir.x));
+				dynDir.y = Math.max(-dynPoint.y, Math.min(dynPoint.y, dynDir.y));
+				dynDir.z = Math.max(-dynPoint.z, Math.min(dynPoint.z, dynDir.z));
 				WWObject.rotate(dynDir, objectRotation);
 				dynDir.add(objectPosition).subtract(position);
 				if (dynDir.length() < 1e-6f) {
@@ -1403,38 +1390,10 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				edgePoint = dynPoint;
 			} else if (hasHollowInnerProbe && i == edgePointsLength + 2) {
 				// Dynamic point on this object's surface pointing radially outward toward a hollow container's
-				// nearest inner wall (ensures smooth contact at any angle when inside a hollow cylinder/sphere/box).
-				dynDir.set(position).subtract(objectPosition);
-				WWObject.antiRotate(dynDir, objectRotation);
-				float hx = 0.5f * object.size.x;
-				float hy = 0.5f * object.size.y;
-				float hz = 0.5f * object.size.z;
-				if (Math.abs(dynDir.x) > hx || Math.abs(dynDir.y) > hy || Math.abs(dynDir.z) > hz) {
-					continue;
-				}
-				if (object instanceof WWCylinder) {
-					dynDir.x = dynDir.x / (object.size.x * object.size.x);
-					dynDir.y = dynDir.y / (object.size.y * object.size.y);
-					dynDir.z = 0.0f;
-				} else if (object instanceof WWSphere) {
-					dynDir.x = dynDir.x / (object.size.x * object.size.x);
-					dynDir.y = dynDir.y / (object.size.y * object.size.y);
-					dynDir.z = dynDir.z / (object.size.z * object.size.z);
-				} else if (object instanceof WWBox) {
-					float ax = Math.abs(dynDir.x) / object.size.x;
-					float ay = Math.abs(dynDir.y) / object.size.y;
-					float az = Math.abs(dynDir.z) / object.size.z;
-					if (ax >= ay && ax >= az) {
-						dynDir.set(dynDir.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
-					} else if (ay >= az) {
-						dynDir.set(0.0f, dynDir.y >= 0.0f ? 1.0f : -1.0f, 0.0f);
-					} else {
-						dynDir.set(0.0f, 0.0f, dynDir.z >= 0.0f ? 1.0f : -1.0f);
-					}
-				} else {
-					continue;
-				}
-				if (dynDir.length() < 1e-6f) {
+				// nearest inner wall (ensures smooth contact at any angle when inside a hollow container).
+				dynPoint.set(position).subtract(objectPosition);
+				WWObject.antiRotate(dynPoint, objectRotation);
+				if (!object.getHollowInnerWallDirection(dynPoint, dynDir)) {
 					continue;
 				}
 				WWObject.rotate(dynDir, objectRotation);
@@ -1536,6 +1495,65 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		);
 		applyEdgePointModifiers(out);
 		return true;
+	}
+
+	/**
+	 * Writes the local-space half-extents of this object's bounding volume into {@code out}
+	 * for dynamic nearest-point overlap probing.
+	 */
+	protected void getLocalOverlapHalfExtents(WWVector out) {
+		out.set(0.5f * size.x, 0.5f * size.y, 0.5f * size.z);
+	}
+
+	/**
+	 * Returns true if this object has a hollow interior cavity whose inner walls should be probed
+	 * dynamically during overlap testing.
+	 */
+	protected boolean hasHollowInterior() {
+		return false;
+	}
+
+	/**
+	 * Computes a local-space direction pointing radially outward from {@code localPoint} (a point
+	 * inside this hollow object's local bounds) toward its nearest inner wall, writing the
+	 * direction into {@code out}.
+	 *
+	 * @return {@code true} if a non-zero inner-wall direction was written to {@code out}
+	 */
+	protected boolean getHollowInnerWallDirection(WWVector localPoint, WWVector out) {
+		return false;
+	}
+
+	/**
+	 * Writes a preferred local-space tangent axis into {@code out} for aligning the contact
+	 * tangent basis when this object contacts an external surface along {@code localNormal} (a
+	 * unit vector in local coordinates pointing outward from this object into the contacting
+	 * surface).
+	 * <p>
+	 * Shapes with anisotropic 1D line contacts (such as a cylinder resting on its curved lateral
+	 * surface) override this to return their straight generator axis so flat support measurement
+	 * and perpendicular rolling remain decoupled regardless of push angle.
+	 *
+	 * @return {@code true} if a preferred local tangent axis was written to {@code out}
+	 */
+	public boolean getPreferredContactTangentAxis(WWVector localNormal, WWVector out) {
+		return false;
+	}
+
+	/**
+	 * Writes the local-space unit normal of an analytic resting plane into {@code out} when this
+	 * object is resting nearly parallel to {@code localNormal} (a unit vector in local coordinates
+	 * pointing outward from this object into the contacting surface).
+	 * <p>
+	 * Shapes whose flat resting plane cannot be reliably inferred from a center-ray surface probe
+	 * (such as a torus's ring plane across its center hole or a hemisphere's flat cut plane)
+	 * override this so physics solvers can damp flat-face settling without shape-specific checks.
+	 *
+	 * @return {@code true} if an analytic resting-plane normal aligned with {@code localNormal} was
+	 * written to {@code out}
+	 */
+	public boolean getRestingPlaneNormal(WWVector localNormal, WWVector out) {
+		return false;
 	}
 
 	protected final void invalidateEdgePoints() {

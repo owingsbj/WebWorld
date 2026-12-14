@@ -77,6 +77,22 @@ public class WWTorus extends WWSimpleShape {
 	}
 
 	@Override
+	protected void getLocalOverlapHalfExtents(WWVector out) {
+		super.getLocalOverlapHalfExtents(out);
+		out.x *= 1.125f;
+		out.y *= 1.125f;
+	}
+
+	@Override
+	public boolean getRestingPlaneNormal(WWVector localNormal, WWVector out) {
+		if (Math.abs(localNormal.z) > 0.99f) {
+			out.set(0.0f, 0.0f, localNormal.z >= 0.0f ? 1.0f : -1.0f);
+			return true;
+		}
+		return false;
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {

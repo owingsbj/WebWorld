@@ -90,6 +90,16 @@ public class WWSculpty extends WWSimpleShape {
 	}
 
 	@Override
+	protected boolean hasHollowInterior() {
+		return hollow > 0.0f && size.x > 0.0f && size.y > 0.0f && size.z > 0.0f;
+	}
+
+	@Override
+	protected boolean getHollowInnerWallDirection(WWVector localPoint, WWVector out) {
+		return WWBox.getBoxHollowInnerWallDirection(this, localPoint, out);
+	}
+
+	@Override
 	protected WWVector[] createExtraOverlapPoints() {
 		return WWBox.createBoxExtraOverlapPoints(this);
 	}

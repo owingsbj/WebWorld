@@ -80,6 +80,34 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 	}
 
 	@Override
+	protected boolean hasHollowInterior() {
+		return hollow > 0.0f && size.x > 0.0f && size.y > 0.0f && size.z > 0.0f;
+	}
+
+	@Override
+	protected boolean getHollowInnerWallDirection(WWVector localPoint, WWVector out) {
+		if (hollow <= 0.0f || size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+			return false;
+		}
+		if (Math.abs(localPoint.x) > 0.5f * size.x
+				|| Math.abs(localPoint.y) > 0.5f * size.y
+				|| Math.abs(localPoint.z) > 0.5f * size.z) {
+			return false;
+		}
+		out.set(localPoint.x / (size.x * size.x), localPoint.y / (size.y * size.y), 0.0f);
+		return out.length() >= 1e-6f;
+	}
+
+	@Override
+	public boolean getPreferredContactTangentAxis(WWVector localNormal, WWVector out) {
+		if (Math.abs(localNormal.z) < 0.5f) {
+			out.set(0.0f, 0.0f, 1.0f);
+			return true;
+		}
+		return false;
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {
