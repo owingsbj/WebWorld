@@ -108,6 +108,15 @@ public class WWCylinder extends WWSimpleShape implements Serializable, Cloneable
 	}
 
 	@Override
+	public float getRollingResistanceScale(WWVector localNormal, WWVector localRollDir) {
+		float maxNormalZ = hasTaperOrShear() ? 0.85f : 0.5f;
+		if (Math.abs(localNormal.z) < maxNormalZ && Math.abs(localRollDir.z) < 0.9f) {
+			return 1.0f;
+		}
+		return 0.0f;
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {

@@ -22,6 +22,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 
 	public static final float TORADIAN = 0.0174532925f;
 	public static final float TODEGREES = 57.29577866f;
+	public static final float DEFAULT_STATIC_FRICTION_RATIO = 1.25f;
 
 	int id;
 
@@ -974,6 +975,20 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		this.friction = friction;
 	}
 
+	/**
+	 * Returns the kinetic (sliding) friction coefficient {@code μ_k} for this object.
+	 */
+	public float getKineticFriction() {
+		return Math.max(0.0f, friction);
+	}
+
+	/**
+	 * Returns the static (breakaway) friction coefficient {@code μ_s > μ_k} for this object.
+	 */
+	public float getStaticFriction() {
+		return Math.max(0.0f, friction) * DEFAULT_STATIC_FRICTION_RATIO;
+	}
+
 	public final boolean isSolid() {
 		return solid;
 	}
@@ -1606,6 +1621,15 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 	 */
 	public boolean getRestingPlaneNormal(WWVector localNormal, WWVector out) {
 		return false;
+	}
+
+	/**
+	 * Returns a rolling-resistance susceptibility factor in {@code [0, 1]} when this object rolls in
+	 * {@code localRollDir} on a contact whose outward normal (from this object into the support) is
+	 * {@code localNormal}. Curved rolling surfaces return {@code 1.0}; flat faces return {@code 0.0}.
+	 */
+	public float getRollingResistanceScale(WWVector localNormal, WWVector localRollDir) {
+		return 0.0f;
 	}
 
 	protected final void invalidateEdgePoints() {

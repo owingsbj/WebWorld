@@ -95,6 +95,23 @@ public class WWSphere extends WWSimpleShape {
 	}
 
 	@Override
+	public float getRollingResistanceScale(WWVector localNormal, WWVector localRollDir) {
+		if (Math.abs((cutoutEnd - cutoutStart) - 0.5f) < 0.01f) {
+			float cutAngle = (1.0f - cutoutStart) * 2.0f * (float) Math.PI;
+			float nx = (float) Math.cos(cutAngle) / Math.max(size.x, 0.001f);
+			float ny = -(float) Math.sin(cutAngle) / Math.max(size.y, 0.001f);
+			float len = (float) Math.hypot(nx, ny);
+			if (len > 1e-6f) {
+				float cutDot = (nx * localNormal.x + ny * localNormal.y) / len;
+				if (Math.abs(cutDot) > 0.99f) {
+					return 0.0f;
+				}
+			}
+		}
+		return 1.0f;
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {

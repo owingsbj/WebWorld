@@ -93,6 +93,14 @@ public class WWTorus extends WWSimpleShape {
 	}
 
 	@Override
+	public float getRollingResistanceScale(WWVector localNormal, WWVector localRollDir) {
+		if (Math.abs(localNormal.z) <= 0.99f) {
+			return 1.0f;
+		}
+		return 0.0f;
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {

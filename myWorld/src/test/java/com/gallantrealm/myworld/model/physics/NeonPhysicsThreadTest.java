@@ -4540,6 +4540,375 @@ public class NeonPhysicsThreadTest {
         Assert.assertTrue("Linear velocity should decay near zero (vx=" + prevVx + ")", prevVx < 0.05f);
         Assert.assertTrue("Angular velocity should decay near zero (wz=" + prevWz + ")", prevWz < 0.5f);
     }
+
+    @Test
+    public void testRollingResistanceDeceleratesSphereCylinderAndTorusButNotFlatBox() {
+        // 1. Sphere rolling on flat high-friction floor stops smoothly, while friction=0 rolls forever
+        WWWorld world = new WWWorld();
+        WWBox highFricFloor = new WWBox(100.0f, 10.0f, 2.0f);
+        highFricFloor.setPosition(0.0f, -5.0f, -1.0f);
+        highFricFloor.solid = true;
+        highFricFloor.physical = false;
+        highFricFloor.friction = 0.9f;
+        world.addObject(highFricFloor);
+
+        WWBox zeroFricFloor = new WWBox(100.0f, 10.0f, 2.0f);
+        zeroFricFloor.setPosition(0.0f, 5.0f, -1.0f);
+        zeroFricFloor.solid = true;
+        zeroFricFloor.physical = false;
+        zeroFricFloor.friction = 0.0f;
+        world.addObject(zeroFricFloor);
+
+        float r = 0.5f;
+        float v0 = 0.15f;
+        float w0Deg = (v0 / r) * FastMath.TODEGREES;
+
+        WWSphere fricBall = new WWSphere(1.0f, 1.0f, 1.0f);
+        fricBall.setPosition(0.0f, -5.0f, r);
+        fricBall.setVelocity(new WWVector(v0, 0.0f, 0.0f));
+        fricBall.setAngularVelocity(new WWVector(0.0f, w0Deg, 0.0f));
+        fricBall.solid = true;
+        fricBall.physical = true;
+        fricBall.density = 1.0f;
+        fricBall.friction = 0.9f;
+        world.addObject(fricBall);
+
+        WWSphere freeBall = new WWSphere(1.0f, 1.0f, 1.0f);
+        freeBall.setPosition(0.0f, 5.0f, r);
+        freeBall.setVelocity(new WWVector(v0, 0.0f, 0.0f));
+        freeBall.setAngularVelocity(new WWVector(0.0f, w0Deg, 0.0f));
+        freeBall.solid = true;
+        freeBall.physical = true;
+        freeBall.density = 1.0f;
+        freeBall.friction = 0.0f;
+        world.addObject(freeBall);
+
+        // Lateral rolling cylinder and upright rolling torus on high-friction floor
+        WWCylinder rollCyl = new WWCylinder(1.0f, 1.0f, 1.5f);
+        rollCyl.setPosition(0.0f, -7.5f, r);
+        rollCyl.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+        rollCyl.setVelocity(new WWVector(v0, 0.0f, 0.0f));
+        rollCyl.setAngularVelocity(new WWVector(0.0f, w0Deg, 0.0f));
+        rollCyl.solid = true;
+        rollCyl.physical = true;
+        rollCyl.density = 1.0f;
+        rollCyl.friction = 0.9f;
+        world.addObject(rollCyl);
+
+        WWTorus rollTorus = new WWTorus(1.0f, 1.0f, 0.25f);
+        rollTorus.setPosition(0.0f, -2.5f, 0.5625f);
+        rollTorus.setRotation(new WWQuaternion(90.0f, 0.0f, 0.0f));
+        rollTorus.setVelocity(new WWVector(v0, 0.0f, 0.0f));
+        rollTorus.setAngularVelocity(new WWVector(0.0f, (v0 / 0.5625f) * FastMath.TODEGREES, 0.0f));
+        rollTorus.solid = true;
+        rollTorus.physical = true;
+        rollTorus.density = 1.0f;
+        rollTorus.friction = 0.9f;
+        world.addObject(rollTorus);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 600; i++) { // 12 seconds
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertTrue("Rolling sphere on friction=0.9 floor should come to rest (vx="
+                + fricBall.getVelocity().x + ", wy=" + fricBall.getAngularVelocity().y + ")",
+                Math.abs(fricBall.getVelocity().x) < 0.005f && Math.abs(fricBall.getAngularVelocity().y) < 0.5f);
+        Assert.assertTrue("Rolling sphere should have rolled forward before stopping (x="
+                + fricBall.getPosition().x + ")", fricBall.getPosition().x > 0.3f);
+        Assert.assertEquals("Frictionless rolling sphere should maintain initial speed indefinitely",
+                v0, freeBall.getVelocity().x, 0.001f);
+        Assert.assertTrue("Rolling cylinder should decelerate and stop (vx="
+                + rollCyl.getVelocity().x + ", wy=" + rollCyl.getAngularVelocity().y + ")",
+                Math.abs(rollCyl.getVelocity().x) < 0.005f && Math.abs(rollCyl.getAngularVelocity().y) < 0.5f);
+        Assert.assertTrue("Rolling torus should decelerate and stop (vx="
+                + rollTorus.getVelocity().x + ", wy=" + rollTorus.getAngularVelocity().y + ")",
+                Math.abs(rollTorus.getVelocity().x) < 0.005f && Math.abs(rollTorus.getAngularVelocity().y) < 0.5f);
+
+        // 2. Tiny slope below rolling-resistance threshold holds stationary ball, steeper slope rolls downhill
+        WWWorld slopeWorld = new WWWorld();
+        WWBox tinySlope = new WWBox(40.0f, 10.0f, 2.0f);
+        tinySlope.setPosition(0.0f, -5.0f, 0.0f);
+        tinySlope.setRotation(new WWQuaternion(0.0f, 0.08f, 0.0f));
+        tinySlope.solid = true;
+        tinySlope.physical = false;
+        tinySlope.friction = 0.9f;
+        slopeWorld.addObject(tinySlope);
+
+        WWSphere tinyBall = new WWSphere(1.0f, 1.0f, 1.0f);
+        tinyBall.setPosition(0.0f, -5.0f, 1.501f);
+        tinyBall.solid = true;
+        tinyBall.physical = true;
+        tinyBall.density = 1.0f;
+        tinyBall.friction = 0.9f;
+        slopeWorld.addObject(tinyBall);
+
+        WWBox steeperSlope = new WWBox(40.0f, 10.0f, 2.0f);
+        steeperSlope.setPosition(0.0f, 5.0f, 0.0f);
+        steeperSlope.setRotation(new WWQuaternion(0.0f, 5.0f, 0.0f));
+        steeperSlope.solid = true;
+        steeperSlope.physical = false;
+        steeperSlope.friction = 0.9f;
+        slopeWorld.addObject(steeperSlope);
+
+        WWSphere steeperBall = new WWSphere(1.0f, 1.0f, 1.0f);
+        steeperBall.setPosition(0.0f, 5.0f, 1.55f);
+        steeperBall.solid = true;
+        steeperBall.physical = true;
+        steeperBall.density = 1.0f;
+        steeperBall.friction = 0.9f;
+        slopeWorld.addObject(steeperBall);
+
+        NeonPhysicsThread slopeThread = new NeonPhysicsThread(slopeWorld, 20);
+        for (int i = 0; i < 100; i++) {
+            slopeThread.updateDynamicProperties(20);
+            slopeThread.performIteration(20);
+        }
+        Assert.assertTrue("Ball at rest on sub-threshold 0.08 deg slope should remain stationary (x="
+                + tinyBall.getPosition().x + ", vx=" + tinyBall.getVelocity().x + ")",
+                Math.abs(tinyBall.getPosition().x) < 0.002f && Math.abs(tinyBall.getVelocity().x) < 0.005f);
+        Assert.assertTrue("Ball on 5 deg slope should roll downhill cleanly (x="
+                + steeperBall.getPosition().x + ", vx=" + steeperBall.getVelocity().x + ")",
+                steeperBall.getPosition().x > 1.0f && steeperBall.getVelocity().x > 1.0f);
+    }
+
+    @Test
+    public void testStaticVsKineticFrictionSplitOnSlope() {
+        // friction = 0.5 -> mu_k = 0.5, mu_s = 0.625.
+        // At 29 deg, tan(29) ~ 0.5543 is strictly between mu_k (0.5) and mu_s (0.625):
+        // - box placed at rest must hold via stiction
+        // - identical box given initial downhill velocity > STICTION_SLIP_THRESHOLD must keep accelerating via mu_k
+        WWWorld world = new WWWorld();
+        float slope29 = 29.0f;
+        WWQuaternion rot29 = new WWQuaternion(0.0f, slope29, 0.0f);
+
+        WWBox ramp29 = new WWBox(40.0f, 20.0f, 2.0f);
+        ramp29.setPosition(0.0f, 0.0f, 0.0f);
+        ramp29.setRotation(rot29);
+        ramp29.solid = true;
+        ramp29.physical = false;
+        ramp29.friction = 0.5f;
+        world.addObject(ramp29);
+
+        float cos29 = (float) Math.cos(Math.toRadians(slope29));
+        float sin29 = (float) Math.sin(Math.toRadians(slope29));
+        float dist29 = 1.495f; // ramp half-z (1.0) + box half-z (0.5) - 0.005 flush contact along normal
+
+        WWBox restingBox = new WWBox(1.0f, 1.0f, 1.0f);
+        restingBox.setPosition(dist29 * sin29, -4.0f, dist29 * cos29);
+        restingBox.setRotation(rot29);
+        restingBox.solid = true;
+        restingBox.physical = true;
+        restingBox.density = 1.0f;
+        restingBox.friction = 0.5f;
+        world.addObject(restingBox);
+
+        float vPush = 0.25f;
+        WWBox slidingBox = new WWBox(1.0f, 1.0f, 1.0f);
+        slidingBox.setPosition(dist29 * sin29, 4.0f, dist29 * cos29);
+        slidingBox.setRotation(rot29);
+        slidingBox.setVelocity(new WWVector(vPush * cos29, 0.0f, -vPush * sin29));
+        slidingBox.solid = true;
+        slidingBox.physical = true;
+        slidingBox.density = 1.0f;
+        slidingBox.friction = 0.5f;
+        world.addObject(slidingBox);
+
+        // Steep 35 deg ramp: tan(35) ~ 0.7002 > mu_s (0.625) -> breaks away from rest and slides at mu_k = 0.5
+        float slope35 = 35.0f;
+        WWQuaternion rot35 = new WWQuaternion(0.0f, slope35, 0.0f);
+        WWBox ramp35 = new WWBox(40.0f, 10.0f, 2.0f);
+        ramp35.setPosition(0.0f, 18.0f, 0.0f);
+        ramp35.setRotation(rot35);
+        ramp35.solid = true;
+        ramp35.physical = false;
+        ramp35.friction = 0.5f;
+        world.addObject(ramp35);
+
+        float cos35 = (float) Math.cos(Math.toRadians(slope35));
+        float sin35 = (float) Math.sin(Math.toRadians(slope35));
+        float dist35 = 1.495f;
+        WWBox steepBox = new WWBox(1.0f, 1.0f, 1.0f);
+        steepBox.setPosition(dist35 * sin35, 18.0f, dist35 * cos35);
+        steepBox.setRotation(rot35);
+        steepBox.solid = true;
+        steepBox.physical = true;
+        steepBox.density = 1.0f;
+        steepBox.friction = 0.5f;
+        world.addObject(steepBox);
+
+        WWVector restStart = restingBox.getPosition().clone();
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int i = 0; i < 100; i++) { // 2.0 seconds
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertTrue("Resting box on 29 deg slope (mu_k=0.5 < tan(29)=0.554 < mu_s=0.625) should hold via stiction (dx="
+                + (restingBox.getPosition().x - restStart.x) + ", vx=" + restingBox.getVelocity().x + ")",
+                Math.abs(restingBox.getPosition().x - restStart.x) < 0.01f && Math.abs(restingBox.getVelocity().x) < 0.01f);
+
+        float slidingSpeed = slidingBox.getVelocity().length();
+        float expectedKineticAccel29 = world.getGravity() * (sin29 - 0.5f * cos29);
+        float expectedSlidingSpeed = vPush + expectedKineticAccel29 * 2.0f;
+        Assert.assertEquals("Sliding box on 29 deg slope should accelerate under kinetic friction mu_k=0.5",
+                expectedSlidingSpeed, slidingSpeed, 0.15f);
+
+        float steepSpeed = steepBox.getVelocity().length();
+        float expectedSteepSpeed = world.getGravity() * (sin35 - 0.5f * cos35) * 2.0f;
+        Assert.assertEquals("Box on 35 deg slope (> mu_s) should break away and slide at kinetic friction mu_k=0.5",
+                expectedSteepSpeed, steepSpeed, 0.15f);
+    }
+
+    @Test
+    public void testLoadPatchRadiusAndInertiaDependentTwistingSpinDamping() {
+        // 1. Zero normal load (gravity = 0) produces zero twisting spin damping
+        WWWorld zeroLoadWorld = new WWWorld();
+        zeroLoadWorld.setGravity(0.0f);
+        WWBox zeroFloor = new WWBox(20.0f, 20.0f, 2.0f);
+        zeroFloor.setPosition(0.0f, 0.0f, -1.0f);
+        zeroFloor.solid = true;
+        zeroFloor.physical = false;
+        zeroFloor.friction = 0.9f;
+        zeroLoadWorld.addObject(zeroFloor);
+
+        WWCylinder zeroLoadDisk = new WWCylinder(2.0f, 2.0f, 0.5f);
+        zeroLoadDisk.setPosition(0.0f, 0.0f, 0.249f);
+        zeroLoadDisk.setAngularVelocity(new WWVector(0.0f, 0.0f, 180.0f));
+        zeroLoadDisk.solid = true;
+        zeroLoadDisk.physical = true;
+        zeroLoadDisk.density = 1.0f;
+        zeroLoadDisk.friction = 0.9f;
+        zeroLoadWorld.addObject(zeroLoadDisk);
+
+        NeonPhysicsThread zeroThread = new NeonPhysicsThread(zeroLoadWorld, 20);
+        for (int i = 0; i < 10; i++) {
+            zeroThread.updateDynamicProperties(20);
+            zeroThread.performIteration(20);
+        }
+        Assert.assertEquals("Zero normal load should produce zero twisting spin damping",
+                180.0f, zeroLoadDisk.getAngularVelocity().z, 0.01f);
+
+        // 2. Higher normal load damps twisting spin faster
+        float dropLight = measureSingleStepTwistDrop(4.9f, 1.0f, 0.0f, true);
+        float dropHeavy = measureSingleStepTwistDrop(19.6f, 1.0f, 0.0f, true);
+        Assert.assertTrue("Doubling/quadrupling normal load should damp spin proportionally faster (light="
+                + dropLight + ", heavy=" + dropHeavy + ")",
+                dropHeavy > dropLight * 3.5f && dropHeavy < dropLight * 4.5f);
+
+        // 3. Wide flat disk damps twisting spin dramatically faster than pinpoint sphere of same mass & polar inertia
+        float dropWideDisk = measureSingleStepTwistDrop(9.8f, 1.0f, 0.0f, true);
+        float dropPinpointSphere = measureSingleStepTwistDrop(9.8f, 1.0f, 0.0f, false);
+        Assert.assertTrue("Wide flat disk should damp spin vastly faster than pinpoint sphere (disk="
+                + dropWideDisk + ", sphere=" + dropPinpointSphere + ")",
+                dropWideDisk > dropPinpointSphere * 20.0f);
+
+        // 4. Higher polar inertia (hollow ring vs solid disk of equal mass & outer radius) damps slower
+        // Solid disk mass = pi * r^2 * h * 1.0; hollow=0.85 ring area = (1 - 0.85^2) = 0.2775 -> density = 1 / 0.2775
+        float dropSolidDisk = measureSingleStepTwistDrop(9.8f, 1.0f, 0.0f, true);
+        float dropHollowRing = measureSingleStepTwistDrop(9.8f, 1.0f / (1.0f - 0.85f * 0.85f), 0.85f, true);
+        Assert.assertTrue("Higher polar inertia ring should lose less angular speed per step (solid="
+                + dropSolidDisk + ", hollow=" + dropHollowRing + ")",
+                dropSolidDisk > dropHollowRing * 1.4f);
+    }
+
+    private float measureSingleStepTwistDrop(float gravity, float density, float hollow, boolean flatDisk) {
+        WWWorld world = new WWWorld();
+        world.setGravity(gravity);
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        WWObject spinner;
+        if (flatDisk) {
+            WWCylinder cyl = new WWCylinder(2.0f, 2.0f, 0.5f);
+            cyl.setHollow(hollow);
+            cyl.setPosition(0.0f, 0.0f, 0.249f);
+            spinner = cyl;
+        } else {
+            // Sphere with same radius=1.0 and polar inertia scaled to match disk via density
+            WWSphere sphere = new WWSphere(2.0f, 2.0f, 2.0f);
+            sphere.setPosition(0.0f, 0.0f, 0.999f);
+            spinner = sphere;
+        }
+        spinner.setAngularVelocity(new WWVector(0.0f, 0.0f, 360.0f));
+        spinner.solid = true;
+        spinner.physical = true;
+        spinner.density = density;
+        spinner.friction = 0.8f;
+        world.addObject(spinner);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        thread.updateDynamicProperties(20);
+        thread.performIteration(20);
+        return 360.0f - spinner.getAngularVelocity().z;
+    }
+
+    @Test
+    public void testPitchRollLockedAvatarStopsTurningPromptlyAfterForceAvatarRelease() {
+        for (boolean withLimbs : new boolean[]{false, true}) {
+            WWWorld world = new WWWorld();
+            WWBox floor = new WWBox(200.0f, 200.0f, 2.0f);
+            floor.setPosition(0.0f, 0.0f, -1.0f);
+            floor.solid = true;
+            floor.physical = false;
+            floor.friction = 0.5f;
+            world.addObject(floor);
+
+            WWSphere av = new WWSphere(0.75f, 0.5f, 2.0f);
+            av.setPosition(0.0f, 0.0f, 0.995f);
+            av.solid = true;
+            av.physical = true;
+            av.density = 0.8f;
+            av.friction = 0.5f;
+            av.setFreedomRotate(new boolean[]{false, false, true});
+            if (withLimbs) {
+                addSculptyHumanoidLimbs(av);
+            }
+            world.addObject(av);
+
+            NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+
+            // Simulate ClientModel.forceAvatar(thrustVelocity=0.0f, turnVelocity=150.0f)
+            av.setTorque(new WWVector(0.0f, 0.0f, 1500.0f));
+            av.setTorqueVelocity(new WWVector(0.0f, 0.0f, 150.0f));
+            for (int i = 0; i < 20; i++) {
+                thread.updateDynamicProperties(20);
+                thread.performIteration(20);
+            }
+            Assert.assertTrue("Avatar should reach commanded turn velocity ~150 deg/s (withLimbs="
+                    + withLimbs + ", wz=" + av.getAngularVelocity().z + ")",
+                    av.getAngularVelocity().z >= 140.0f);
+
+            // Reduce turn command to 60 deg/s: excess spin should damp promptly toward 60 deg/s
+            av.setTorque(new WWVector(0.0f, 0.0f, 600.0f));
+            av.setTorqueVelocity(new WWVector(0.0f, 0.0f, 60.0f));
+            for (int i = 0; i < 25; i++) { // 0.5s
+                thread.updateDynamicProperties(20);
+                thread.performIteration(20);
+            }
+            Assert.assertTrue("Avatar should settle down toward reduced turnVelocity=60 within 0.5s (withLimbs="
+                    + withLimbs + ", wz=" + av.getAngularVelocity().z + ")",
+                    av.getAngularVelocity().z < 75.0f && av.getAngularVelocity().z >= 55.0f);
+
+            // Release turn command (turnVelocity=0.0f): avatar should stop turning promptly (< 5 deg/s in 0.8s)
+            av.setTorque(new WWVector(0.0f, 0.0f, 0.0f));
+            av.setTorqueVelocity(new WWVector(0.0f, 0.0f, 0.0f));
+            for (int i = 0; i < 40; i++) { // 0.8s
+                thread.updateDynamicProperties(20);
+                thread.performIteration(20);
+            }
+            Assert.assertTrue("Avatar should stop turning promptly after releasing turn (withLimbs="
+                    + withLimbs + ", wz=" + av.getAngularVelocity().z + ")",
+                    Math.abs(av.getAngularVelocity().z) < 5.0f);
+        }
+    }
 }
+
+
 
 
