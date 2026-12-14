@@ -1212,99 +1212,6 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Performs shortest-arc spherical linear interpolation (SLERP) between unit quaternions
-	 * {@code q0} and {@code q1} at parameter {@code t} in {@code [0, 1]}, falling back to normalized
-	 * linear interpolation (NLERP) when the quaternions are nearly collinear.
-	 *
-	 * @param q0  starting orientation at {@code t = 0}
-	 * @param q1  ending orientation at {@code t = 1}
-	 * @param t   interpolation parameter in {@code [0, 1]}
-	 * @param out destination quaternion receiving the interpolated orientation
-	 */
-	private static void slerpQuaternion(WWQuaternion q0, WWQuaternion q1, float t, WWQuaternion out) {
-		if (t <= 0.0f) {
-			q0.copyInto(out);
-			return;
-		}
-		if (t >= 1.0f) {
-			q1.copyInto(out);
-			return;
-		}
-		float dot = q0.w * q1.w + q0.x * q1.x + q0.y * q1.y + q0.z * q1.z;
-		float q1w = q1.w, q1x = q1.x, q1y = q1.y, q1z = q1.z;
-		if (dot < 0.0f) {
-			dot = -dot;
-			q1w = -q1w;
-			q1x = -q1x;
-			q1y = -q1y;
-			q1z = -q1z;
-		}
-		if (dot > 0.9995f) {
-			out.set(
-					q0.w + t * (q1w - q0.w),
-					q0.x + t * (q1x - q0.x),
-					q0.y + t * (q1y - q0.y),
-					q0.z + t * (q1z - q0.z)
-			);
-			return;
-		}
-		double theta0 = Math.acos(Math.min(1.0, Math.max(-1.0, dot)));
-		double sinTheta0 = Math.sin(theta0);
-		double theta = theta0 * t;
-		double s0 = Math.sin(theta0 - theta) / sinTheta0;
-		double s1 = Math.sin(theta) / sinTheta0;
-		out.set(
-				(float) (s0 * q0.w + s1 * q1w),
-				(float) (s0 * q0.x + s1 * q1x),
-				(float) (s0 * q0.y + s1 * q1y),
-				(float) (s0 * q0.z + s1 * q1z)
-		);
-	}
-
-	/**
-	 * Applies an exact exponential-map world-space rotation vector {@code (dRx, dRy, dRz)} (in radians)
-	 * on the left of quaternion {@code q}: {@code q' = exp(0.5 * dR) * q}.
-	 *
-	 * @param q   quaternion to update in place
-	 * @param dRx world X rotation increment in radians
-	 * @param dRy world Y rotation increment in radians
-	 * @param dRz world Z rotation increment in radians
-	 */
-	private static void applyExactWorldRotation(WWQuaternion q, float dRx, float dRy, float dRz) {
-		float angle = (float) Math.sqrt(dRx * dRx + dRy * dRy + dRz * dRz);
-		if (angle <= 1e-8f) {
-			return;
-		}
-		float inv = 1.0f / angle;
-		double half = 0.5 * angle;
-		float s = (float) Math.sin(half) * inv;
-		float dw = (float) Math.cos(half);
-		float dx = dRx * s;
-		float dy = dRy * s;
-		float dz = dRz * s;
-		float nw = dw * q.w - dx * q.x - dy * q.y - dz * q.z;
-		float nx = dw * q.x + dx * q.w + dy * q.z - dz * q.y;
-		float ny = dw * q.y - dx * q.z + dy * q.w + dz * q.x;
-		float nz = dw * q.z + dx * q.y - dy * q.x + dz * q.w;
-		q.set(nw, nx, ny, nz);
-	}
-
-	/**
-	 * Computes the shortest geodesic angle in radians between two unit quaternions {@code q0} and {@code q1}.
-	 *
-	 * @param q0 first orientation quaternion
-	 * @param q1 second orientation quaternion
-	 * @return angular separation in radians in {@code [0, pi]}
-	 */
-	private static float quaternionAngleRad(WWQuaternion q0, WWQuaternion q1) {
-		float dot = Math.abs(q0.w * q1.w + q0.x * q1.x + q0.y * q1.y + q0.z * q1.z);
-		if (dot >= 0.999999f) {
-			return 0.0f;
-		}
-		return (float) (2.0 * Math.acos(Math.min(1.0, dot)));
-	}
-
-	/**
 	 * Returns the minimum solid collision thickness among {@code b} (or all solid non-phantom members
 	 * if {@code b} is a glued compound assembly), used to size swept CCD step counts.
 	 *
@@ -1478,7 +1385,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 			b.preRot.copyInto(outRot);
 			return;
 		}
-		slerpQuaternion(b.preRot, b.origRot, t, outRot);
+		b.preRot.copyInto(outRot);
+		outRot.slerp(b.origRot, t);
 		if (b.hasComOffset) {
 			outPos.set(
 					b.preCom.x + t * (b.origCom.x - b.preCom.x),
@@ -1629,7 +1537,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 			if (!b.hasPreStep || !b.root.solid || b.root.phantom) {
 				continue;
 			}
-			float dThetaA = quaternionAngleRad(b.preRot, b.origRot);
+			float dThetaA = b.preRot.angleRad(b.origRot);
 			float dPosA = b.origPos.distanceFrom(b.prePos);
 			float sweepA = dPosA + b.maxBoundingRadius * dThetaA;
 
@@ -1643,7 +1551,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 					if (b2 == b || b2.root != obj2 || b.id >= b2.id) {
 						continue;
 					}
-					float dThetaB = b2.hasPreStep ? quaternionAngleRad(b2.preRot, b2.origRot) : 0.0f;
+					float dThetaB = b2.hasPreStep ? b2.preRot.angleRad(b2.origRot) : 0.0f;
 					float dPosB = b2.hasPreStep ? b2.origPos.distanceFrom(b2.prePos) : 0.0f;
 					if (sweepA < 0.0005f && (dPosB + b2.maxBoundingRadius * dThetaB) < 0.0005f) {
 						continue;
@@ -1738,7 +1646,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 						ccdPosB.copyInto(ccdPreComB);
 						ccdRotB.copyInto(ccdPreRotB);
 					}
-					float dThetaB = obj2PreValid ? quaternionAngleRad(ccdPreRotB, ccdRotB) : 0.0f;
+					float dThetaB = obj2PreValid ? ccdPreRotB.angleRad(ccdRotB) : 0.0f;
 					float dPosB = obj2PreValid ? ccdPosB.distanceFrom(ccdPreComB) : 0.0f;
 					if (sweepA < 0.0005f && (dPosB + obj2.extent * dThetaB) < 0.0005f) {
 						continue;
@@ -1790,7 +1698,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 									ccdPreComB.y + ts * (ccdPosB.y - ccdPreComB.y),
 									ccdPreComB.z + ts * (ccdPosB.z - ccdPreComB.z)
 							);
-							slerpQuaternion(ccdPreRotB, ccdRotB, ts, ccdCurRotB);
+							ccdPreRotB.copyInto(ccdCurRotB);
+			ccdCurRotB.slerp(ccdRotB, ts);
 						} else {
 							ccdPosB.copyInto(ccdCurComB);
 							ccdRotB.copyInto(ccdCurRotB);
@@ -1818,7 +1727,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 										ccdPreComB.y + mid * (ccdPosB.y - ccdPreComB.y),
 										ccdPreComB.z + mid * (ccdPosB.z - ccdPreComB.z)
 								);
-								slerpQuaternion(ccdPreRotB, ccdRotB, mid, ccdCurRotB);
+								ccdPreRotB.copyInto(ccdCurRotB);
+			ccdCurRotB.slerp(ccdRotB, mid);
 							} else {
 								ccdPosB.copyInto(ccdCurComB);
 								ccdRotB.copyInto(ccdCurRotB);
@@ -3939,7 +3849,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 				float c = 0.15f / mag;
 				dRx *= c; dRy *= c; dRz *= c;
 			}
-			applyExactWorldRotation(bA.rot, dRx, dRy, dRz);
+			bA.rot.applyExactWorldRotation(dRx, dRy, dRz);
 		}
 
 		// Apply generalized linear + angular step for B
@@ -3960,7 +3870,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 					float c = 0.15f / mag;
 					dRx *= c; dRy *= c; dRz *= c;
 				}
-				applyExactWorldRotation(bB.rot, dRx, dRy, dRz);
+				bB.rot.applyExactWorldRotation(dRx, dRy, dRz);
 			}
 		}
 
@@ -4161,7 +4071,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 				if (!b.root.solid || b.root.phantom) {
 					continue;
 				}
-				if (b.pos.distanceFrom(b.origPos) <= 1e-4f && quaternionAngleRad(b.rot, b.origRot) <= 1e-4f) {
+				if (b.pos.distanceFrom(b.origPos) <= 1e-4f && b.rot.angleRad(b.origRot) <= 1e-4f) {
 					continue;
 				}
 				int prevExtraLimit = stage3ExtraManifolds.size();
@@ -4746,7 +4656,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 	                                    WWVector targetPos, WWQuaternion targetRot,
 	                                    WWObject[] objects, int lastObjectIndex, long worldTime) {
 		float dPos = curPos.distanceFrom(targetPos);
-		float dTheta = quaternionAngleRad(curRot, targetRot);
+		float dTheta = curRot.angleRad(targetRot);
 		float sweep = dPos + b.maxBoundingRadius * dTheta;
 		if (sweep <= 1e-4f) {
 			return 1.0f;
@@ -4796,7 +4706,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 				ccdPosA.set(curPos.x + ts * (targetPos.x - curPos.x),
 						curPos.y + ts * (targetPos.y - curPos.y),
 						curPos.z + ts * (targetPos.z - curPos.z));
-				slerpQuaternion(curRot, targetRot, ts, ccdRotA);
+				curRot.copyInto(ccdRotA);
+		ccdRotA.slerp(targetRot, ts);
 				float ov = (b2 != null)
 						? testBodyVsBodyOverlap(b, ccdPosA, ccdRotA, b2, p2, r2q, worldTime)
 						: testBodyVsStaticOverlap(b, ccdPosA, ccdRotA, obj2, p2, r2q, worldTime);
@@ -4814,7 +4725,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 					ccdPosA.set(curPos.x + mid * (targetPos.x - curPos.x),
 							curPos.y + mid * (targetPos.y - curPos.y),
 							curPos.z + mid * (targetPos.z - curPos.z));
-					slerpQuaternion(curRot, targetRot, mid, ccdRotA);
+					curRot.copyInto(ccdRotA);
+			ccdRotA.slerp(targetRot, mid);
 					float ov = (b2 != null)
 							? testBodyVsBodyOverlap(b, ccdPosA, ccdRotA, b2, p2, r2q, worldTime)
 							: testBodyVsStaticOverlap(b, ccdPosA, ccdRotA, obj2, p2, r2q, worldTime);
@@ -4885,7 +4797,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 					float vcx = velocity.x + tempCross.x;
 					float vcy = velocity.y + tempCross.y;
 					float vcz = velocity.z + tempCross.z;
-					applyExactWorldRotation(ccdTargetRot, w1Rad.x * remDt, w1Rad.y * remDt, w1Rad.z * remDt);
+					ccdTargetRot.applyExactWorldRotation(w1Rad.x * remDt, w1Rad.y * remDt, w1Rad.z * remDt);
 					compTempVecA.set(b.localCom);
 					ccdTargetRot.rotateVector(compTempVecA);
 					ccdTargetPos.set(
@@ -4899,7 +4811,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 					ccdTargetPos.z += velocity.z * remDt;
 					if (!angularVelocity.isZero()) {
 						w1Rad.set(angularVelocity).scale(invDeg);
-						applyExactWorldRotation(ccdTargetRot, w1Rad.x * remDt, w1Rad.y * remDt, w1Rad.z * remDt);
+						ccdTargetRot.applyExactWorldRotation(w1Rad.x * remDt, w1Rad.y * remDt, w1Rad.z * remDt);
 					}
 					if (!b.root.freedomMoveX || !b.root.freedomMoveY || !b.root.freedomMoveZ) {
 						tempPoint.set(ccdTargetPos).subtract(position);
@@ -4918,7 +4830,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 								position.y + advFrac * (ccdTargetPos.y - position.y),
 								position.z + advFrac * (ccdTargetPos.z - position.z)
 						);
-						slerpQuaternion(rotation, ccdTargetRot, advFrac, rotation);
+						rotation.slerp(ccdTargetRot, advFrac);
 					}
 					if (b.hasComOffset && b.root.freedomMoveX && b.root.freedomMoveY && b.root.freedomMoveZ && !angularVelocity.isZero()) {
 						w1Rad.set(angularVelocity).scale(invDeg);

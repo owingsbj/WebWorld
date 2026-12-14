@@ -377,6 +377,96 @@ public class WWQuaternion implements Cloneable, Serializable, Sendable {
         normalize();
     }
 
+    /**
+     * Performs shortest-arc spherical linear interpolation (SLERP) between this and unit quaternion
+     * q1 at parameter t in [0, 1], falling back to normalized
+     * linear interpolation (NLERP) when the quaternions are nearly collinear.
+     *
+     * @param q1 ending orientation at t = 1
+     * @param t  interpolation parameter in [0, 1]
+     */
+    public final WWQuaternion slerp(WWQuaternion q1, float t) {
+        if (t <= 0.0f) {
+            return this;
+        }
+        if (t >= 1.0f) {
+            q1.copyInto(this);
+            return this;
+        }
+        float dot = w * q1.w + x * q1.x + y * q1.y + z * q1.z;
+        float q1w = q1.w, q1x = q1.x, q1y = q1.y, q1z = q1.z;
+        if (dot < 0.0f) {
+            dot = -dot;
+            q1w = -q1w;
+            q1x = -q1x;
+            q1y = -q1y;
+            q1z = -q1z;
+        }
+        if (dot > 0.9995f) {
+            set(
+                    w + t * (q1w - w),
+                    x + t * (q1x - x),
+                    y + t * (q1y - y),
+                    z + t * (q1z - z)
+            );
+            return this;
+        }
+        double theta0 = Math.acos(Math.min(1.0, Math.max(-1.0, dot)));
+        double sinTheta0 = Math.sin(theta0);
+        double theta = theta0 * t;
+        double s0 = Math.sin(theta0 - theta) / sinTheta0;
+        double s1 = Math.sin(theta) / sinTheta0;
+        set(
+                (float) (s0 * w + s1 * q1w),
+                (float) (s0 * x + s1 * q1x),
+                (float) (s0 * y + s1 * q1y),
+                (float) (s0 * z + s1 * q1z)
+        );
+        return this;
+    }
+
+    /**
+     * Applies an exact exponential-map world-space rotation vector (dRx, dRy, dRz) (in radians)
+     * on the left of this quaternion: q' = exp(0.5 * dR) * q.
+     *
+     * @param dRx world X rotation increment in radians
+     * @param dRy world Y rotation increment in radians
+     * @param dRz world Z rotation increment in radians
+     */
+    public final WWQuaternion applyExactWorldRotation(float dRx, float dRy, float dRz) {
+        float angle = (float) Math.sqrt(dRx * dRx + dRy * dRy + dRz * dRz);
+        if (angle <= 1e-8f) {
+            return this;
+        }
+        float inv = 1.0f / angle;
+        double half = 0.5 * angle;
+        float s = (float) Math.sin(half) * inv;
+        float dw = (float) Math.cos(half);
+        float dx = dRx * s;
+        float dy = dRy * s;
+        float dz = dRz * s;
+        float nw = dw * w - dx * x - dy * y - dz * z;
+        float nx = dw * x + dx * w + dy * z - dz * y;
+        float ny = dw * y - dx * z + dy * w + dz * x;
+        float nz = dw * z + dx * y - dy * x + dz * w;
+        set(nw, nx, ny, nz);
+        return this;
+    }
+
+    /**
+     * Computes the shortest geodesic angle in radians between this unit quaternion and q1.
+     *
+     * @param q1 second orientation quaternion
+     * @return angular separation in radians in [0, pi]
+     */
+    public final float angleRad(WWQuaternion q1) {
+        float dot = Math.abs(w * q1.w + x * q1.x + y * q1.y + z * q1.z);
+        if (dot >= 0.999999f) {
+            return 0.0f;
+        }
+        return (float) (2.0 * Math.acos(Math.min(1.0, dot)));
+    }
+
     public String toString() {
         return "<" + w + ", " + x + ", " + y + ", " + z + ">";
     }
