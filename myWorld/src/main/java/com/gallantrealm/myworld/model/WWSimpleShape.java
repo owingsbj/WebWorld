@@ -146,6 +146,16 @@ public abstract class WWSimpleShape extends WWObject implements Serializable, Cl
 		updateRendering();
 	}
 
+	@Override
+	public float getMinCollisionThickness() {
+		float base = Math.min(size.x, Math.min(size.y, size.z));
+		if (hollow > 0.0f && hollow < 1.0f) {
+			float wall = 0.5f * (1.0f - hollow) * Math.min(size.x, size.y);
+			base = Math.min(base, wall);
+		}
+		return Math.max(0.001f, base);
+	}
+
 	public final float getCutoutStart() {
 		return cutoutStart;
 	}

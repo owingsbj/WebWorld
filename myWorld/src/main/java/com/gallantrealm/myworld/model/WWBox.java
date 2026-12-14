@@ -563,13 +563,13 @@ public class WWBox extends WWSimpleShape {
 			}
 
 			// Choose the dimension with the least penetration as the side that is penetrated
-			if (penetrationX < penetrationY && penetrationX < penetrationZ) { // x
+			if (penetrationX <= penetrationY && penetrationX <= penetrationZ) { // x
 				if (tempPoint.x > 0) {
 					penetration.set(-penetrationX, 0, 0);
 				} else {
 					penetration.set(penetrationX, 0, 0);
 				}
-			} else if (penetrationY < penetrationX && penetrationY < penetrationZ) { // y
+			} else if (penetrationY <= penetrationX && penetrationY <= penetrationZ) { // y
 				if (tempPoint.y > 0) {
 					penetration.set(0, -penetrationY, 0);
 				} else {
@@ -592,25 +592,25 @@ public class WWBox extends WWSimpleShape {
 			float validInnerY = (innerPenetrationX <= 0 && innerPenetrationY >= 0) ? innerPenetrationY : Float.MAX_VALUE;
 
 			// Choose the dimension or inner dimension with the least penetration as the side that is penetrated
-			if (validInnerX < penetrationX && validInnerX < penetrationY && validInnerX < penetrationZ) {
+			if (validInnerX <= penetrationX && validInnerX <= penetrationY && validInnerX <= penetrationZ) {
 				if (tempPoint.x > 0) {
 					penetration.set(innerPenetrationX, 0, 0);
 				} else {
 					penetration.set(-innerPenetrationX, 0, 0);
 				}
-			} else if (validInnerY < penetrationX && validInnerY < penetrationY && validInnerY < penetrationZ) {
+			} else if (validInnerY <= penetrationX && validInnerY <= penetrationY && validInnerY <= penetrationZ) {
 				if (tempPoint.y > 0) {
 					penetration.set(0, innerPenetrationY, 0);
 				} else {
 					penetration.set(0, -innerPenetrationY, 0);
 				}
-			} else if (penetrationX < penetrationY && penetrationX < penetrationZ) {
+			} else if (penetrationX <= penetrationY && penetrationX <= penetrationZ) {
 				if (tempPoint.x > 0) {
 					penetration.set(-penetrationX, 0, 0);
 				} else {
 					penetration.set(penetrationX, 0, 0);
 				}
-			} else if (penetrationY < penetrationX && penetrationY < penetrationZ) {
+			} else if (penetrationY <= penetrationX && penetrationY <= penetrationZ) {
 				if (tempPoint.y > 0) {
 					penetration.set(0, -penetrationY, 0);
 				} else {

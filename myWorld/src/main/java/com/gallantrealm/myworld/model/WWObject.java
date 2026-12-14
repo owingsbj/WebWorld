@@ -1632,6 +1632,14 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return 0.0f;
 	}
 
+	/**
+	 * Returns a conservative minimum structural thickness (in world units) of this object's solid
+	 * boundary, used by continuous collision detection to bound swept sub-step lengths.
+	 */
+	public float getMinCollisionThickness() {
+		return Math.max(0.001f, Math.min(size.x, Math.min(size.y, size.z)));
+	}
+
 	protected final void invalidateEdgePoints() {
 		edgePoints = null;
 		lastTransformedEdgePoints = null;

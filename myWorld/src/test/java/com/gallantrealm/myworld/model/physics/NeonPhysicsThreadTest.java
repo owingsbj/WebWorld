@@ -151,7 +151,7 @@ public class NeonPhysicsThreadTest {
         ground.friction = 0.0f;
         world.addObject(ground);
 
-        WWCylinder wall = new WWCylinder(2.25f, 1.0f, 25.0f);
+        WWCylinder wall = new WWCylinder(2.25f, 4.0f, 25.0f);
         wall.setPosition(0, 0, 0);
         wall.setRotation(new WWQuaternion(90.0f, 0, 0));
         wall.solid = true;
@@ -4906,6 +4906,545 @@ public class NeonPhysicsThreadTest {
                     + withLimbs + ", wz=" + av.getAngularVelocity().z + ")",
                     Math.abs(av.getAngularVelocity().z) < 5.0f);
         }
+    }
+
+    @Test
+    public void testTiltedPlankPivotsOutOfFloorInsteadOfPureHeave() {
+        // 1. Tilted plank with one corner penetrating floor should rotate to pivot out, not purely heave vertically
+        WWWorld tiltedWorld = new WWWorld();
+        tiltedWorld.setGravity(0.0f);
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        tiltedWorld.addObject(floor);
+
+        // 4m plank tilted +15 deg around Y: right end drops by 2.0*sin(15)+0.1*cos(15) = 0.5176 + 0.0966 = 0.6142m
+        // Place center at z = 0.58m so right end penetrates z=0 by ~0.034m
+        WWBox plank = new WWBox(4.0f, 1.0f, 0.2f);
+        plank.setPosition(0.0f, 0.0f, 0.58f);
+        plank.setRotation(new WWQuaternion(0.0f, 15.0f, 0.0f));
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 1.0f;
+        tiltedWorld.addObject(plank);
+
+        WWVector rightEndBefore = new WWVector(2.0f, 0.0f, -0.1f);
+        plank.getRotation().rotateVector(rightEndBefore);
+        rightEndBefore.add(plank.getPosition());
+        Assert.assertTrue("Right corner should initially penetrate floor", rightEndBefore.z < -0.01f);
+
+        NeonPhysicsThread tiltedThread = new NeonPhysicsThread(tiltedWorld, 20);
+        tiltedThread.updateDynamicProperties(20);
+        tiltedThread.performIteration(20);
+
+        WWVector rightEndAfter = new WWVector(2.0f, 0.0f, -0.1f);
+        plank.getRotation().rotateVector(rightEndAfter);
+        rightEndAfter.add(plank.getPosition());
+        float comRise = plank.getPosition().z - 0.58f;
+        WWVector localXAfter = new WWVector(1.0f, 0.0f, 0.0f);
+        plank.getRotation().rotateVector(localXAfter);
+        float sin15 = (float) Math.sin(Math.toRadians(15.0));
+        // Initially localX.z = -sin(15); pivoting level makes localX.z less negative (> -sin(15))
+        Assert.assertTrue("Tilted plank should pivot angularly out of floor (localX.z=" + localXAfter.z
+                + " vs -" + sin15 + ")", localXAfter.z > -sin15 + 0.002f);
+        Assert.assertTrue("Tilted plank should resolve corner penetration (z=" + rightEndAfter.z + ")",
+                rightEndAfter.z >= -0.002f);
+        Assert.assertTrue("Angular depenetration should reduce pure COM heave (comRise=" + comRise + ")",
+                comRise < 0.030f);
+
+        // 2. Flat box overlapping floor should stay completely flat (no spurious angular rotation)
+        WWWorld flatWorld = new WWWorld();
+        flatWorld.setGravity(0.0f);
+        WWBox flatFloor = new WWBox(20.0f, 20.0f, 2.0f);
+        flatFloor.setPosition(0.0f, 0.0f, -1.0f);
+        flatFloor.solid = true;
+        flatFloor.physical = false;
+        flatWorld.addObject(flatFloor);
+
+        WWBox flatBox = new WWBox(4.0f, 1.0f, 0.2f);
+        flatBox.setPosition(0.0f, 0.0f, 0.07f);
+        flatBox.solid = true;
+        flatBox.physical = true;
+        flatBox.density = 1.0f;
+        flatWorld.addObject(flatBox);
+
+        NeonPhysicsThread flatThread = new NeonPhysicsThread(flatWorld, 20);
+        flatThread.updateDynamicProperties(20);
+        flatThread.performIteration(20);
+
+        WWVector flatLocalZ = new WWVector(0.0f, 0.0f, 1.0f);
+        flatBox.getRotation().rotateVector(flatLocalZ);
+        Assert.assertTrue("Flat box should remain level after depenetration (localZ.z=" + flatLocalZ.z + ")",
+                flatLocalZ.z > 0.9999f);
+        Assert.assertTrue("Flat box should resolve overlap cleanly (z=" + flatBox.getPosition().z + ")",
+                flatBox.getPosition().z >= 0.098f);
+    }
+
+    @Test
+    public void testNonRestingSlopeImpactSeparatesAlongNormalWithoutDownhillShift() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // 30-degree ramp sloping downward toward +X (normal = (sin30, 0, cos30) = (0.5, 0, 0.866))
+        WWBox ramp = new WWBox(20.0f, 10.0f, 2.0f);
+        ramp.setPosition(0.0f, 0.0f, -1.0f);
+        ramp.setRotation(new WWQuaternion(0.0f, 30.0f, 0.0f));
+        ramp.solid = true;
+        ramp.physical = false;
+        ramp.friction = 0.0f;
+        ramp.elasticity = 0.0f;
+        world.addObject(ramp);
+
+        // Surface passes through (0,0,0) with localZ=(0.5, 0, 0.866) so top face is at offset +1.0 along normal
+        // i.e. plane: 0.5*x + 0.8660254*z = 0
+        float nx = 0.5f;
+        float nz = (float) Math.sqrt(3.0) * 0.5f;
+        WWSphere ball = new WWSphere(1.0f, 1.0f, 1.0f);
+        // Place ball radius=0.5 overlapping ramp by 0.04m along normal (center at d = 0.46m along normal)
+        ball.setPosition(0.46f * nx, 0.0f, 0.46f * nz);
+        ball.solid = true;
+        ball.physical = true;
+        ball.density = 1.0f;
+        ball.friction = 0.0f;
+        ball.elasticity = 0.0f;
+        // Moving into slope purely along -normal so zero tangential motion should occur
+        ball.setVelocity(new WWVector(-2.0f * nx, 0.0f, -2.0f * nz));
+        world.addObject(ball);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        thread.updateDynamicProperties(20);
+        thread.performIteration(20);
+
+        WWVector tangent = new WWVector(nz, 0.0f, -nx);
+        float downhillShift = ball.getPosition().dot(tangent);
+        float normalDist = ball.getPosition().x * nx + ball.getPosition().z * nz;
+        Assert.assertEquals("Non-resting slope impact separation must not introduce artificial downhill shift",
+                0.0f, downhillShift, 0.005f);
+        Assert.assertTrue("Ball should separate to surface normal distance >= 0.5 (actual=" + normalDist + ")",
+                normalDist >= 0.498f);
+    }
+
+    @Test
+    public void testConstrainedObject2MassRatioAndStaticBacking() {
+        // 1. Dynamic object2 locked along Z: object1 must absorb 100% of Z separation, not m2/(m1+m2)
+        WWWorld zLockedWorld = new WWWorld();
+        zLockedWorld.setGravity(0.0f);
+        WWBox base = new WWBox(2.0f, 2.0f, 1.0f);
+        base.setPosition(0.0f, 0.0f, 0.0f);
+        base.solid = true;
+        base.physical = true;
+        base.density = 1.0f;
+        base.setFreedomMove(new boolean[]{true, true, false});
+        base.setFreedomRotate(new boolean[]{false, false, false});
+        zLockedWorld.addObject(base);
+
+        WWBox top = new WWBox(1.0f, 1.0f, 1.0f);
+        top.setPosition(0.0f, 0.0f, 0.90f); // 0.10m overlap with base top at z=0.5 (top bottom at 0.40)
+        top.solid = true;
+        top.physical = true;
+        top.density = 10.0f; // 10x heavier than base! Old ratio1 would only push top 1/5 of overlap!
+        top.setFreedomRotate(new boolean[]{false, false, false});
+        zLockedWorld.addObject(top);
+
+        NeonPhysicsThread zThread = new NeonPhysicsThread(zLockedWorld, 20);
+        zThread.updateDynamicProperties(20);
+        zThread.performIteration(20);
+
+        Assert.assertEquals("Z-locked object2 must stay at z=0", 0.0f, base.getPosition().z, 1e-4f);
+        Assert.assertTrue("Object1 must resolve 100% of overlap against Z-locked object2 (z="
+                + top.getPosition().z + ")", top.getPosition().z >= 0.998f);
+
+        // 2. Rotated 45-degree 1D constrained object2 contacted obliquely along world X
+        WWWorld rotWorld = new WWWorld();
+        rotWorld.setGravity(0.0f);
+        WWBox railBody = new WWBox(1.0f, 1.0f, 1.0f);
+        railBody.setPosition(0.0f, 0.0f, 0.0f);
+        railBody.setRotation(new WWQuaternion(0.0f, 0.0f, 45.0f));
+        railBody.solid = true;
+        railBody.physical = true;
+        railBody.density = 1.0f;
+        railBody.setFreedomMove(new boolean[]{true, false, false}); // only moves along local X (1,1,0)/sqrt(2)
+        railBody.setFreedomRotate(new boolean[]{false, false, false});
+        rotWorld.addObject(railBody);
+
+        // Sphere contacting along world X from +X
+        WWSphere pusher = new WWSphere(1.0f, 1.0f, 1.0f);
+        pusher.setPosition(1.10f, 0.0f, 0.0f);
+        pusher.solid = true;
+        pusher.physical = true;
+        pusher.density = 1.0f;
+        pusher.setFreedomRotate(new boolean[]{false, false, false});
+        rotWorld.addObject(pusher);
+
+        NeonPhysicsThread rotThread = new NeonPhysicsThread(rotWorld, 20);
+        rotThread.updateDynamicProperties(20);
+        rotThread.performIteration(20);
+
+        WWVector railPos = railBody.getPosition();
+        // Local X is (cos45, sin45, 0), so railPos.x == railPos.y and perpendicular projection is 0
+        Assert.assertEquals("Rotated 1D-constrained body must only translate along local X axis",
+                railPos.x, railPos.y, 1e-4f);
+        Assert.assertTrue("Bodies must fully separate without residual overlap",
+                railBody.getOverlapVector(pusher, rotWorld.getWorldTime()).isZero()
+                        && pusher.getOverlapVector(railBody, rotWorld.getWorldTime()).isZero());
+
+        // 3a. Static-wall-backed dynamic object2 (touching contact): 1 step must not push object2 into wall
+        WWWorld backedWorld = new WWWorld();
+        backedWorld.setGravity(0.0f);
+        WWBox wall = new WWBox(1.0f, 4.0f, 4.0f);
+        wall.setPosition(-0.5f, 0.0f, 0.0f); // face at x=0
+        wall.solid = true;
+        wall.physical = false;
+        backedWorld.addObject(wall);
+
+        WWBox middle = new WWBox(1.0f, 1.0f, 1.0f);
+        middle.setPosition(0.4995f, 0.0f, 0.0f); // touching wall at x=0
+        middle.solid = true;
+        middle.physical = true;
+        middle.density = 1.0f;
+        middle.setFreedomRotate(new boolean[]{false, false, false});
+        backedWorld.addObject(middle);
+
+        WWBox striker = new WWBox(1.0f, 1.0f, 1.0f);
+        striker.setPosition(1.42f, 0.0f, 0.0f); // overlapping middle by 0.08m
+        striker.solid = true;
+        striker.physical = true;
+        striker.density = 5.0f;
+        striker.setFreedomRotate(new boolean[]{false, false, false});
+        backedWorld.addObject(striker);
+
+        NeonPhysicsThread backedThread = new NeonPhysicsThread(backedWorld, 20);
+        backedThread.updateDynamicProperties(20);
+        backedThread.performIteration(20);
+
+        Assert.assertTrue("Static-wall-backed object2 must not penetrate wall (middle.x="
+                + middle.getPosition().x + ")", middle.getPosition().x >= 0.498f);
+        Assert.assertTrue("Striker must resolve separation cleanly (striker.x="
+                + striker.getPosition().x + ")", striker.getPosition().x >= middle.getPosition().x + 0.998f);
+
+        // 3b. Flush (0.000m initial overlap) wall-backed dynamic object2 recovers cleanly on next contact step
+        WWWorld flushWorld = new WWWorld();
+        flushWorld.setGravity(0.0f);
+        WWBox fWall = new WWBox(1.0f, 4.0f, 4.0f);
+        fWall.setPosition(-0.5f, 0.0f, 0.0f);
+        fWall.solid = true;
+        fWall.physical = false;
+        flushWorld.addObject(fWall);
+
+        WWBox fMiddle = new WWBox(1.0f, 1.0f, 1.0f);
+        fMiddle.setPosition(0.50f, 0.0f, 0.0f);
+        fMiddle.solid = true;
+        fMiddle.physical = true;
+        fMiddle.density = 1.0f;
+        fMiddle.setFreedomRotate(new boolean[]{false, false, false});
+        flushWorld.addObject(fMiddle);
+
+        WWBox fStriker = new WWBox(1.0f, 1.0f, 1.0f);
+        fStriker.setPosition(1.42f, 0.0f, 0.0f);
+        fStriker.solid = true;
+        fStriker.physical = true;
+        fStriker.density = 5.0f;
+        fStriker.setFreedomRotate(new boolean[]{false, false, false});
+        flushWorld.addObject(fStriker);
+
+        NeonPhysicsThread flushThread = new NeonPhysicsThread(flushWorld, 20);
+        for (int step = 0; step < 3; step++) {
+            flushThread.updateDynamicProperties(20);
+            flushThread.performIteration(20);
+        }
+
+        Assert.assertTrue("Flush wall-backed object2 must settle outside wall (fMiddle.x="
+                + fMiddle.getPosition().x + ")", fMiddle.getPosition().x >= 0.498f);
+        Assert.assertTrue("Flush striker must resolve separation cleanly (fStriker.x="
+                + fStriker.getPosition().x + ")", fStriker.getPosition().x >= fMiddle.getPosition().x + 0.998f);
+    }
+
+    @Test
+    public void testMultiBodyStackOrderIndependenceAndStability() {
+        int[][] orders = {
+                {0, 1, 2, 3}, // bottom-to-top
+                {3, 2, 1, 0}, // top-to-bottom
+                {2, 0, 3, 1}  // shuffled
+        };
+        float[][] settledZ = new float[orders.length][4];
+
+        for (int o = 0; o < orders.length; o++) {
+            WWWorld world = new WWWorld();
+            WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+            floor.setPosition(0.0f, 0.0f, -1.0f);
+            floor.solid = true;
+            floor.physical = false;
+            floor.friction = 0.8f;
+            world.addObject(floor);
+
+            WWBox[] boxes = new WWBox[4];
+            for (int k = 0; k < 4; k++) {
+                boxes[k] = new WWBox(1.0f, 1.0f, 1.0f);
+                boxes[k].setPosition(0.0f, 0.0f, 0.5f + k * 1.0f - 0.005f * (k + 1));
+                boxes[k].solid = true;
+                boxes[k].physical = true;
+                boxes[k].density = 1.0f;
+                boxes[k].friction = 0.8f;
+                boxes[k].elasticity = 0.0f;
+            }
+            for (int idx : orders[o]) {
+                world.addObject(boxes[idx]);
+            }
+
+            NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+            for (int step = 0; step < 100; step++) {
+                thread.updateDynamicProperties(20);
+                thread.performIteration(20);
+            }
+
+            for (int k = 0; k < 4; k++) {
+                settledZ[o][k] = boxes[k].getPosition().z;
+                float expectedZ = 0.5f + k * 1.0f;
+                Assert.assertEquals("4-box stack level " + k + " (order=" + o + ") should settle without compression",
+                        expectedZ, settledZ[o][k], 0.02f);
+                Assert.assertTrue("4-box stack level " + k + " (order=" + o + ") should settle quietly (vz="
+                        + boxes[k].getVelocity().z + ")", Math.abs(boxes[k].getVelocity().z) < 0.05f);
+            }
+        }
+
+        for (int k = 0; k < 4; k++) {
+            float minZ = Math.min(settledZ[0][k], Math.min(settledZ[1][k], settledZ[2][k]));
+            float maxZ = Math.max(settledZ[0][k], Math.max(settledZ[1][k], settledZ[2][k]));
+            Assert.assertTrue("Stack height at level " + k + " must be order-independent (spread="
+                    + (maxZ - minZ) + ")", (maxZ - minZ) < 0.01f);
+        }
+    }
+
+    @Test
+    public void testHeavyOnLightOnHeavyStackAndCompoundStack() {
+        // 1. Heavy-on-light-on-heavy 3-box stack (10:0.5:10 = 20:1 density ratio) + dropped 4th box
+        WWWorld world = new WWWorld();
+        WWBox floor = new WWBox(20.0f, 20.0f, 2.0f);
+        floor.setPosition(0.0f, 0.0f, -1.0f);
+        floor.solid = true;
+        floor.physical = false;
+        floor.friction = 0.8f;
+        world.addObject(floor);
+
+        WWBox bottom = new WWBox(1.5f, 1.5f, 1.0f);
+        bottom.setPosition(0.0f, 0.0f, 0.5f);
+        bottom.solid = true;
+        bottom.physical = true;
+        bottom.density = 10.0f;
+        bottom.friction = 0.8f;
+
+        WWBox middle = new WWBox(1.2f, 1.2f, 1.0f);
+        middle.setPosition(0.0f, 0.0f, 1.5f);
+        middle.solid = true;
+        middle.physical = true;
+        middle.density = 0.5f;
+        middle.friction = 0.8f;
+
+        WWBox top = new WWBox(1.0f, 1.0f, 1.0f);
+        top.setPosition(0.0f, 0.0f, 2.5f);
+        top.solid = true;
+        top.physical = true;
+        top.density = 10.0f;
+        top.friction = 0.8f;
+
+        // Add top-to-bottom intentionally to stress order-independence with extreme mass ratio
+        world.addObject(top);
+        world.addObject(middle);
+        world.addObject(bottom);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 20);
+        for (int step = 0; step < 80; step++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+
+        Assert.assertEquals("Bottom heavy box stays on floor", 0.5f, bottom.getPosition().z, 0.02f);
+        Assert.assertEquals("Light middle box is not crushed by heavy top box", 1.5f, middle.getPosition().z, 0.025f);
+        Assert.assertEquals("Top heavy box stays supported", 2.5f, top.getPosition().z, 0.03f);
+
+        // Drop a 4th box from 0.4m above the stack
+        WWBox dropped = new WWBox(0.8f, 0.8f, 1.0f);
+        dropped.setPosition(0.0f, 0.0f, 3.9f);
+        dropped.solid = true;
+        dropped.physical = true;
+        dropped.density = 2.0f;
+        dropped.friction = 0.8f;
+        dropped.elasticity = 0.0f;
+        world.addObject(dropped);
+
+        for (int step = 0; step < 80; step++) {
+            thread.updateDynamicProperties(20);
+            thread.performIteration(20);
+        }
+        Assert.assertEquals("Dropped box should settle atop stack", 3.5f, dropped.getPosition().z, 0.03f);
+        Assert.assertEquals("Light middle box remains uncrushed after top impact", 1.5f, middle.getPosition().z, 0.03f);
+
+        // 2. Compound GluedAssembly stacked atop a dynamic box on floor
+        WWWorld compWorld = new WWWorld();
+        WWBox cFloor = new WWBox(20.0f, 20.0f, 2.0f);
+        cFloor.setPosition(0.0f, 0.0f, -1.0f);
+        cFloor.solid = true;
+        cFloor.physical = false;
+        cFloor.friction = 0.8f;
+        compWorld.addObject(cFloor);
+
+        WWBox baseBox = new WWBox(2.0f, 2.0f, 1.0f);
+        baseBox.setPosition(0.0f, 0.0f, 0.5f);
+        baseBox.solid = true;
+        baseBox.physical = true;
+        baseBox.density = 2.0f;
+        baseBox.friction = 0.8f;
+        compWorld.addObject(baseBox);
+
+        WWBox asmRoot = new WWBox(1.2f, 1.2f, 0.6f);
+        asmRoot.setPosition(0.0f, 0.0f, 1.3f);
+        asmRoot.solid = true;
+        asmRoot.physical = true;
+        asmRoot.density = 1.0f;
+        asmRoot.friction = 0.8f;
+        WWBox asmChild = new WWBox(0.8f, 0.8f, 0.6f);
+        asmChild.setPosition(0.0f, 0.0f, 0.6f);
+        asmChild.solid = true;
+        asmChild.physical = true;
+        asmChild.density = 1.0f;
+        asmRoot.addChild(asmChild);
+        compWorld.addObject(asmRoot);
+        compWorld.addObject(asmChild);
+
+        NeonPhysicsThread compThread = new NeonPhysicsThread(compWorld, 20);
+        for (int step = 0; step < 60; step++) {
+            compThread.updateDynamicProperties(20);
+            compThread.performIteration(20);
+        }
+        Assert.assertEquals("Base box under compound stack stays at z=0.5", 0.5f, baseBox.getPosition().z, 0.02f);
+        Assert.assertEquals("Compound assembly root settles atop base box at z=1.3", 1.3f, asmRoot.getPosition().z, 0.02f);
+    }
+
+    @Test
+    public void testSweptCcdPreventsFastAndThinTunneling() {
+        // 1. Fast sphere vs thin 0.05m static wall (inelastic stop + elastic rebound)
+        for (float e : new float[]{0.0f, 0.8f}) {
+            WWWorld world = new WWWorld();
+            world.setGravity(0.0f);
+            WWBox thinWall = new WWBox(0.05f, 4.0f, 4.0f);
+            thinWall.setPosition(2.0f, 0.0f, 0.0f); // spans x=[1.975, 2.025]
+            thinWall.solid = true;
+            thinWall.physical = false;
+            thinWall.elasticity = e;
+            world.addObject(thinWall);
+
+            WWSphere ball = new WWSphere(0.4f, 0.4f, 0.4f);
+            ball.setPosition(0.5f, 0.0f, 0.0f);
+            ball.solid = true;
+            ball.physical = true;
+            ball.density = 1.0f;
+            ball.elasticity = e;
+            ball.setVelocity(new WWVector(40.0f, 0.0f, 0.0f)); // 2.0m per 50ms step (40x wall thickness!)
+            world.addObject(ball);
+
+            NeonPhysicsThread thread = new NeonPhysicsThread(world, 50);
+            for (int step = 0; step < 5; step++) {
+                thread.updateDynamicProperties(50);
+                thread.performIteration(50);
+            }
+            Assert.assertTrue("Fast sphere must not tunnel through 0.05m wall (e=" + e + ", x="
+                    + ball.getPosition().x + ")", ball.getPosition().x < 1.975f);
+            if (e > 0.5f) {
+                Assert.assertTrue("Elastic fast sphere should rebound backward (vx="
+                        + ball.getVelocity().x + ")", ball.getVelocity().x < -15.0f);
+            }
+        }
+
+        // 2. Thin fast projectile vs thin static wall
+        WWWorld projWorld = new WWWorld();
+        projWorld.setGravity(0.0f);
+        WWBox pWall = new WWBox(0.05f, 4.0f, 4.0f);
+        pWall.setPosition(2.0f, 0.0f, 0.0f);
+        pWall.solid = true;
+        pWall.physical = false;
+        pWall.elasticity = 0.5f;
+        projWorld.addObject(pWall);
+
+        WWBox blade = new WWBox(0.04f, 1.0f, 1.0f);
+        blade.setPosition(0.5f, 0.0f, 0.0f);
+        blade.solid = true;
+        blade.physical = true;
+        blade.density = 1.0f;
+        blade.elasticity = 0.5f;
+        blade.setFreedomRotate(new boolean[]{false, false, false});
+        blade.setVelocity(new WWVector(30.0f, 0.0f, 0.0f));
+        projWorld.addObject(blade);
+
+        NeonPhysicsThread projThread = new NeonPhysicsThread(projWorld, 50);
+        for (int step = 0; step < 5; step++) {
+            projThread.updateDynamicProperties(50);
+            projThread.performIteration(50);
+        }
+        Assert.assertTrue("Thin fast projectile must not tunnel through thin wall (x="
+                + blade.getPosition().x + ")", blade.getPosition().x < 1.975f);
+
+        // 3. Fast dynamic-vs-dynamic CCD (moving box vs stationary sphere)
+        WWWorld dynWorld = new WWWorld();
+        dynWorld.setGravity(0.0f);
+        WWSphere target = new WWSphere(0.5f, 0.5f, 0.5f);
+        target.setPosition(2.0f, 0.0f, 0.0f);
+        target.solid = true;
+        target.physical = true;
+        target.density = 1.0f;
+        target.elasticity = 0.8f;
+        dynWorld.addObject(target);
+
+        WWBox bullet = new WWBox(0.2f, 0.5f, 0.5f);
+        bullet.setPosition(0.5f, 0.0f, 0.0f);
+        bullet.solid = true;
+        bullet.physical = true;
+        bullet.density = 1.0f;
+        bullet.elasticity = 0.8f;
+        bullet.setFreedomRotate(new boolean[]{false, false, false});
+        bullet.setVelocity(new WWVector(40.0f, 0.0f, 0.0f));
+        dynWorld.addObject(bullet);
+
+        NeonPhysicsThread dynThread = new NeonPhysicsThread(dynWorld, 50);
+        for (int step = 0; step < 3; step++) {
+            dynThread.updateDynamicProperties(50);
+            dynThread.performIteration(50);
+        }
+        Assert.assertTrue("Dynamic-vs-dynamic CCD must catch fast impact and propel target (vx="
+                + target.getVelocity().x + ")", target.getVelocity().x > 10.0f);
+        Assert.assertTrue("Bullet must stay behind target rather than passing straight through (bullet.x="
+                + bullet.getPosition().x + ", target.x=" + target.getPosition().x + ")",
+                bullet.getPosition().x < target.getPosition().x);
+
+        // 4. Fast small sphere vs hollow thin-walled cylinder (hollow=0.94 -> 0.06m shell)
+        WWWorld hollowWorld = new WWWorld();
+        hollowWorld.setGravity(0.0f);
+        WWCylinder pipe = new WWCylinder(2.0f, 2.0f, 4.0f);
+        pipe.setHollow(0.94f);
+        pipe.setPosition(2.5f, 0.0f, 0.0f); // outer X surface at x=1.5, inner at x=1.56
+        pipe.solid = true;
+        pipe.physical = false;
+        pipe.elasticity = 0.5f;
+        hollowWorld.addObject(pipe);
+
+        WWSphere pellet = new WWSphere(0.3f, 0.3f, 0.3f);
+        pellet.setPosition(0.0f, 0.0f, 0.0f);
+        pellet.solid = true;
+        pellet.physical = true;
+        pellet.density = 1.0f;
+        pellet.elasticity = 0.5f;
+        pellet.setVelocity(new WWVector(35.0f, 0.0f, 0.0f));
+        hollowWorld.addObject(pellet);
+
+        NeonPhysicsThread hollowThread = new NeonPhysicsThread(hollowWorld, 50);
+        for (int step = 0; step < 5; step++) {
+            hollowThread.updateDynamicProperties(50);
+            hollowThread.performIteration(50);
+        }
+        Assert.assertTrue("Fast pellet must bounce off thin hollow cylinder shell without tunneling inside (x="
+                + pellet.getPosition().x + ")", pellet.getPosition().x < 1.5f);
+        Assert.assertTrue("Fast pellet should rebound negatively (vx=" + pellet.getVelocity().x + ")",
+                pellet.getVelocity().x < -5.0f);
     }
 }
 

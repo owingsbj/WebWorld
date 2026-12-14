@@ -101,6 +101,15 @@ public class WWTorus extends WWSimpleShape {
 	}
 
 	@Override
+	public float getMinCollisionThickness() {
+		float tube = Math.min(0.375f * Math.min(size.x, size.y), size.z);
+		if (hollow > 0.0f && hollow < 1.0f) {
+			tube *= 0.5f * (1.0f - hollow);
+		}
+		return Math.max(0.001f, tube);
+	}
+
+	@Override
 	public boolean getSupportPoint(WWVector localDir, WWVector out) {
 		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f
 				|| localDir.isZero() || hollow >= 1.0f || cutoutEnd <= cutoutStart) {
