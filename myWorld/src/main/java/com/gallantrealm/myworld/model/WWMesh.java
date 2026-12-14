@@ -452,6 +452,65 @@ public class WWMesh extends WWObject {
 
 	private void invalidateMeshMassProps() {
 		normMassPropsValid = false;
+		invalidateEdgePoints();
+	}
+
+	/**
+	 * Returns the local-space Z height of the mesh top surface at local coordinates {@code (localX, localY)}.
+	 */
+	private float getLocalMeshHeight(float localX, float localY) {
+		if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f || cellsX <= 0 || cellsY <= 0) {
+			return 0.0f;
+		}
+		float px = Math.max(0.0f, Math.min(1.0f, (localX + size.x * 0.5f) / size.x));
+		float py = Math.max(0.0f, Math.min(1.0f, (localY + size.y * 0.5f) / size.y));
+		int cellX = Math.min(cellsX - 1, Math.max(0, (int) (px * cellsX)));
+		int cellY = Math.min(cellsY - 1, Math.max(0, (int) (py * cellsY)));
+		float offsetX = Math.max(0.0f, Math.min(1.0f, px * cellsX - cellX));
+		float offsetY = Math.max(0.0f, Math.min(1.0f, py * cellsY - cellY));
+
+		float p1 = getMeshPoint(cellX, cellY);
+		float p2 = getMeshPoint(cellX + 1, cellY);
+		float p3 = getMeshPoint(cellX, cellY + 1);
+		float p4 = getMeshPoint(cellX + 1, cellY + 1);
+
+		float value;
+		if (offsetX + offsetY < 1.0f) {
+			float zx = p1 * (1.0f - offsetX) + p2 * offsetX;
+			value = zx * (1.0f - offsetY) + p3 * offsetY;
+		} else {
+			float zx = p3 * (1.0f - offsetX) + p4 * offsetX;
+			value = p2 * (1.0f - offsetY) + zx * offsetY;
+		}
+		return (value - 0.5f) * size.z;
+	}
+
+	@Override
+	protected WWVector[] createBaseEdgePoints() {
+		WWVector[] pts = super.createBaseEdgePoints();
+		if (size.x > 0.0f && size.y > 0.0f && size.z > 0.0f && cellsX > 0 && cellsY > 0) {
+			for (WWVector pt : pts) {
+				float maxZ = getLocalMeshHeight(pt.x, pt.y);
+				if (pt.z > maxZ) {
+					pt.z = maxZ;
+				}
+			}
+		}
+		return pts;
+	}
+
+	@Override
+	public boolean getSupportPoint(WWVector localDir, WWVector out) {
+		if (!super.getSupportPoint(localDir, out)) {
+			return false;
+		}
+		if (cellsX > 0 && cellsY > 0) {
+			float maxZ = getLocalMeshHeight(out.x, out.y);
+			if (out.z > maxZ) {
+				out.z = maxZ;
+			}
+		}
+		return true;
 	}
 
 	private void ensureMeshMassProps() {
