@@ -1343,7 +1343,10 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		WWVector dynDir = new WWVector();
 		WWVector dynPoint = new WWVector();
 		overlapVector.zero();
-		int totalIterations = edgePointsLength + 2 + (transformedExtraPoints != null ? extraPointsLength : 0);
+		boolean hasHollowInnerProbe = (object instanceof WWSimpleShape && ((WWSimpleShape) object).hollow > 0.0f
+				&& object.size.x > 0.0f && object.size.y > 0.0f && object.size.z > 0.0f);
+		int dynCount = hasHollowInnerProbe ? 3 : 2;
+		int totalIterations = edgePointsLength + dynCount + (transformedExtraPoints != null ? extraPointsLength : 0);
 		for (int i = 0; i < totalIterations; i++) {
 			WWVector edgePoint;
 			if (i < edgePointsLength) {
@@ -1398,8 +1401,51 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 				}
 				transform(dynPoint, position, rotation, rotationPoint);
 				edgePoint = dynPoint;
+			} else if (hasHollowInnerProbe && i == edgePointsLength + 2) {
+				// Dynamic point on this object's surface pointing radially outward toward a hollow container's
+				// nearest inner wall (ensures smooth contact at any angle when inside a hollow cylinder/sphere/box).
+				dynDir.set(position).subtract(objectPosition);
+				WWObject.antiRotate(dynDir, objectRotation);
+				float hx = 0.5f * object.size.x;
+				float hy = 0.5f * object.size.y;
+				float hz = 0.5f * object.size.z;
+				if (Math.abs(dynDir.x) > hx || Math.abs(dynDir.y) > hy || Math.abs(dynDir.z) > hz) {
+					continue;
+				}
+				if (object instanceof WWCylinder) {
+					dynDir.x = dynDir.x / (object.size.x * object.size.x);
+					dynDir.y = dynDir.y / (object.size.y * object.size.y);
+					dynDir.z = 0.0f;
+				} else if (object instanceof WWSphere) {
+					dynDir.x = dynDir.x / (object.size.x * object.size.x);
+					dynDir.y = dynDir.y / (object.size.y * object.size.y);
+					dynDir.z = dynDir.z / (object.size.z * object.size.z);
+				} else if (object instanceof WWBox) {
+					float ax = Math.abs(dynDir.x) / object.size.x;
+					float ay = Math.abs(dynDir.y) / object.size.y;
+					float az = Math.abs(dynDir.z) / object.size.z;
+					if (ax >= ay && ax >= az) {
+						dynDir.set(dynDir.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+					} else if (ay >= az) {
+						dynDir.set(0.0f, dynDir.y >= 0.0f ? 1.0f : -1.0f, 0.0f);
+					} else {
+						dynDir.set(0.0f, 0.0f, dynDir.z >= 0.0f ? 1.0f : -1.0f);
+					}
+				} else {
+					continue;
+				}
+				if (dynDir.length() < 1e-6f) {
+					continue;
+				}
+				WWObject.rotate(dynDir, objectRotation);
+				WWObject.antiRotate(dynDir, rotation);
+				if (!getSupportPoint(dynDir, dynPoint)) {
+					continue;
+				}
+				transform(dynPoint, position, rotation, rotationPoint);
+				edgePoint = dynPoint;
 			} else {
-				edgePoint = transformedExtraPoints[i - (edgePointsLength + 2)];
+				edgePoint = transformedExtraPoints[i - (edgePointsLength + dynCount)];
 			}
 
 			// first test point with extents to avoid a costlier penetration calculation
