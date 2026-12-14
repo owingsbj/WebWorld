@@ -102,8 +102,6 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final WWVector relativeSurfaceVelocity = new WWVector();
 	private final WWVector normalForceComponent = new WWVector();
 	private final WWVector tangentialForce = new WWVector();
-	private final WWVector frictionVForce = new WWVector();
-	private final WWVector frictionAForce = new WWVector();
 
 	// Scratch vectors for contact support geometry and impulse resolution
 	private final WWVector probePoint = new WWVector();
@@ -209,6 +207,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final WWVector obj2FreeAccel = new WWVector();
 	private final WWVector obj2ThrustTmp = new WWVector();
 	private final WWVector obj2ThrustVelTmp = new WWVector();
+	private final WWVector localCob = new WWVector();
+	private final WWVector cobWorld = new WWVector();
+	private final WWVector rBuoy = new WWVector();
+	private final WWVector dragForceAccum = new WWVector();
+	private final WWVector dragTorqueAccum = new WWVector();
+	private final WWVector flowLocalDir = new WWVector();
+	private final WWVector curWRad = new WWVector();
+	private final WWVector fluidAxis1 = new WWVector();
+	private final WWVector fluidAxis2 = new WWVector();
+	private final float[] fluidBoundsTemp = new float[2];
 	// Per-body transmitted load (momentum units: mass * deltaV) blocked by static supports.
 	// Double-buffered with bodyProcessedThisFrame so both object iteration orders propagate
 	// normal/tangential loads to supporting contacts without double-counting.
@@ -548,6 +556,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 				if (object.getDensity() > 0.0) {
 					totalForce.z -= world.getGravity();
 				}
+				dragForceAccum.zero();
+				dragTorqueAccum.zero();
 
 				// - Next, apply interactions of other objects that overlap the physical object.
 				// Resolve dynamic solid contacts (pass 0) before static solid/fluid contacts (pass 1)
@@ -879,40 +889,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 								}
 								// 2. Object1 Solid vs Object2 Liquid/Gas
 								else if (object.solid && !object2.solid) {
-									// buoyancy on object1 (Archimedes' principle: buoyant force equals weight of displaced fluid)
-									// fluid density increases exponentially with depth (barometric pressure law under gravity)
-									if (object2.getDensity() > 0.0 && object.getDensity() > 0.0 && object.size.z > 0.0f) {
-										float objTop = position.z + object.size.z / 2.0f;
-										float objBottom = position.z - object.size.z / 2.0f;
-										float liquidTop = position2.z + object2.size.z / 2.0f;
-										float liquidBottom = position2.z - object2.size.z / 2.0f;
-
-										float subTop = Math.min(objTop, liquidTop);
-										float subBottom = Math.max(objBottom, liquidBottom);
-										float submergedHeight = Math.max(0.0f, subTop - subBottom);
-
-										if (submergedHeight > 0.0f) {
-											float subMid = (subTop + subBottom) / 2.0f;
-											float depth = Math.max(0.0f, liquidTop - subMid);
-											float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depth);
-											float effectiveLiquidDensity = (float) (object2.getDensity() * Math.exp(exponent));
-
-											float submergedFraction = Math.min(1.0f, submergedHeight / object.size.z);
-											float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity / object.getDensity()) * submergedFraction;
-											totalForce.z += buoyancyAccel;
-										}
-									}
-
-									// solid-in-liquid/gas friction
-									float friction = FastMath.min(object.friction, object2.friction);
-									if (friction > 0) {
-										getWorldVelocityAt(object2, position, worldTime, obj2WorldVel);
-										frictionVForce.set(obj2WorldVel).subtract(velocity).scale(10 * friction);
-										totalForce.add(frictionVForce);
-
-										frictionAForce.zero().subtract(angularVelocity).scale(10 * friction);
-										totalTorque.add(frictionAForce);
-									}
+									applyFluidBuoyancyAndDrag(
+											object, object, null,
+											position, rotation,
+											object2, position2, rotation2,
+											object.getMass(), worldTime, deltaTime
+									);
 								}
 								// 3. Object1 Liquid/Gas vs Object2 Solid
 								else if (!object.solid && object2.solid) {
@@ -1631,6 +1613,187 @@ public class NeonPhysicsThread extends PhysicsThread {
 			}
 			if (anyDensity) {
 				outAccel.z -= world.getGravity();
+			}
+		}
+	}
+
+	private void getWorldZBounds(WWObject obj, WWVector pos, WWQuaternion rot, float[] outMinMax) {
+		suppLocalDir.set(0.0f, 0.0f, 1.0f);
+		rot.antirotateVector(suppLocalDir);
+		if (obj.getSupportPoint(suppLocalDir, suppLocalPt)) {
+			rot.rotateVector(suppLocalPt);
+			outMinMax[1] = pos.z + suppLocalPt.z;
+		} else {
+			outMinMax[1] = pos.z + 0.5f * obj.size.z;
+		}
+		suppLocalDir.set(0.0f, 0.0f, -1.0f);
+		rot.antirotateVector(suppLocalDir);
+		if (obj.getSupportPoint(suppLocalDir, suppLocalPt)) {
+			rot.rotateVector(suppLocalPt);
+			outMinMax[0] = pos.z + suppLocalPt.z;
+		} else {
+			outMinMax[0] = pos.z - 0.5f * obj.size.z;
+		}
+	}
+
+	/**
+	 * Applies orientation-aware Archimedes buoyancy at the true center of buoyancy (producing
+	 * buoyant righting torque) and mass-, size-, and area-dependent linear+quadratic fluid drag
+	 * integrated analytically so high friction or large time steps never overshoot or oscillate.
+	 */
+	private void applyFluidBuoyancyAndDrag(WWObject shape, WWObject bodyRoot, GluedAssembly asm,
+	                                       WWVector shapePos, WWQuaternion shapeRot,
+	                                       WWObject fluid, WWVector fluidPos, WWQuaternion fluidRot,
+	                                       float bodyMass, long worldTime, float deltaTime) {
+		float shapeVol = shape.getVolume();
+		if (shapeVol <= 1e-7f) {
+			return;
+		}
+		getWorldZBounds(fluid, fluidPos, fluidRot, fluidBoundsTemp);
+		float liquidBottom = fluidBoundsTemp[0];
+		float liquidTop = fluidBoundsTemp[1];
+		if (liquidTop <= liquidBottom) {
+			return;
+		}
+
+		// Express world +Z in shape's local frame and compute submerged volume and centroid
+		suppLocalDir.set(0.0f, 0.0f, 1.0f);
+		shapeRot.antirotateVector(suppLocalDir);
+		float hMin = liquidBottom - shapePos.z;
+		float hMax = liquidTop - shapePos.z;
+		float submergedVolume = shape.getSubmergedProperties(suppLocalDir, hMin, hMax, localCob);
+		if (submergedVolume <= 1e-7f) {
+			return;
+		}
+		float submergedFraction = Math.min(1.0f, submergedVolume / shapeVol);
+
+		cobWorld.set(localCob);
+		shapeRot.rotateVector(cobWorld);
+		cobWorld.add(shapePos);
+
+		float depth = Math.max(0.0f, liquidTop - cobWorld.z);
+		float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depth);
+		float effectiveLiquidDensity = (float) (fluid.getDensity() * Math.exp(exponent));
+		if (effectiveLiquidDensity <= 0.0f) {
+			return;
+		}
+
+		// 1. Archimedes buoyancy force and righting torque about body COM
+		rBuoy.set(cobWorld).subtract(com1);
+		if (bodyMass > 1e-6f) {
+			float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity * submergedVolume) / bodyMass;
+			totalForce.z += buoyancyAccel;
+			if (!rBuoy.isZero()) {
+				tempCross.set(rBuoy.y * buoyancyAccel, -rBuoy.x * buoyancyAccel, 0.0f);
+				if (!tempCross.isZero()) {
+					applyBodyInverseInertia(tempCross, bodyRoot, asm, rotation, tempAngDelta);
+					totalTorque.x += tempAngDelta.x * FastMath.TODEGREES;
+					totalTorque.y += tempAngDelta.y * FastMath.TODEGREES;
+					totalTorque.z += tempAngDelta.z * FastMath.TODEGREES;
+				}
+			}
+		}
+
+		// 2. Mass-, size-, and area-dependent linear + quadratic fluid drag (analytical Bernoulli integration)
+		float friction = FastMath.min(shape.friction, fluid.friction);
+		if (friction <= 0.0f) {
+			return;
+		}
+		float effectiveMass = (bodyMass > 1e-6f) ? bodyMass : shapeVol;
+		float sqrtRhoFluid = (float) Math.sqrt(effectiveLiquidDensity);
+
+		float invDeg = 1.0f / FastMath.TODEGREES;
+		curWRad.set(
+				(angularVelocity.x + dragTorqueAccum.x * deltaTime) * invDeg,
+				(angularVelocity.y + dragTorqueAccum.y * deltaTime) * invDeg,
+				(angularVelocity.z + dragTorqueAccum.z * deltaTime) * invDeg
+		);
+
+		// Linear fluid drag evaluated at center of buoyancy
+		tempCross.set(curWRad).cross(rBuoy);
+		getWorldVelocityAt(fluid, cobWorld, worldTime, obj2WorldVel);
+		relativeVelocity.set(
+				obj2WorldVel.x - (velocity.x + dragForceAccum.x * deltaTime + tempCross.x),
+				obj2WorldVel.y - (velocity.y + dragForceAccum.y * deltaTime + tempCross.y),
+				obj2WorldVel.z - (velocity.z + dragForceAccum.z * deltaTime + tempCross.z)
+		);
+		float relSpeed = relativeVelocity.length();
+		if (relSpeed > 1e-6f) {
+			slipDir.set(relativeVelocity).scale(1.0f / relSpeed);
+			flowLocalDir.set(slipDir);
+			shapeRot.antirotateVector(flowLocalDir);
+			float projArea = shape.getProjectedArea(flowLocalDir);
+			float submergedArea = submergedFraction * projArea;
+			if (submergedArea > 1e-7f) {
+				float kLin = (6.0f * friction * sqrtRhoFluid * (float) Math.sqrt(submergedArea)) / effectiveMass;
+				float kQuad = (effectiveLiquidDensity * friction * submergedArea) / effectiveMass;
+				float effScale = 1.0f;
+				if (!rBuoy.isZero()) {
+					tempCross.set(rBuoy).cross(slipDir);
+					applyBodyInverseInertia(tempCross, bodyRoot, asm, rotation, tempInvInertia);
+					float kRot = Math.max(0.0f, tempCross.dot(tempInvInertia));
+					effScale += kRot;
+				}
+				double x = (double) (kLin * effScale) * deltaTime;
+				double expNegX = Math.exp(-x);
+				double phi = (x > 1e-4) ? (-Math.expm1(-x) / x) : (1.0 - 0.5 * x + x * x / 6.0);
+				double decay = expNegX / (1.0 + (double) (kQuad * effScale) * relSpeed * deltaTime * phi);
+				float accelMag = (float) (((1.0 - decay) * relSpeed) / (effScale * deltaTime));
+				float ax = slipDir.x * accelMag;
+				float ay = slipDir.y * accelMag;
+				float az = slipDir.z * accelMag;
+				totalForce.add(ax, ay, az);
+				dragForceAccum.add(ax, ay, az);
+
+				if (!rBuoy.isZero()) {
+					tempCross.set(rBuoy).cross(ax, ay, az);
+					if (!tempCross.isZero()) {
+						applyBodyInverseInertia(tempCross, bodyRoot, asm, rotation, tempAngDelta);
+						float tx = tempAngDelta.x * FastMath.TODEGREES;
+						float ty = tempAngDelta.y * FastMath.TODEGREES;
+						float tz = tempAngDelta.z * FastMath.TODEGREES;
+						totalTorque.add(tx, ty, tz);
+						dragTorqueAccum.add(tx, ty, tz);
+					}
+				}
+			}
+		}
+
+		// 3. Rotational fluid drag (damping spin in place, scaled by body inertia, size, and fluid density)
+		curWRad.set(
+				(angularVelocity.x + dragTorqueAccum.x * deltaTime) * invDeg,
+				(angularVelocity.y + dragTorqueAccum.y * deltaTime) * invDeg,
+				(angularVelocity.z + dragTorqueAccum.z * deltaTime) * invDeg
+		);
+		float wMagRad = curWRad.length();
+		if (wMagRad > 1e-6f) {
+			slipDir.set(curWRad).scale(1.0f / wMagRad);
+			applyBodyInverseInertia(slipDir, bodyRoot, asm, rotation, tempInvInertia);
+			float invInertiaProj = slipDir.dot(tempInvInertia);
+			if (invInertiaProj > 1e-6f) {
+				float rGyr = (float) (1.0 / Math.sqrt(invInertiaProj));
+				buildTangentBasis(slipDir, slipDir, fluidAxis1, fluidAxis2);
+				flowLocalDir.set(fluidAxis1);
+				shapeRot.antirotateVector(flowLocalDir);
+				float a1 = shape.getProjectedArea(flowLocalDir);
+				flowLocalDir.set(fluidAxis2);
+				shapeRot.antirotateVector(flowLocalDir);
+				float a2 = shape.getProjectedArea(flowLocalDir);
+				float sweepArea = 0.5f * (a1 + a2) * submergedFraction;
+				if (sweepArea > 1e-7f) {
+					float kAngLin = (6.0f * friction * sqrtRhoFluid * (float) Math.sqrt(sweepArea)) / effectiveMass;
+					float kAngQuad = (effectiveLiquidDensity * friction * sweepArea * rGyr * 2.5f) / effectiveMass;
+					double ax = (double) kAngLin * deltaTime;
+					double aExpNegX = Math.exp(-ax);
+					double aPhi = (ax > 1e-4) ? (-Math.expm1(-ax) / ax) : (1.0 - 0.5 * ax + ax * ax / 6.0);
+					double angDecay = aExpNegX / (1.0 + (double) kAngQuad * wMagRad * deltaTime * aPhi);
+					float decelScale = -(float) ((1.0 - angDecay) / deltaTime);
+					float tx = curWRad.x * FastMath.TODEGREES * decelScale;
+					float ty = curWRad.y * FastMath.TODEGREES * decelScale;
+					float tz = curWRad.z * FastMath.TODEGREES * decelScale;
+					totalTorque.add(tx, ty, tz);
+					dragTorqueAccum.add(tx, ty, tz);
+				}
 			}
 		}
 	}
@@ -4882,6 +5045,8 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 
 		// 3. Detect interactions for all solid non-phantom members against all external objects
+		dragForceAccum.zero();
+		dragTorqueAccum.zero();
 		recycleMemberContacts();
 
 		for (int j = 0; j <= lastObjectIndex; j++) {
@@ -5168,55 +5333,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 						mc.grouped = false;
 						memberContacts.add(mc);
 					} else if (member.solid && member.physical) {
-						// Archimedes buoyancy for this submerged member of the compound body
-						if (object2.getDensity() > 0.0 && member.size.z > 0.0f && asm.hasAnyMass) {
-							float objTop = memberPos.z + member.size.z / 2.0f;
-							float objBottom = memberPos.z - member.size.z / 2.0f;
-							float liquidTop = position2.z + object2.size.z / 2.0f;
-							float liquidBottom = position2.z - object2.size.z / 2.0f;
-
-							float subTop = Math.min(objTop, liquidTop);
-							float subBottom = Math.max(objBottom, liquidBottom);
-							float submergedHeight = Math.max(0.0f, subTop - subBottom);
-
-							if (submergedHeight > 0.0f) {
-								float subMid = (subTop + subBottom) / 2.0f;
-								float depth = Math.max(0.0f, liquidTop - subMid);
-								float exponent = (float) Math.min(20.0, 0.0000325f * world.getGravity() * depth);
-								float effectiveLiquidDensity = (float) (object2.getDensity() * Math.exp(exponent));
-
-								float submergedFraction = Math.min(1.0f, submergedHeight / member.size.z);
-								float buoyancyAccel = world.getGravity() * (effectiveLiquidDensity * member.getVolume() * submergedFraction) / asm.totalMass;
-								totalForce.z += buoyancyAccel;
-
-								// Off-center buoyant righting torque about compound COM
-								compTempVecA.set(memberCom).subtract(com1);
-								compTempVecB.set(0.0f, 0.0f, buoyancyAccel);
-								tempCross.set(compTempVecA).cross(compTempVecB);
-								if (!tempCross.isZero()) {
-									applyAssemblyInverseInertia(tempCross, asm, rotation, tempAngDelta);
-									totalTorque.x += tempAngDelta.x * FastMath.TODEGREES;
-									totalTorque.y += tempAngDelta.y * FastMath.TODEGREES;
-									totalTorque.z += tempAngDelta.z * FastMath.TODEGREES;
-								}
-							}
-						}
-
-						// Solid-in-liquid/gas drag weighted by member share
-						float friction = FastMath.min(member.friction, object2.friction);
-						if (friction > 0) {
-							float mMass = member.getMass();
-							float weight = (asm.hasAnyMass && mMass > 0.0001f) ? (mMass / asm.totalMass) : (1.0f / memberCount);
-							compTempVecA.set(memberCom).subtract(com1);
-							tempCross.set(w1Rad).cross(compTempVecA);
-							memberWorldVel.set(velocity).add(tempCross);
-							getWorldVelocityAt(object2, memberCom, worldTime, obj2WorldVel);
-							frictionVForce.set(obj2WorldVel).subtract(memberWorldVel).scale(10.0f * friction * weight);
-							totalForce.add(frictionVForce);
-
-							frictionAForce.zero().subtract(angularVelocity).scale(10.0f * friction * weight);
-							totalTorque.add(frictionAForce);
-						}
+						applyFluidBuoyancyAndDrag(
+								member, asm.root, asm,
+								memberPos, memberRot,
+								object2, position2, rotation2,
+								asm.hasAnyMass ? asm.totalMass : 0.0f,
+								worldTime, deltaTime
+						);
 					}
 				}
 			}

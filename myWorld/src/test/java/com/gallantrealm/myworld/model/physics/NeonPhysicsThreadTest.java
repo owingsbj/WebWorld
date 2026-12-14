@@ -339,6 +339,59 @@ public class NeonPhysicsThreadTest {
     }
 
     @Test
+    public void testBuoyancySubmergedDepthEquilibrium() {
+        WWWorld world = new WWWorld();
+
+        // Deep fluid column: z in [1000, 2000], top at Z = 2000.0, surface density = 1.0
+        WWBox deepFluid = new WWBox(100.0f, 100.0f, 1000.0f);
+        deepFluid.setPosition(0.0f, 0.0f, 1500.0f);
+        deepFluid.solid = false;
+        deepFluid.physical = false;
+        deepFluid.density = 1.0f;
+        deepFluid.friction = 0.02f;
+        world.addObject(deepFluid);
+
+        // Object denser than top of fluid (1.05 > 1.0): neutral buoyancy depth where
+        // 1.0 * exp(0.0000325 * g * depth) == 1.05 -> depth = ln(1.05) / (0.0000325 * g) ~ 153.2m
+        float targetDensity = 1.05f;
+        float expectedDepth = (float) (Math.log(targetDensity / deepFluid.getDensity()) / (0.0000325f * world.getGravity()));
+        float expectedZ = 2000.0f - expectedDepth;
+
+        // One object starts shallower than equilibrium (50m deep) and must sink to expectedZ
+        WWBox sinker = new WWBox(1.0f, 1.0f, 1.0f);
+        sinker.setPosition(-10.0f, 0.0f, 1950.0f);
+        sinker.solid = true;
+        sinker.physical = true;
+        sinker.density = targetDensity;
+        sinker.friction = 0.02f;
+        world.addObject(sinker);
+
+        // One object starts deeper than equilibrium (250m deep) and must rise to expectedZ
+        WWBox riser = new WWBox(1.0f, 1.0f, 1.0f);
+        riser.setPosition(10.0f, 0.0f, 1750.0f);
+        riser.solid = true;
+        riser.physical = true;
+        riser.density = targetDensity;
+        riser.friction = 0.02f;
+        world.addObject(riser);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 100);
+        for (int i = 0; i < 3000; i++) {
+            thread.updateDynamicProperties(100);
+            thread.performIteration(100);
+        }
+
+        Assert.assertEquals("Sinker should settle at barometric neutral-buoyancy depth",
+                expectedZ, sinker.getPosition().z, 0.1f);
+        Assert.assertEquals("Riser should settle at the same barometric neutral-buoyancy depth",
+                expectedZ, riser.getPosition().z, 0.1f);
+        Assert.assertTrue("Sinker should be at rest at equilibrium",
+                Math.abs(sinker.getVelocity().z) < 0.01f);
+        Assert.assertTrue("Riser should be at rest at equilibrium",
+                Math.abs(riser.getVelocity().z) < 0.01f);
+    }
+
+    @Test
     public void testAirDensityBarometricPressureAt10kAltitude() {
         WWWorld world = new WWWorld();
 
@@ -4157,6 +4210,335 @@ public class NeonPhysicsThreadTest {
         float avgRatio = sumLinearV > 0.1f ? sumRollV / sumLinearV : 0.0f;
         float relAv = (float) Math.hypot(av.getPosition().x - cyl.getPosition().x, av.getPosition().y - cyl.getPosition().y);
         return new float[]{disp, avgRatio, minForwardRollW, cyl.getPosition().z - groundZ, relAv, backwardFrames};
+    }
+
+    @Test
+    public void testBuoyancyRotationAwareSubmergedVolumeAndDraft() {
+        WWWorld world = new WWWorld();
+
+        // Deep water slab covering z in [-10, 0] (top at z = 0)
+        WWBox water = new WWBox(40.0f, 40.0f, 10.0f);
+        water.setPosition(0.0f, 0.0f, -5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.8f;
+        world.addObject(water);
+
+        // Two identical tall cylinders (diameter 1, length 6, density 0.25) with rotation locked
+        // to isolate draft calculation from righting torque:
+        // Upright cylinder: 25% of height 6m = 1.5m submerged -> center settles at z = +1.5m
+        WWCylinder uprightCyl = new WWCylinder(1.0f, 1.0f, 6.0f);
+        uprightCyl.setPosition(-5.0f, 0.0f, 0.0f);
+        uprightCyl.solid = true;
+        uprightCyl.physical = true;
+        uprightCyl.density = 0.25f;
+        uprightCyl.friction = 0.8f;
+        uprightCyl.setFreedomRotate(new boolean[]{false, false, false});
+        world.addObject(uprightCyl);
+
+        // Horizontal cylinder rotated 90 deg around Y (diameter 1m along Z, 25% of circle area
+        // has draft ~0.298m -> center settles at z = 0.5 - 0.298 ~ +0.202m, NOT +1.5m)
+        WWCylinder horizCyl = new WWCylinder(1.0f, 1.0f, 6.0f);
+        horizCyl.setPosition(5.0f, 0.0f, 0.0f);
+        horizCyl.setRotation(new WWQuaternion(0.0f, 90.0f, 0.0f));
+        horizCyl.solid = true;
+        horizCyl.physical = true;
+        horizCyl.density = 0.25f;
+        horizCyl.friction = 0.8f;
+        horizCyl.setFreedomRotate(new boolean[]{false, false, false});
+        world.addObject(horizCyl);
+
+        // Also compare flat vs on-edge box (4 x 1 x 0.5, density 0.25)
+        WWBox flatBox = new WWBox(4.0f, 1.0f, 0.5f);
+        flatBox.setPosition(-5.0f, 8.0f, 0.0f);
+        flatBox.solid = true;
+        flatBox.physical = true;
+        flatBox.density = 0.25f;
+        flatBox.friction = 0.8f;
+        flatBox.setFreedomRotate(new boolean[]{false, false, false});
+        world.addObject(flatBox);
+
+        WWBox uprightBox = new WWBox(4.0f, 1.0f, 0.5f);
+        uprightBox.setPosition(5.0f, 8.0f, 0.0f);
+        uprightBox.setRotation(new WWQuaternion(0.0f, 90.0f, 0.0f));
+        uprightBox.solid = true;
+        uprightBox.physical = true;
+        uprightBox.density = 0.25f;
+        uprightBox.friction = 0.8f;
+        uprightBox.setFreedomRotate(new boolean[]{false, false, false});
+        world.addObject(uprightBox);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+        for (int i = 0; i < 400; i++) {
+            thread.updateDynamicProperties(25);
+            thread.performIteration(25);
+        }
+
+        Assert.assertEquals("Upright cylinder draft center should be near +1.5m",
+                1.5f, uprightCyl.getPosition().z, 0.15f);
+        Assert.assertEquals("Horizontal cylinder draft center should be near +0.202m",
+                0.202f, horizCyl.getPosition().z, 0.10f);
+        Assert.assertTrue("Upright cylinder must float much higher than horizontal cylinder",
+                uprightCyl.getPosition().z - horizCyl.getPosition().z > 1.0f);
+
+        Assert.assertEquals("Flat box draft center should be near +0.125m",
+                0.125f, flatBox.getPosition().z, 0.08f);
+        Assert.assertEquals("On-edge box draft center should be near +1.0m",
+                1.0f, uprightBox.getPosition().z, 0.12f);
+    }
+
+    @Test
+    public void testBuoyantRightingTorqueOnTiltedPlankLogAndCompoundBoat() {
+        WWWorld world = new WWWorld();
+
+        WWBox water = new WWBox(60.0f, 60.0f, 10.0f);
+        water.setPosition(0.0f, 0.0f, -5.0f);
+        water.solid = false;
+        water.physical = false;
+        water.density = 1.0f;
+        water.friction = 0.6f;
+        world.addObject(water);
+
+        // 1. Wide flat plank tilted 25 deg around Y should level out horizontally
+        WWBox plank = new WWBox(4.0f, 2.0f, 0.5f);
+        plank.setPosition(-12.0f, 0.0f, 0.0f);
+        plank.setRotation(new WWQuaternion(0.0f, 25.0f, 0.0f));
+        plank.solid = true;
+        plank.physical = true;
+        plank.density = 0.5f;
+        plank.friction = 0.6f;
+        world.addObject(plank);
+
+        // 2. Tall narrow upright log tilted 10 deg around Y is unstable upright and capsizes flat
+        WWCylinder log = new WWCylinder(1.0f, 1.0f, 6.0f);
+        log.setPosition(0.0f, 0.0f, 0.0f);
+        log.setRotation(new WWQuaternion(0.0f, 10.0f, 0.0f));
+        log.solid = true;
+        log.physical = true;
+        log.density = 0.5f;
+        log.friction = 0.6f;
+        world.addObject(log);
+
+        // 3. Glued compound boat (hull + deck + weighted keel) tilted 25 deg around X should right itself
+        WWBox hull = new WWBox(4.0f, 2.0f, 0.6f);
+        hull.setPosition(12.0f, 0.0f, 0.0f);
+        hull.setRotation(new WWQuaternion(25.0f, 0.0f, 0.0f));
+        hull.solid = true;
+        hull.physical = true;
+        hull.density = 0.4f;
+        hull.friction = 0.6f;
+
+        WWBox deck = new WWBox(1.5f, 1.2f, 0.5f);
+        deck.setPosition(0.0f, 0.0f, 0.55f);
+        deck.solid = true;
+        deck.physical = false;
+        deck.density = 0.3f;
+        deck.friction = 0.6f;
+        hull.addChild(deck);
+
+        WWBox keel = new WWBox(3.0f, 0.3f, 0.5f);
+        keel.setPosition(0.0f, 0.0f, -0.55f);
+        keel.solid = true;
+        keel.physical = false;
+        keel.density = 1.5f;
+        keel.friction = 0.6f;
+        hull.addChild(keel);
+
+        world.addObject(hull);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 25);
+        for (int i = 0; i < 600; i++) {
+            thread.updateDynamicProperties(25);
+            thread.performIteration(25);
+        }
+
+        WWVector plankUp = new WWVector(0.0f, 0.0f, 1.0f);
+        plank.getRotation().rotateVector(plankUp);
+        Assert.assertTrue("Tilted plank should level out (up.z=" + plankUp.z + ")", plankUp.z > 0.99f);
+        Assert.assertEquals("Plank should settle near waterline", 0.0f, plank.getPosition().z, 0.1f);
+
+        WWVector logAxis = new WWVector(0.0f, 0.0f, 1.0f);
+        log.getRotation().rotateVector(logAxis);
+        Assert.assertTrue("Tall unstable log should tip horizontally (|axis.z|=" + Math.abs(logAxis.z) + ")",
+                Math.abs(logAxis.z) < 0.05f);
+        Assert.assertEquals("Horizontal half-dense log should float with center near z=0",
+                0.0f, log.getPosition().z, 0.12f);
+
+        WWVector boatUp = new WWVector(0.0f, 0.0f, 1.0f);
+        hull.getRotation().rotateVector(boatUp);
+        Assert.assertTrue("Compound boat should right itself via buoyant torque (up.z=" + boatUp.z + ")",
+                boatUp.z > 0.98f);
+    }
+
+    @Test
+    public void testFluidDragDependsOnMassSizeAreaAndQuadraticSpeed() {
+        // Part A: Equal-radius cannonball (density=8) vs beach ball (density=0.1) moving horizontally & in current
+        WWWorld worldA = new WWWorld();
+        WWBox waterA = new WWBox(100.0f, 100.0f, 50.0f);
+        waterA.setPosition(0.0f, 0.0f, -25.0f);
+        waterA.solid = false;
+        waterA.physical = false;
+        waterA.density = 1.0f;
+        waterA.friction = 0.5f;
+        worldA.addObject(waterA);
+
+        WWSphere cannon = new WWSphere(1.0f, 1.0f, 1.0f);
+        cannon.setPosition(-10.0f, 0.0f, -10.0f);
+        cannon.setVelocity(new WWVector(10.0f, 0.0f, 0.0f));
+        cannon.solid = true;
+        cannon.physical = true;
+        cannon.density = 8.0f;
+        cannon.friction = 0.5f;
+        worldA.addObject(cannon);
+
+        WWSphere beach = new WWSphere(1.0f, 1.0f, 1.0f);
+        beach.setPosition(-10.0f, 5.0f, -10.0f);
+        beach.setVelocity(new WWVector(10.0f, 0.0f, 0.0f));
+        beach.solid = true;
+        beach.physical = true;
+        beach.density = 0.1f;
+        beach.friction = 0.5f;
+        worldA.addObject(beach);
+
+        NeonPhysicsThread threadA = new NeonPhysicsThread(worldA, 20);
+        for (int i = 0; i < 10; i++) {
+            threadA.updateDynamicProperties(20);
+            threadA.performIteration(20);
+        }
+        Assert.assertTrue("Dense cannonball should retain far more speed than beach ball (cannon="
+                + cannon.getVelocity().x + ", beach=" + beach.getVelocity().x + ")",
+                cannon.getVelocity().x > beach.getVelocity().x * 3.0f);
+
+        // In moving water current, light ball accelerates with current much faster than cannonball
+        waterA.setVelocity(new WWVector(4.0f, 0.0f, 0.0f));
+        cannon.setVelocity(new WWVector(0.0f, 0.0f, 0.0f));
+        beach.setVelocity(new WWVector(0.0f, 0.0f, 0.0f));
+        for (int i = 0; i < 10; i++) {
+            threadA.updateDynamicProperties(20);
+            threadA.performIteration(20);
+        }
+        Assert.assertTrue("Light ball should pick up water current much faster than cannonball (beach="
+                + beach.getVelocity().x + ", cannon=" + cannon.getVelocity().x + ")",
+                beach.getVelocity().x > cannon.getVelocity().x * 3.0f);
+
+        // Part B: Size-dependent terminal sinking speed (large R=2 vs small R=0.5, same density=2.0)
+        WWWorld worldB = new WWWorld();
+        WWBox waterB = new WWBox(100.0f, 100.0f, 100.0f);
+        waterB.setPosition(0.0f, 0.0f, -50.0f);
+        waterB.solid = false;
+        waterB.physical = false;
+        waterB.density = 1.0f;
+        waterB.friction = 0.5f;
+        worldB.addObject(waterB);
+
+        WWSphere largeSphere = new WWSphere(4.0f, 4.0f, 4.0f);
+        largeSphere.setPosition(-5.0f, 0.0f, -10.0f);
+        largeSphere.solid = true;
+        largeSphere.physical = true;
+        largeSphere.density = 2.0f;
+        largeSphere.friction = 0.5f;
+        worldB.addObject(largeSphere);
+
+        WWSphere smallSphere = new WWSphere(1.0f, 1.0f, 1.0f);
+        smallSphere.setPosition(5.0f, 0.0f, -10.0f);
+        smallSphere.solid = true;
+        smallSphere.physical = true;
+        smallSphere.density = 2.0f;
+        smallSphere.friction = 0.5f;
+        worldB.addObject(smallSphere);
+
+        NeonPhysicsThread threadB = new NeonPhysicsThread(worldB, 20);
+        for (int i = 0; i < 200; i++) {
+            threadB.updateDynamicProperties(20);
+            threadB.performIteration(20);
+        }
+        float largeSinkSpeed = -largeSphere.getVelocity().z;
+        float smallSinkSpeed = -smallSphere.getVelocity().z;
+        Assert.assertTrue("Larger sphere should reach higher terminal sinking speed (large="
+                + largeSinkSpeed + ", small=" + smallSinkSpeed + ")",
+                largeSinkSpeed > smallSinkSpeed * 1.3f);
+
+        // Part C: Quadratic drag (|Δv| Δv) causes larger fractional deceleration at high speed
+        WWWorld worldC = new WWWorld();
+        WWBox waterC = new WWBox(200.0f, 200.0f, 50.0f);
+        waterC.setPosition(0.0f, 0.0f, -25.0f);
+        waterC.solid = false;
+        waterC.physical = false;
+        waterC.density = 1.0f;
+        waterC.friction = 0.5f;
+        worldC.addObject(waterC);
+
+        WWSphere fastSphere = new WWSphere(1.0f, 1.0f, 1.0f);
+        fastSphere.setPosition(0.0f, -5.0f, -10.0f);
+        fastSphere.setVelocity(new WWVector(20.0f, 0.0f, 0.0f));
+        fastSphere.solid = true;
+        fastSphere.physical = true;
+        fastSphere.density = 2.0f;
+        fastSphere.friction = 0.5f;
+        worldC.addObject(fastSphere);
+
+        WWSphere slowSphere = new WWSphere(1.0f, 1.0f, 1.0f);
+        slowSphere.setPosition(0.0f, 5.0f, -10.0f);
+        slowSphere.setVelocity(new WWVector(1.0f, 0.0f, 0.0f));
+        slowSphere.solid = true;
+        slowSphere.physical = true;
+        slowSphere.density = 2.0f;
+        slowSphere.friction = 0.5f;
+        worldC.addObject(slowSphere);
+
+        NeonPhysicsThread threadC = new NeonPhysicsThread(worldC, 10);
+        threadC.updateDynamicProperties(10);
+        threadC.performIteration(10);
+
+        float fastFracLoss = (20.0f - fastSphere.getVelocity().x) / 20.0f;
+        float slowFracLoss = 1.0f - slowSphere.getVelocity().x;
+        Assert.assertTrue("Quadratic drag must increase fractional speed loss at high speed (fastLoss="
+                + fastFracLoss + ", slowLoss=" + slowFracLoss + ")",
+                fastFracLoss > slowFracLoss * 1.5f);
+    }
+
+    @Test
+    public void testFluidDragStabilityAtHighFrictionAndLargeDt() {
+        WWWorld world = new WWWorld();
+        world.setGravity(0.0f);
+
+        // Extreme friction * dt = 5.0 * 0.2 = 1.0 (legacy explicit Euler 10*friction*dt = 10.0 would explode)
+        WWBox thickFluid = new WWBox(100.0f, 100.0f, 50.0f);
+        thickFluid.setPosition(0.0f, 0.0f, -25.0f);
+        thickFluid.solid = false;
+        thickFluid.physical = false;
+        thickFluid.density = 1.0f;
+        thickFluid.friction = 5.0f;
+        world.addObject(thickFluid);
+
+        WWSphere ball = new WWSphere(1.0f, 1.0f, 1.0f);
+        ball.setPosition(0.0f, 0.0f, -10.0f);
+        ball.setVelocity(new WWVector(10.0f, 0.0f, 0.0f));
+        ball.setAngularVelocity(new WWVector(0.0f, 0.0f, 300.0f));
+        ball.solid = true;
+        ball.physical = true;
+        ball.density = 0.5f;
+        ball.friction = 5.0f;
+        world.addObject(ball);
+
+        NeonPhysicsThread thread = new NeonPhysicsThread(world, 200);
+        float prevVx = 10.0f;
+        float prevWz = 300.0f;
+        for (int i = 0; i < 20; i++) {
+            thread.updateDynamicProperties(200);
+            thread.performIteration(200);
+            float vx = ball.getVelocity().x;
+            float wz = ball.getAngularVelocity().z;
+            Assert.assertTrue("Linear velocity must not reverse or overshoot at step " + i + " (vx=" + vx + ")",
+                    vx >= 0.0f && vx <= prevVx + 1e-5f);
+            Assert.assertTrue("Angular velocity must not reverse or overshoot at step " + i + " (wz=" + wz + ")",
+                    wz >= 0.0f && wz <= prevWz + 1e-5f);
+            prevVx = vx;
+            prevWz = wz;
+        }
+        Assert.assertTrue("Linear velocity should decay near zero (vx=" + prevVx + ")", prevVx < 0.05f);
+        Assert.assertTrue("Angular velocity should decay near zero (wz=" + prevWz + ")", prevWz < 0.5f);
     }
 }
 
