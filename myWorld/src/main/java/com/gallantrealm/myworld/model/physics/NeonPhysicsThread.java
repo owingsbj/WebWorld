@@ -11,51 +11,76 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 /**
- * This thread performs updates to the world according to physical properties. This involves detecting collision and
- * forces between objects and adjusting the position, orientation, velocity and angular velocity to match.
+ * Physics simulation thread that resolves collisions, contact constraints, external forces,
+ * fluid interactions, and compound rigid-body dynamics across objects in a {@link WWWorld}.
  * <p>
- * Note that this thread does not actually handle moving or rotating objects due to their own velocity and angular
- * velocity. That is handled within WWObject itself.
+ * Note that kinematic integration of linear and angular velocity over each tick is performed
+ * inside {@code WWObject.updateDynamicProperties} (except for {@link GluedAssembly} roots,
+ * whose COM-orbiting integration is handled by {@link #updateDynamicProperties}); this thread
+ * computes forces, impulses, and positional/velocity constraints to match physical laws.
  * <p>
- * This is the "Neon" version of physics. It mimics real world more precisely.  In particular:
+ * Compared to {@link NewPhysicsThread}, which resolves collisions sequentially in a single pass
+ * using discrete end-of-step overlaps, linear-only mass-ratio separation, heuristic velocity-damping
+ * friction, AABB-height buoyancy, and independent per-object stepping, {@code NeonPhysicsThread}
+ * provides a global rigid-body pipeline with the following capabilities:
  * <ul>
- *  <li>
- * Smooth contact refinement & resting persistence (performIteration): Refines discrete overlaps via ray-casting
- * with generic getPenetration queries, ignores sub-2-micron grazing residuals, and maintains flush resting contacts
- * along the previous contact normal when objects are not separating.
- * <li>
- * Generic contact support measurement (findSurfaceDistance, measureFlatSupportExtent, measureFlatSupportExtentFromPoint,
- * measureObject2FlatSupportExtentFromPoint): Uses two-depth Richardson extrapolation (2·w(d) − w(4·d)) starting from
- * the true surface boundary along the contact normal on both colliding bodies and intersects their flat support regions.
- * Curved surfaces and knife edges naturally measure 0 flat support, while flat faces, cliffs, and narrow fulcrums
- * measure their true intersected support patch—all strictly via generic getPenetration probes.
- * <li>
- * World-space principal inertia tensor (applyInverseInertia): Computes per-unit-mass principal inertia from the
- * object's shape via getMomentOfInertia / getUnitMomentOfInertia, rotated by the object's orientation and
- * respecting rotational freedoms (freedomRotateX/Y/Z).
- * <li>
- * Unified impulse contact solver (resolveSolidContact):
- * <ul>
- *     <li>
- * Multi-point symmetric PGS normal impact solver: Resolves normal impact and restitution across 1, 2, or 4
- * support-patch extremes with a symmetric centroid pre-impulse and alternating forward/backward sweeps
- * so symmetric flat impacts never introduce phantom twist.
- * 	<li>
- * Coupled Zero Moment Point + 2×2 pivot & rolling friction solver: Uses the remaining normal-moment budget
- * across the measured support interval to hold flat bodies steady (or let them slide cleanly without rolling) within
- * their stability angle, tip/pivot accurately via a coupled 2×2 normal+friction solve on off-center edges or steep slopes,
- * and transition curved surfaces cleanly into friction-conserving rolling while damping only twisting spin around
- * the contact normal.
- * 	<li>
- * Flat-face settling & noise floor (clampFlatFaceSettling): Critically damps micro-tilt settling on nearly parallel faces
- * and snaps sub-0.01°/s angular velocity dust to zero when no external torque is applied.
- * </ul>
- * <li>
- * Glued parent-child compound rigid bodies (buildGluedAssemblies, performCompoundIteration, resolveCompoundContactGroup):
- * When both a parent and a child (or multi-level chain) are physical and {@code child.isGluedToParent()} is true,
- * the hierarchy is simulated as a single rigid compound body with combined mass, compound center of mass, exact 3×3
- * parallel-axis inertia tensor, summed member thrust/torque/buoyancy, and unified multi-member convex-hull contact
- * resolution so forces and impacts on either parent or child affect the entire glued assembly without relative drift.
+ *   <li><b>Global Multi-Stage Pipeline &amp; Stacking Solver ({@link #performIteration}):</b>
+ *       Replaces {@link NewPhysicsThread}'s order-dependent per-object loop with pooled
+ *       {@link BodyState} and {@link ContactManifold} records processed across six coordinated
+ *       stages: pre-step snapshots and swept CCD (Stage 0/0b), symmetric force and contact
+ *       collection (Stage 1), BFS stacking-rank assignment and support-patch caching (Stage 2),
+ *       multi-pass generalized (translational + rotational) Gauss-Seidel overlap separation with
+ *       bottom-up shock propagation and {@link FlatBrace} anti-tipping checks (Stage 3),
+ *       top-down contact impulse resolution with inter-body transmitted load propagation
+ *       (Stage 4), and multi-pass post-integration velocity PGS relaxation plus velocity shock
+ *       propagation (Stage 5).</li>
+ *   <li><b>Swept Continuous Collision Detection ({@link #runSweptCcd}):</b>
+ *       Whereas {@link NewPhysicsThread} only checks discrete end-of-step overlaps (allowing fast
+ *       or thin objects to tunnel), {@code NeonPhysicsThread} snapshots pre-step poses in
+ *       {@link #updateDynamicProperties}, performs 3D swept-slab broadphase checks and 10-step
+ *       time-of-impact (TOI) bisection, rewinds impacting bodies to TOI, and safely advances any
+ *       remaining post-TOI substep fraction via {@link #clampSecondaryAdvance}.</li>
+ *   <li><b>Contact Refinement &amp; Resting Persistence ({@link #tryRefineOneSide},
+ *       {@link #tryRestingProbeOneSide}):</b>
+ *       Refines discrete overlaps via COM ray-casting and directional support queries, ignores
+ *       sub-2-micron grazing noise, and probes across a small skin gap along the previous contact
+ *       normal to maintain steady flush resting contacts—avoiding the contact flicker seen in
+ *       {@link NewPhysicsThread}.</li>
+ *   <li><b>Generic Richardson-Extrapolated Support Patches ({@link #findSurfaceDistance},
+ *       {@link #measureFlatSupportExtent}, {@link #measureObject2FlatSupportExtentFromPoint}):</b>
+ *       Measures flat contact extents on both convex and hollow/torus bodies strictly via
+ *       {@code getPenetration} probes using two-depth Richardson extrapolation
+ *       ({@code 2*w(d) - w(4*d)}) and intersects them. Curved surfaces and knife edges naturally
+ *       yield zero flat support while flat faces, cliffs, and narrow fulcrums recover their true
+ *       support polygon.</li>
+ *   <li><b>Impulse-Based Restitution &amp; Two-Body Action-Reaction ({@link #computeRestitution},
+ *       {@link #resolveSolidContact}):</b>
+ *       Uses symmetric multi-point PGS normal impacts with full two-body mass and world-space
+ *       principal inertia coupling (replacing {@link NewPhysicsThread}'s one-sided momentum
+ *       reflection and ad-hoc spring overlap torque), and distinguishes hard reflective
+ *       ({@code elasticity == 0}), absorbing ({@code < 0}), and elastic ({@code > 0}) materials.</li>
+ *   <li><b>Coupled Coulomb Friction, ZMP Stability, Spin Damping &amp; Rolling Resistance:</b>
+ *       Replaces {@link NewPhysicsThread}'s heuristic {@code -2.5 * friction} damping and
+ *       {@code totalForce.zero()} stiction cutoff with coupled static/kinetic Coulomb friction,
+ *       Zero Moment Point (ZMP) support-polygon bounds, a coupled 2&times;2 off-center
+ *       pivot+normal solver, load/patch-aware twisting spin damping ({@link #applyTwistingSpinDamping}),
+ *       coupled rolling resistance ({@link #applyRollingResistance}), critically-damped flat-face
+ *       settling ({@link #clampFlatFaceSettling}), and sub-0.01&deg;/s angular noise snapping.</li>
+ *   <li><b>Orientation-Aware Buoyancy &amp; Analytical Fluid Drag
+ *       ({@link #applyFluidBuoyancyAndDrag}):</b>
+ *       Where {@link NewPhysicsThread} approximates submerged fraction from axis-aligned
+ *       {@code size.z} bounds with no righting torque and uniform linear drag,
+ *       {@code NeonPhysicsThread} queries true submerged volume and center of buoyancy to generate
+ *       buoyant righting torque, applies depth-compressed fluid density, and analytically integrates
+ *       linear+quadratic translational and rotational drag from projected cross-sectional areas.</li>
+ *   <li><b>Glued Parent-Child Compound Rigid Bodies ({@link #buildGluedAssemblies},
+ *       {@link #computeAssemblyMassProperties}, {@link #resolveCompoundContactGroup}):</b>
+ *       Unlike {@link NewPhysicsThread}, which steps each object independently,
+ *       {@code NeonPhysicsThread} unifies glued hierarchies (including massless solid collider
+ *       attachments such as avatar limbs) into single rigid bodies with combined mass, compound
+ *       center of mass, exact 3&times;3 Parallel Axis Theorem inverse inertia tensors,
+ *       COM-orbiting kinematics, child momentum absorption, and unified convex-hull contact
+ *       manifolds.</li>
  * </ul>
  */
 public class NeonPhysicsThread extends PhysicsThread {
@@ -316,6 +341,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 	private final WWVector pgsTan1 = new WWVector();
 	private final WWVector pgsTan2 = new WWVector();
 
+	/**
+	 * Cached flat-face support region recorded on a grounded {@link BodyState} during Stage 2
+	 * manifold measurement.
+	 * <p>
+	 * Stores the original-pose support plane normal, anchor point, orthonormal tangent axes
+	 * {@code (t1, t2)}, and rectangular extent bounds {@code [s1Min, s1Max] x [s2Min, s2Max]}.
+	 * During Stage 3 positional separation, {@link #isPointInsideFlatBrace} transforms this region
+	 * into the body's current pose to suppress spurious tipping rotation on the supporting body when
+	 * an upper stacked body pushes inside the supporting body's own flat floor patch.
+	 * <p>
+	 * Pooled via {@link #flatBracePool} to avoid per-step heap allocations.
+	 */
 	private static final class FlatBrace {
 		final WWVector normal = new WWVector();
 		final WWVector anchor = new WWVector();
@@ -327,6 +364,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 		float s2Max;
 	}
 
+	/**
+	 * Per-frame working rigid-body state for an active standalone physical object or the root of a
+	 * {@link GluedAssembly} in the global physics pipeline.
+	 * <p>
+	 * Tracks mass and inverse mass, center-of-mass offsets, pre-step poses for swept CCD
+	 * ({@code prePos}/{@code preRot}/{@code preCom}) and TOI rewind remainder
+	 * ({@code targetTRewind}, {@code ccdRemFrac}), Stage 0–6 working poses and COM-frame velocities
+	 * ({@code pos}/{@code rot}/{@code com}/{@code vel}/{@code angVel}), accumulated external forces
+	 * and torques, BFS stacking hierarchy rank ({@link #groundedLevel}), and owned/static
+	 * {@link ContactManifold} lists.
+	 * <p>
+	 * Pooled via {@link #bodyPool} and reused across simulation ticks via {@link #reset()}.
+	 */
 	private static final class BodyState {
 		WWObject root;
 		GluedAssembly asm;
@@ -367,6 +417,10 @@ public class NeonPhysicsThread extends PhysicsThread {
 		final ArrayList<ContactManifold> staticManifolds = new ArrayList<ContactManifold>();
 		final ArrayList<WWVector> extraStaticNormals = new ArrayList<WWVector>();
 
+		/**
+		 * Resets all per-frame dynamic state, flags, and manifold/normal lists so this
+		 * {@link BodyState} instance can be reused from {@link #bodyPool}.
+		 */
 		void reset() {
 			root = null;
 			asm = null;
@@ -384,6 +438,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Unified contact manifold grouping one or more coplanar {@link MemberContact} pairs between an
+	 * upper/supported body {@link #bA} and a lower/supporting body {@link #bB} (or {@code null} for
+	 * static world geometry).
+	 * <p>
+	 * Caches the averaged unit contact normal (pointing from {@code bA} into {@code bB}), tangent
+	 * basis {@code (t1, t2)}, resolved Zero Moment Point / convex-hull anchor {@link #rAnchor},
+	 * support-patch bounds and PGS vertex coordinates {@code (pgsS1, pgsS2)}, material friction and
+	 * restitution parameters, COM-local Stage 3 separation anchors ({@code rAComLocal},
+	 * {@code rBComLocal}, {@code pBInit}), and warm-started Stage 5 velocity-PGS impulse
+	 * accumulators ({@code pgsVelAcc}, {@code pgsTanAcc1}, {@code pgsTanAcc2}).
+	 * <p>
+	 * Pooled via {@link #manifoldPool} and cleared between ticks by {@link #reset()}.
+	 */
 	private static final class ContactManifold {
 		BodyState bA;
 		BodyState bB;
@@ -437,6 +505,10 @@ public class NeonPhysicsThread extends PhysicsThread {
 		WWObject extraStaticObj;
 		boolean multiMemberStage3;
 
+		/**
+		 * Clears contact references, accumulated PGS impulse state, and geometric/material flags
+		 * so this {@link ContactManifold} instance can be reused from {@link #manifoldPool}.
+		 */
 		void reset() {
 			bA = null;
 			bB = null;
@@ -457,6 +529,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 			hasPhysPatch = false;
 		}
 
+		/**
+		 * Ensures the manifold's per-contact-point PGS coordinate and accumulated impulse arrays
+		 * can hold at least {@code needed} support vertices, growing them geometrically if required.
+		 *
+		 * @param needed minimum number of contact points required
+		 */
 		void ensurePointCapacity(int needed) {
 			if (pgsS1.length >= needed) {
 				return;
@@ -471,6 +549,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Descriptor for a glued parent-child hierarchy simulated as a single compound rigid body around
+	 * its highest physical ancestor {@link #root}.
+	 * <p>
+	 * Holds all glued members (physical bodies as well as massless solid non-phantom collider
+	 * attachments), each member's fixed relative position, rotation, and local center of mass in
+	 * {@code root}'s local frame, the combined total mass and compound center of mass, and the
+	 * 3x3 symmetric per-unit-mass inverse inertia tensor {@link #invInertiaLocal} computed via the
+	 * Parallel Axis Theorem and constrained by {@code root}'s rotational freedoms.
+	 * <p>
+	 * Pooled via {@link #assemblyPool} and reinitialized per step by {@link #reset(WWObject)}.
+	 */
 	private static final class GluedAssembly {
 		WWObject root;
 		final ArrayList<WWObject> members = new ArrayList<WWObject>();
@@ -482,6 +572,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		float totalMass;
 		boolean hasAnyMass;
 
+		/**
+		 * Reinitializes this assembly around a new physical {@code root} object, resetting member
+		 * lists, mass totals, center of mass, and the local inverse inertia tensor.
+		 *
+		 * @param root the highest physical ancestor acting as the rigid body root
+		 */
 		void reset(WWObject root) {
 			this.root = root;
 			members.clear();
@@ -492,6 +588,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 			Arrays.fill(invInertiaLocal, 0.0f);
 		}
 
+		/**
+		 * Ensures the relative pose and member center-of-mass scratch lists contain at least
+		 * {@code count} entries.
+		 *
+		 * @param count number of assembly members
+		 */
 		void ensureMemberBuffers(int count) {
 			while (relPositions.size() < count) {
 				relPositions.add(new WWVector());
@@ -501,6 +603,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Raw member-vs-member solid contact record emitted during Stage 1 contact detection before
+	 * orientation and manifold grouping.
+	 * <p>
+	 * Captures the world-space poses and centers of mass of both contacting members
+	 * ({@code member} on {@code bA} and {@code object2} on {@code bB} or static geometry), the
+	 * deepest overlap point and penetration vector pointing from {@code member} into {@code object2},
+	 * any precomputed COM-ray surface distance ({@link #cachedRayDepth}), and whether the contact was
+	 * synthesized by resting-persistence probing ({@link #restingContact}).
+	 * <p>
+	 * Pooled via {@link #contactPool}.
+	 */
 	private static final class MemberContact {
 		BodyState bA;
 		BodyState bB;
@@ -525,10 +639,21 @@ public class NeonPhysicsThread extends PhysicsThread {
 		boolean grouped;
 	}
 
+	/**
+	 * Constructs a new {@code NeonPhysicsThread} bound to the given simulation world and tick interval.
+	 *
+	 * @param world         the world containing all simulated objects
+	 * @param iterationTime fixed physics step interval in milliseconds
+	 */
 	public NeonPhysicsThread(WWWorld world, int iterationTime) {
 		super(world, iterationTime);
 	}
 
+	/**
+	 * Deferred orientation and velocity snapshot for a {@link WWObject} used when
+	 * {@link #queueUpdates} is enabled so all physics pose updates can be committed atomically
+	 * under the world lock at the end of {@link #performIteration}.
+	 */
 	static class QueuedUpdate {
 		public WWObject object;
 		public WWVector position;
@@ -537,6 +662,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		public WWVector angularVelocity;
 		public long worldTime;
 
+		/**
+		 * Creates a deferred orientation/velocity update snapshot to be applied atomically under the world lock.
+		 *
+		 * @param object          target object to update
+		 * @param position        new world-space origin position
+		 * @param rotation        new world-space orientation quaternion
+		 * @param velocity        new world-space linear velocity (m/s)
+		 * @param angularVelocity new world-space angular velocity (deg/s)
+		 * @param worldTime       simulation timestamp in milliseconds
+		 */
 		public QueuedUpdate(WWObject object, WWVector position, WWQuaternion rotation, WWVector velocity, WWVector angularVelocity, long worldTime) {
 			this.object = object;
 			this.position = position;
@@ -547,6 +682,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Ensures the per-object pre-step pose buffers (used by swept continuous collision detection)
+	 * can accommodate at least {@code needed} object IDs.
+	 *
+	 * @param needed minimum array capacity covering {@code lastObjectIndex + 1}
+	 */
 	private void ensurePreStepCapacity(int needed) {
 		if (preStepValid.length < needed) {
 			int cap = Math.max(needed, preStepValid.length * 2);
@@ -562,6 +703,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Advances kinematic/ballistic integration and dynamic properties (such as texture animations)
+	 * for all non-fixed objects over {@code timeIncrement} milliseconds.
+	 * <p>
+	 * Before advancing poses, snapshots every active root's pre-step world position and orientation
+	 * so {@link #runSweptCcd} can perform swept continuous collision detection during the subsequent
+	 * {@link #performIteration} pass. For glued compound assemblies, child momentum is absorbed into
+	 * the root and the root is integrated around the compound center of mass.
+	 *
+	 * @param timeIncrement step duration in milliseconds
+	 */
 	@Override
 	public void updateDynamicProperties(long timeIncrement) {
 		if (timeIncrement <= 0) {
@@ -639,6 +791,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Integrates a glued compound assembly root over {@code deltaTime} seconds while advancing
+	 * non-kinematic dynamic properties (such as animated textures) on the root object.
+	 * <p>
+	 * When the root is physical with unconstrained translation and non-zero angular velocity about
+	 * an offset compound center of mass, the root origin orbits the compound center of mass so that
+	 * pure rotation exerts zero net linear impulse on the center of mass.
+	 *
+	 * @param asm           the glued compound assembly whose root is being integrated
+	 * @param timeIncrement step duration in milliseconds
+	 * @param deltaTime     step duration in seconds
+	 */
 	private void updateCompoundRootDynamicProperties(GluedAssembly asm, long timeIncrement, float deltaTime) {
 		WWObject root = asm.root;
 		WWVector rootPos = root.getPosition();
@@ -691,6 +855,24 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Executes one full rigid-body and fluid physics step over {@code timeIncrement} milliseconds.
+	 * <p>
+	 * The step runs a multi-stage global pipeline:
+	 * <ol>
+	 *   <li>Rebuild glued parent-child assemblies and absorb any externally set child velocities.</li>
+	 *   <li>Build {@link BodyState} snapshots and run swept CCD/TOI rewind for fast or thin impacts.</li>
+	 *   <li>Accumulate self-forces (thrust, torque, gravity), fluid buoyancy/drag, and solid contacts.</li>
+	 *   <li>Construct the BFS support-level graph, orient contacts, and cache support-patch geometry.</li>
+	 *   <li>Run generalized (translational + rotational) positional separation with shock propagation.</li>
+	 *   <li>Resolve contact impulses top-down by support level and integrate forces/torques.</li>
+	 *   <li>Run post-integration velocity PGS relaxation and bottom-up velocity shock propagation.</li>
+	 *   <li>Enforce freedoms, advance any CCD-rewound post-TOI remainder, commit poses, and fire
+	 *       collide/slide/stop-sliding events and behavior timers.</li>
+	 * </ol>
+	 *
+	 * @param timeIncrement step duration in milliseconds
+	 */
 	@Override
 	public void performIteration(long timeIncrement) {
 		if (timeIncrement <= 0) {
@@ -832,6 +1014,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Looks up the active {@link BodyState} associated with {@code obj} (returning the compound
+	 * root's state if {@code obj} is a glued member) during the global pipeline.
+	 *
+	 * @param obj world object to look up
+	 * @return the owning {@link BodyState}, or {@code null} if {@code obj} is static or outside the pipeline
+	 */
 	private BodyState getBodyByObject(WWObject obj) {
 		if (!usingGlobalPipeline || obj == null) {
 			return null;
@@ -843,28 +1032,52 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return bodyByObjectId[id];
 	}
 
+	/**
+	 * Acquires a reset {@link BodyState} from {@link #bodyPool}, allocating a new one if the pool is empty.
+	 *
+	 * @return a clean {@link BodyState} ready for initialization
+	 */
 	private BodyState obtainBodyState() {
 		BodyState b = bodyPool.isEmpty() ? new BodyState() : bodyPool.remove(bodyPool.size() - 1);
 		b.reset();
 		return b;
 	}
 
+	/**
+	 * Acquires a reset {@link ContactManifold} from {@link #manifoldPool}, allocating a new one if empty.
+	 *
+	 * @return a clean {@link ContactManifold}
+	 */
 	private ContactManifold obtainManifold() {
 		ContactManifold m = manifoldPool.isEmpty() ? new ContactManifold() : manifoldPool.remove(manifoldPool.size() - 1);
 		m.reset();
 		return m;
 	}
 
+	/**
+	 * Acquires a {@link FlatBrace} from {@link #flatBracePool}, allocating a new one if empty.
+	 *
+	 * @return a {@link FlatBrace} instance
+	 */
 	private FlatBrace obtainFlatBrace() {
 		return flatBracePool.isEmpty() ? new FlatBrace() : flatBracePool.remove(flatBracePool.size() - 1);
 	}
 
+	/**
+	 * Acquires a zero-initialized {@link WWVector} from {@link #vectorPool}, allocating one if empty.
+	 *
+	 * @return a zeroed {@link WWVector}
+	 */
 	private WWVector obtainVector() {
 		WWVector v = vectorPool.isEmpty() ? new WWVector() : vectorPool.remove(vectorPool.size() - 1);
 		v.zero();
 		return v;
 	}
 
+	/**
+	 * Returns all active {@link BodyState}, {@link ContactManifold}, {@link FlatBrace}, {@link WWVector},
+	 * and {@link MemberContact} objects back to their respective object pools at the end of a step.
+	 */
 	private void recycleActiveState() {
 		for (int i = 0; i < activeManifolds.size(); i++) {
 			ContactManifold m = activeManifolds.get(i);
@@ -891,6 +1104,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		recycleMemberContacts();
 	}
 
+	/**
+	 * Populates {@link #activeBodies} and {@link #bodyByObjectId} for every active physical root
+	 * (or standalone physical object), computing effective mass, world-space center of mass,
+	 * COM-frame linear velocity, pre-step CCD pose (when valid), and conservative bounding radius.
+	 *
+	 * @param objects         world object array
+	 * @param lastObjectIndex highest valid index in {@code objects}
+	 * @param worldTime       target simulation timestamp in milliseconds
+	 */
 	private void buildActiveBodies(WWObject[] objects, int lastObjectIndex, long worldTime) {
 		int needed = Math.max(0, lastObjectIndex + 1);
 		if (bodyByObjectId.length < needed) {
@@ -989,6 +1211,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Performs shortest-arc spherical linear interpolation (SLERP) between unit quaternions
+	 * {@code q0} and {@code q1} at parameter {@code t} in {@code [0, 1]}, falling back to normalized
+	 * linear interpolation (NLERP) when the quaternions are nearly collinear.
+	 *
+	 * @param q0  starting orientation at {@code t = 0}
+	 * @param q1  ending orientation at {@code t = 1}
+	 * @param t   interpolation parameter in {@code [0, 1]}
+	 * @param out destination quaternion receiving the interpolated orientation
+	 */
 	private static void slerpQuaternion(WWQuaternion q0, WWQuaternion q1, float t, WWQuaternion out) {
 		if (t <= 0.0f) {
 			q0.copyInto(out);
@@ -1029,6 +1261,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		);
 	}
 
+	/**
+	 * Applies an exact exponential-map world-space rotation vector {@code (dRx, dRy, dRz)} (in radians)
+	 * on the left of quaternion {@code q}: {@code q' = exp(0.5 * dR) * q}.
+	 *
+	 * @param q   quaternion to update in place
+	 * @param dRx world X rotation increment in radians
+	 * @param dRy world Y rotation increment in radians
+	 * @param dRz world Z rotation increment in radians
+	 */
 	private static void applyExactWorldRotation(WWQuaternion q, float dRx, float dRy, float dRz) {
 		float angle = (float) Math.sqrt(dRx * dRx + dRy * dRy + dRz * dRz);
 		if (angle <= 1e-8f) {
@@ -1048,6 +1289,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		q.set(nw, nx, ny, nz);
 	}
 
+	/**
+	 * Computes the shortest geodesic angle in radians between two unit quaternions {@code q0} and {@code q1}.
+	 *
+	 * @param q0 first orientation quaternion
+	 * @param q1 second orientation quaternion
+	 * @return angular separation in radians in {@code [0, pi]}
+	 */
 	private static float quaternionAngleRad(WWQuaternion q0, WWQuaternion q1) {
 		float dot = Math.abs(q0.w * q1.w + q0.x * q1.x + q0.y * q1.y + q0.z * q1.z);
 		if (dot >= 0.999999f) {
@@ -1056,6 +1304,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return (float) (2.0 * Math.acos(Math.min(1.0, dot)));
 	}
 
+	/**
+	 * Returns the minimum solid collision thickness among {@code b} (or all solid non-phantom members
+	 * if {@code b} is a glued compound assembly), used to size swept CCD step counts.
+	 *
+	 * @param b body state to inspect
+	 * @return minimum collision thickness in meters
+	 */
 	private float getBodyMinThickness(BodyState b) {
 		if (b.asm == null) {
 			return b.root.getMinCollisionThickness();
@@ -1074,6 +1329,29 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return (minT < Float.MAX_VALUE) ? minT : b.root.getMinCollisionThickness();
 	}
 
+	/**
+	 * Performs a 3D slab test between two linearly moving axis-aligned bounding boxes over
+	 * {@code t in [0, 1]} in relative coordinates, writing the overlap time interval
+	 * {@code [tEnter, tExit]} into {@code outTEnterExit}.
+	 *
+	 * @param p0x           box A start center X
+	 * @param p0y           box A start center Y
+	 * @param p0z           box A start center Z
+	 * @param p1x           box A end center X
+	 * @param p1y           box A end center Y
+	 * @param p1z           box A end center Z
+	 * @param q0x           box B start center X
+	 * @param q0y           box B start center Y
+	 * @param q0z           box B start center Z
+	 * @param q1x           box B end center X
+	 * @param q1y           box B end center Y
+	 * @param q1z           box B end center Z
+	 * @param sumEx         sum of half-extents along X
+	 * @param sumEy         sum of half-extents along Y
+	 * @param sumEz         sum of half-extents along Z
+	 * @param outTEnterExit 2-element array receiving {@code [tEnter, tExit]} when overlapping
+	 * @return {@code true} if the Minkowski sum slab intersects within {@code [0, 1]}
+	 */
 	private static boolean computeSweptSlab(float p0x, float p0y, float p0z,
 	                                        float p1x, float p1y, float p1z,
 	                                        float q0x, float q0y, float q0z,
@@ -1149,6 +1427,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return true;
 	}
 
+	/**
+	 * Checks whether {@code b} had an active solid (non-zero overlap) collision with {@code obj2}
+	 * (or any member of {@code b2}) in the previous physics tick.
+	 *
+	 * @param b    first body state
+	 * @param obj2 second object
+	 * @param b2   optional body state of {@code obj2} if dynamic
+	 * @return {@code true} if the pair was already in solid contact on the previous tick
+	 */
 	private boolean hasPreviousSolidCollision(BodyState b, WWObject obj2, BodyState b2) {
 		int pSize = previousCollidedObjects.size();
 		for (int k = 0; k < pSize; k++) {
@@ -1170,6 +1457,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return false;
 	}
 
+	/**
+	 * Evaluates body {@code b}'s interpolated world origin position and orientation at normalized
+	 * substep time {@code t in [0, 1]} by linearly interpolating its center of mass and SLERPing
+	 * its quaternion between {@code prePos/preRot} and {@code origPos/origRot}.
+	 *
+	 * @param b      body state with valid pre-step pose
+	 * @param t      normalized time fraction in {@code [0, 1]}
+	 * @param outPos destination vector for the interpolated origin position
+	 * @param outRot destination quaternion for the interpolated orientation
+	 */
 	private void evalBodyPoseAtT(BodyState b, float t, WWVector outPos, WWQuaternion outRot) {
 		if (!b.hasPreStep || t >= 1.0f) {
 			b.origPos.copyInto(outPos);
@@ -1200,6 +1497,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Computes the maximum bidirectional overlap depth between dynamic body {@code b} (including all
+	 * solid glued members) at {@code (posA, rotA)} and a static object {@code obj2} at {@code (pos2, rot2)},
+	 * ignoring sub-2-micron grazing noise.
+	 *
+	 * @param b         dynamic body state
+	 * @param posA      candidate world origin of {@code b}
+	 * @param rotA      candidate world orientation of {@code b}
+	 * @param obj2      static object
+	 * @param pos2      world position of {@code obj2}
+	 * @param rot2      world orientation of {@code obj2}
+	 * @param worldTime simulation timestamp in milliseconds
+	 * @return maximum penetration depth in meters, or {@code 0} if separated
+	 */
 	private float testBodyVsStaticOverlap(BodyState b, WWVector posA, WWQuaternion rotA,
 	                                      WWObject obj2, WWVector pos2, WWQuaternion rot2,
 	                                      long worldTime) {
@@ -1235,6 +1546,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return (maxOv > 0.000002f) ? maxOv : 0.0f;
 	}
 
+	/**
+	 * Computes the maximum bidirectional overlap depth across all solid member pairs between two
+	 * dynamic bodies {@code bA} and {@code bB} at candidate poses {@code (posA, rotA)} and {@code (posB, rotB)},
+	 * ignoring sub-2-micron grazing noise.
+	 *
+	 * @param bA        first dynamic body
+	 * @param posA      candidate world origin of {@code bA}
+	 * @param rotA      candidate world orientation of {@code bA}
+	 * @param bB        second dynamic body
+	 * @param posB      candidate world origin of {@code bB}
+	 * @param rotB      candidate world orientation of {@code bB}
+	 * @param worldTime simulation timestamp in milliseconds
+	 * @return maximum penetration depth in meters, or {@code 0} if separated
+	 */
 	private float testBodyVsBodyOverlap(BodyState bA, WWVector posA, WWQuaternion rotA,
 	                                    BodyState bB, WWVector posB, WWQuaternion rotB,
 	                                    long worldTime) {
@@ -1283,6 +1608,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return (maxOv > 0.000002f) ? maxOv : 0.0f;
 	}
 
+	/**
+	 * Performs swept continuous collision detection (CCD) across dynamic-dynamic and dynamic-static
+	 * pairs over the step interval {@code t in [0, 1]} to prevent tunneling on high-speed motion,
+	 * thin obstacles, or fresh impacts.
+	 * <p>
+	 * Pairs passing the broadphase swept-slab test and initially separated at {@code t = 0} are
+	 * march-sampled and refined via 10-step bisection to determine the earliest time of impact (TOI).
+	 * Affected bodies are rewound to {@code TOI + skin} and store their remaining step fraction in
+	 * {@link BodyState#ccdRemFrac} for post-impulse advancement in {@link #commitBodiesAndAdvancePostToi}.
+	 *
+	 * @param objects         world object array
+	 * @param lastObjectIndex highest valid index in {@code objects}
+	 * @param worldTime       target simulation timestamp in milliseconds
+	 */
 	private void runSweptCcd(WWObject[] objects, int lastObjectIndex, long worldTime) {
 		int bodyCount = activeBodies.size();
 		for (int i = 0; i < bodyCount; i++) {
@@ -1520,6 +1859,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Accumulates world-space self-forces (velocity-clamped thrust, velocity-clamped angular torque,
+	 * and gravity) for a standalone physical body {@code b} into {@link BodyState#totalForce} and
+	 * {@link BodyState#totalTorque}.
+	 *
+	 * @param b standalone active body state
+	 */
 	private void accumulateSingleSelfForces(BodyState b) {
 		WWObject object = b.root;
 		WWVector thrust = object.getThrust();
@@ -1574,6 +1920,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Accumulates mass-weighted thrust, lever-arm torque about the compound center of mass,
+	 * local torque, and gravity across all physical members of glued assembly {@code b},
+	 * transforming net angular moments through the compound inverse inertia tensor.
+	 *
+	 * @param b compound active body state
+	 */
 	private void accumulateCompoundSelfForces(BodyState b) {
 		GluedAssembly asm = b.asm;
 		b.totalForce.zero();
@@ -1690,6 +2043,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Searches {@link #previousCollidedObjects} and {@link #previousPreviousCollidedObjects} for
+	 * an existing collision record between {@code a} and {@code b} regardless of argument order.
+	 *
+	 * @param a first object
+	 * @param b second object
+	 * @return matching {@link ObjectCollision}, or {@code null} if none exists
+	 */
 	private ObjectCollision findPreviousAnyOrder(WWObject a, WWObject b) {
 		int psize = previousCollidedObjects.size();
 		for (int k = 0; k < psize; k++) {
@@ -1708,6 +2069,21 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return null;
 	}
 
+	/**
+	 * Records an {@link ObjectCollision} entry in {@link #newCollidedObjects} for the pair
+	 * {@code (memA, memB)}, preserving the pair ordering from the previous frame when present
+	 * so sliding/audio streams remain continuous, and storing the overlap point in the first
+	 * object's local frame.
+	 *
+	 * @param memA     first colliding member
+	 * @param posA     world position of {@code memA}
+	 * @param rotA     world orientation of {@code memA}
+	 * @param memB     second colliding member
+	 * @param posB     world position of {@code memB}
+	 * @param rotB     world orientation of {@code memB}
+	 * @param ovPt     world-space contact/overlap point
+	 * @param ovVecAtoB overlap vector pointing from {@code memA} into {@code memB}
+	 */
 	private void addObjectCollisionForPair(WWObject memA, WWVector posA, WWQuaternion rotA,
 	                                       WWObject memB, WWVector posB, WWQuaternion rotB,
 	                                       WWVector ovPt, WWVector ovVecAtoB) {
@@ -1728,6 +2104,26 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Refines a discrete overlap between {@code probeObj} and {@code targetObj} by ray-casting
+	 * along {@code normalOut} from {@code probeObjCom} to {@code probeObj}'s outer surface (or
+	 * querying its directional support point) and testing {@code targetObj.getPenetration} there,
+	 * updating {@code outOvPt} and {@code outOvVec} if a deeper overlap is found.
+	 *
+	 * @param probeObj     object whose surface is probed
+	 * @param probeObjPos  world origin of {@code probeObj}
+	 * @param probeObjRot  world orientation of {@code probeObj}
+	 * @param probeObjCom  world center of mass of {@code probeObj}
+	 * @param comOffsetLen length of COM offset from {@code probeObjPos}
+	 * @param targetObj    opposing object tested for penetration
+	 * @param targetPos    world origin of {@code targetObj}
+	 * @param targetRot    world orientation of {@code targetObj}
+	 * @param normalOut    unit contact normal pointing from {@code probeObj} into {@code targetObj}
+	 * @param worldTime    simulation timestamp in milliseconds
+	 * @param outOvPt      in/out deepest overlap point in world space
+	 * @param outOvVec     in/out overlap vector from {@code probeObj} into {@code targetObj}
+	 * @return surface ray distance from {@code probeObjCom}, or {@code -1} if not ray-refinable
+	 */
 	private float tryRefineOneSide(WWObject probeObj, WWVector probeObjPos, WWQuaternion probeObjRot, WWVector probeObjCom, float comOffsetLen,
 	                               WWObject targetObj, WWVector targetPos, WWQuaternion targetRot,
 	                               WWVector normalOut, long worldTime, WWVector outOvPt, WWVector outOvVec) {
@@ -1766,6 +2162,32 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return -1.0f;
 	}
 
+	/**
+	 * Performs resting-contact persistence probing along {@code prevNormalDir} when discrete overlap
+	 * detection reports zero overlap between two previously colliding bodies.
+	 * <p>
+	 * Checks the previous local contact point, the COM ray along {@code prevNormalDir}, and tilted
+	 * support-point candidates. When the body is pressed toward the surface and not separating beyond
+	 * tolerance, probes across a small skin gap to synthesize a flush resting contact ({@code outResting[0] = true}).
+	 *
+	 * @param probeObj      object being probed for persistent contact
+	 * @param probeObjPos   world origin of {@code probeObj}
+	 * @param probeObjRot   world orientation of {@code probeObj}
+	 * @param probeObjCom   world center of mass of {@code probeObj}
+	 * @param comOffsetLen  COM offset length
+	 * @param probeBody     body state owning {@code probeObj}
+	 * @param targetObj     supporting object
+	 * @param targetPos     world origin of {@code targetObj}
+	 * @param targetRot     world orientation of {@code targetObj}
+	 * @param prevNormalDir unit contact normal from the previous frame
+	 * @param prevSameOrder previous collision record in matching object order, if any
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param deltaTime     step duration in seconds
+	 * @param outOvPt       destination for the detected/resting contact point
+	 * @param outOvVec      destination for the overlap or synthetic resting normal vector
+	 * @param outResting    single-element flag set to {@code true} if a flush resting contact was synthesized
+	 * @return surface ray distance along {@code prevNormalDir}, or {@code -1} if unavailable
+	 */
 	private float tryRestingProbeOneSide(WWObject probeObj, WWVector probeObjPos, WWQuaternion probeObjRot, WWVector probeObjCom,
 	                                     float comOffsetLen, BodyState probeBody,
 	                                     WWObject targetObj, WWVector targetPos, WWQuaternion targetRot,
@@ -1936,6 +2358,29 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	private final boolean[] restingFlagOut = new boolean[1];
 
+	/**
+	 * Tests a single member pair {@code (memA, memB)} for solid or fluid interaction.
+	 * <p>
+	 * Fluid overlaps immediately accumulate buoyancy and hydrodynamic drag into the physical body's
+	 * {@code totalForce}/{@code totalTorque}. Solid overlaps undergo bidirectional ray/support
+	 * refinement (or resting-contact persistence probing when previously touching) and emit a
+	 * {@link MemberContact} into {@link #memberContacts}.
+	 *
+	 * @param bA         body state of {@code memA}
+	 * @param memA       first member object
+	 * @param posA       world origin of {@code memA}
+	 * @param rotA       world orientation of {@code memA}
+	 * @param comA       world center of mass of {@code memA}
+	 * @param comOffLenA COM offset length of {@code memA}
+	 * @param bB         body state of {@code memB}, or {@code null} if {@code memB} is static
+	 * @param memB       second member object
+	 * @param posB       world origin of {@code memB}
+	 * @param rotB       world orientation of {@code memB}
+	 * @param comB       world center of mass of {@code memB}
+	 * @param comOffLenB COM offset length of {@code memB}
+	 * @param worldTime  simulation timestamp in milliseconds
+	 * @param deltaTime  step duration in seconds
+	 */
 	private void detectMemberContactPair(BodyState bA, WWObject memA, WWVector posA, WWQuaternion rotA, WWVector comA, float comOffLenA,
 	                                     BodyState bB, WWObject memB, WWVector posB, WWQuaternion rotB, WWVector comB, float comOffLenB,
 	                                     long worldTime, float deltaTime) {
@@ -2080,6 +2525,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		memberContacts.add(mc);
 	}
 
+	/**
+	 * Stage 1 of the global pipeline: accumulates self-forces for every active body, evaluates
+	 * fluid buoyancy/drag and static-solid contacts against non-physical world objects, and
+	 * detects unordered dynamic-dynamic member contacts across all active body pairs.
+	 *
+	 * @param objects         world object array
+	 * @param lastObjectIndex highest valid index in {@code objects}
+	 * @param worldTime       simulation timestamp in milliseconds
+	 * @param deltaTime       step duration in seconds
+	 */
 	private void collectForcesAndContacts(WWObject[] objects, int lastObjectIndex, long worldTime, float deltaTime) {
 		int bodyCount = activeBodies.size();
 		for (int i = 0; i < bodyCount; i++) {
@@ -2190,6 +2645,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Appends unit normal {@code (nx, ny, nz)} to {@code b.supportNormals} if no nearly identical
+	 * normal ({@code dot > 0.999}) is already present.
+	 *
+	 * @param b    body state receiving the support normal
+	 * @param nx   unit normal X
+	 * @param ny   unit normal Y
+	 * @param nz   unit normal Z
+	 * @param self {@link NeonPhysicsThread} instance used to borrow a pooled vector
+	 */
 	private static void addUniqueSupportNormal(BodyState b, float nx, float ny, float nz, NeonPhysicsThread self) {
 		int count = b.supportNormals.size();
 		for (int i = 0; i < count; i++) {
@@ -2203,6 +2668,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		b.supportNormals.add(v);
 	}
 
+	/**
+	 * Returns {@code true} if body {@code b} already has a support normal aligned within roughly
+	 * 70 degrees ({@code dot > 0.35}) of {@code (nx, ny, nz)}, indicating transitive support capability.
+	 *
+	 * @param b  body state to inspect
+	 * @param nx candidate normal X
+	 * @param ny candidate normal Y
+	 * @param nz candidate normal Z
+	 * @return {@code true} if an aligned support normal exists
+	 */
 	private static boolean hasAlignedSupportNormal(BodyState b, float nx, float ny, float nz) {
 		int count = b.supportNormals.size();
 		for (int i = 0; i < count; i++) {
@@ -2214,6 +2689,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return false;
 	}
 
+	/**
+	 * Checks whether body {@code b} is completely constrained against both rotation and translation
+	 * along contact normal {@code n}, allowing it to act as a level-1 grounded platform.
+	 *
+	 * @param b body state to test
+	 * @param n contact normal direction
+	 * @return {@code true} if {@code b} has no rotational freedom and zero free translation along {@code n}
+	 */
 	private boolean isFullyLockedAlongNormal(BodyState b, WWVector n) {
 		if (b.root.freedomRotateX || b.root.freedomRotateY || b.root.freedomRotateZ) {
 			return false;
@@ -2223,6 +2706,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return Math.abs(supportNormTemp.dot(n)) < 1e-3f;
 	}
 
+	/**
+	 * Swaps {@code bA/member} and {@code bB/object2} inside {@code mc} and negates its overlap
+	 * vector and unit normal so that the upper/supported body becomes {@code bA}.
+	 *
+	 * @param mc member contact to invert in place
+	 */
 	private void flipMemberContact(MemberContact mc) {
 		BodyState tmpB = mc.bA;
 		mc.bA = mc.bB;
@@ -2261,10 +2750,25 @@ public class NeonPhysicsThread extends PhysicsThread {
 		mc.cachedRayDepth = -1.0f;
 	}
 
+	/**
+	 * Maps {@link BodyState#groundedLevel} to a sortable rank where ungrounded bodies ({@code < 0})
+	 * sort above all grounded levels ({@code Integer.MAX_VALUE}).
+	 *
+	 * @param level body grounded level ({@code 1} = on static ground, {@code -1} = airborne)
+	 * @return rank value for contact orientation
+	 */
 	private static int levelRank(int level) {
 		return (level < 0) ? Integer.MAX_VALUE : level;
 	}
 
+	/**
+	 * Stage 2 of the global pipeline: seeds {@code groundedLevel = 1} from static and locked-platform
+	 * contacts, runs BFS propagation up the stacking graph, orients dynamic {@link MemberContact}s so
+	 * the higher-ranked body is {@code bA}, groups coplanar contacts on glued assemblies into
+	 * {@link ContactManifold}s, and pre-measures and caches each manifold's support patch.
+	 *
+	 * @param worldTime simulation timestamp in milliseconds
+	 */
 	private void buildSupportGraphAndManifolds(long worldTime) {
 		int contactCount = memberContacts.size();
 		// 1. Seed groundedLevel = 1 from static solid contacts
@@ -2392,6 +2896,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Copies body {@code b}'s current Stage 3/4 pose, COM, velocity, angular velocity, and net
+	 * forces into {@link NeonPhysicsThread}'s working scratch vectors.
+	 *
+	 * @param b source body state
+	 */
 	private void loadBodyToScratch(BodyState b) {
 		b.pos.copyInto(position);
 		b.rot.copyInto(rotation);
@@ -2406,6 +2916,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		b.totalTorque.copyInto(totalTorque);
 	}
 
+	/**
+	 * Writes the working scratch velocity, angular velocity, total force, and total torque back
+	 * into {@code b}.
+	 *
+	 * @param b destination body state
+	 */
 	private void storeScratchToBody(BodyState b) {
 		velocity.copyInto(b.vel);
 		angularVelocity.copyInto(b.angVel);
@@ -2413,6 +2929,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		totalTorque.copyInto(b.totalTorque);
 	}
 
+	/**
+	 * Probes and caches the contact geometry, tangent frame {@code (t1, t2)}, support-patch bounds
+	 * (via two-depth Richardson extrapolation on both bodies), PGS vertex coordinates, material
+	 * coefficients, Stage 3 local anchors, and {@link FlatBrace} records for {@code m}.
+	 *
+	 * @param m         contact manifold to measure and populate
+	 * @param worldTime simulation timestamp in milliseconds
+	 */
 	private void measureAndCacheManifoldPatch(ContactManifold m, long worldTime) {
 		BodyState bA = m.bA;
 		loadBodyToScratch(bA);
@@ -3238,6 +3762,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Tests whether {@code worldPt} lies within any centered flat-support brace recorded on {@code bB}
+	 * aligned with normal {@code n}, transforming each brace from {@code bB}'s original pose to its
+	 * current Stage 3 pose. Used to suppress spurious tipping rotation of a supporting body when a
+	 * stacked body pushes inside {@code bB}'s own flat floor-support patch.
+	 *
+	 * @param bB      supporting body state
+	 * @param worldPt world-space contact point on {@code bB}
+	 * @param n       contact normal pointing from {@code bA} into {@code bB}
+	 * @return {@code true} if {@code worldPt} falls within an aligned flat brace on {@code bB}
+	 */
 	private boolean isPointInsideFlatBrace(BodyState bB, WWVector worldPt, WWVector n) {
 		int count = bB.flatBraces.size();
 		for (int i = 0; i < count; i++) {
@@ -3269,6 +3804,29 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return false;
 	}
 
+	/**
+	 * Performs a single generalized (translational + rotational) Gauss-Seidel positional projection
+	 * step for one contact anchor between {@code bA} and {@code bB} (or static world point {@code pBStatic}).
+	 * <p>
+	 * Computes generalized inverse effective masses {@code w = m^-1 * (transDot + (r x n)^T I^-1 (r x n))},
+	 * applies proportional linear and exponential-map angular corrections (clamping flat-face settling
+	 * tilts and capping per-step rotation at 0.15 rad), and absorbs any remaining linear penetration
+	 * translationally so no overlap persists.
+	 *
+	 * @param bA               upper/supported body state
+	 * @param bB               lower/supporting dynamic body state, or {@code null} for static contacts
+	 * @param n                unit contact normal pointing from {@code bA} into {@code bB}
+	 * @param rAComLoc         contact anchor on {@code bA} in {@code bA}'s COM-local frame
+	 * @param rBComLoc         contact anchor on {@code bB} in {@code bB}'s COM-local frame
+	 * @param pBStatic         world-space surface point on static {@code bB} when {@code bB == null}
+	 * @param lockRotA         if {@code true}, suppresses angular correction on {@code bA}
+	 * @param lockRotB         if {@code true}, suppresses angular correction on {@code bB}
+	 * @param allowSettleClamp whether to cap tilting rotation toward {@code settleNLocal}
+	 * @param settleDot        alignment {@code settleNormal . n} from manifold setup
+	 * @param settleNLocal     {@code settleNormal} in {@code bA}'s local frame
+	 * @param forceInfiniteB   if {@code true}, treats {@code bB} as having infinite mass (shock pass)
+	 * @param penBias          allowed resting skin bias in meters subtracted from penetration depth
+	 */
 	private void resolveSingleStage3Contact(BodyState bA, BodyState bB, WWVector n,
 	                                        WWVector rAComLoc, WWVector rBComLoc, WWVector pBStatic,
 	                                        boolean lockRotA, boolean lockRotB,
@@ -3456,6 +4014,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Dispatches Stage 3 generalized positional separation for {@code m}, running either as a single
+	 * manifold anchor (for standalone bodies or centered/uniform compound contacts) or iterating over
+	 * individual member contacts when a multi-member compound body exhibits non-uniform overlap depths.
+	 *
+	 * @param m              contact manifold to project
+	 * @param forceInfiniteB {@code true} during bottom-to-top shock propagation to treat {@code bB} as immovable
+	 */
 	private void runStage3Manifold(ContactManifold m, boolean forceInfiniteB) {
 		float penBias = m.restingContact ? 0.00015f : 0.0f;
 		if (!m.multiMemberStage3) {
@@ -3491,6 +4057,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Checks whether body {@code b} already has a Stage 1 static manifold or a previously discovered
+	 * Stage 3 extra static manifold with {@code obj2}.
+	 *
+	 * @param b               body state to inspect
+	 * @param obj2            static world object
+	 * @param extraCheckLimit number of entries in {@link #stage3ExtraManifolds} to scan
+	 * @return {@code true} if a static manifold with {@code obj2} already exists
+	 */
 	private boolean hasStaticManifoldWith(BodyState b, WWObject obj2, int extraCheckLimit) {
 		int sCount = b.staticManifolds.size();
 		for (int i = 0; i < sCount; i++) {
@@ -3510,6 +4085,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return false;
 	}
 
+	/**
+	 * Records a newly discovered Stage 3 static blocking normal on {@code b.extraStaticNormals}
+	 * if no nearly identical normal ({@code dot > 0.999}) is already present, ensuring subsequent
+	 * {@link #computeFreeDirectionForBody} calls respect the newly contacted wall/floor.
+	 *
+	 * @param b body state to update
+	 * @param n unit contact normal pointing into the static obstacle
+	 */
 	private void addUniqueExtraStaticNormal(BodyState b, WWVector n) {
 		int count = b.extraStaticNormals.size();
 		for (int i = 0; i < count; i++) {
@@ -3523,6 +4106,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 		b.extraStaticNormals.add(v);
 	}
 
+	/**
+	 * Stage 3 of the global pipeline: resolves positional overlaps across all active manifolds via
+	 * 8 alternating Gauss-Seidel passes followed by a bottom-to-top shock propagation sweep.
+	 * <p>
+	 * Afterward, performs up to 2 outer re-detection passes to catch secondary static overlaps
+	 * induced by Stage 3 displacement (for example, a wall-backed body pushed into the wall by
+	 * another dynamic body) and re-projects until separated.
+	 *
+	 * @param objects         world object array
+	 * @param lastObjectIndex highest valid index in {@code objects}
+	 * @param worldTime       simulation timestamp in milliseconds
+	 */
 	private void runGeneralizedPositionalSeparation(WWObject[] objects, int lastObjectIndex, long worldTime) {
 		int mCount = activeManifolds.size();
 		if (mCount == 0) {
@@ -3669,6 +4264,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 		stage3ExtraManifolds.clear();
 	}
 
+	/**
+	 * Stage 4 of the global pipeline: resolves all owned contact manifolds in descending order of
+	 * {@link BodyState#groundedLevel} (top of stacks downward to ground) so upper bodies' transmitted
+	 * normal loads propagate cleanly onto lower supporting bodies, then integrates each body's
+	 * remaining net force and torque into velocity. Dynamic manifolds are solved before static
+	 * manifolds on each body, and any dirty static supports are refined in {@link #runStaticSupportPostPass}.
+	 *
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param deltaTime     step duration in seconds
+	 * @param queuedUpdates optional deferred update queue when {@link #queueUpdates} is enabled
+	 */
 	private void resolveManifoldsTopDown(long worldTime, float deltaTime, ArrayList<QueuedUpdate> queuedUpdates) {
 		int bodyCount = activeBodies.size();
 		int maxLevel = 0;
@@ -3747,6 +4353,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Applies a velocity-level PGS impulse increment {@code appliedJ1} (in velocity units for {@code bA})
+	 * to {@code bA}'s linear and angular velocities, and optionally the equal-and-opposite mass-scaled
+	 * reaction to {@code bB}.
+	 *
+	 * @param m            manifold being solved
+	 * @param appliedJ1    scalar impulse divided by {@code bA}'s effective mass
+	 * @param dirA         unit/projected linear direction on {@code bA}
+	 * @param rotDeltaVecA {@code I_A^-1 (r_A x n)} angular velocity sensitivity vector on {@code bA}
+	 * @param dirB         unit/projected linear direction on {@code bB}
+	 * @param rotDeltaVecB {@code I_B^-1 (r_B x n)} angular velocity sensitivity vector on {@code bB}
+	 * @param modifyB      {@code true} to apply the reaction impulse to {@code bB}
+	 */
 	private void applyPgsVelImpulse(ContactManifold m, float appliedJ1,
 	                                WWVector dirA, WWVector rotDeltaVecA,
 	                                WWVector dirB, WWVector rotDeltaVecB,
@@ -3777,6 +4396,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Loads the opposing body {@code B}'s current COM velocity, angular velocity (in rad/s),
+	 * lever arm {@link #pgsR2}, and resulting contact-point velocity {@link #pgsV2Contact} into
+	 * PGS scratch fields for manifold {@code m}.
+	 *
+	 * @param m contact manifold whose B-side velocity is queried
+	 */
 	private void loadPgsBVelocity(ContactManifold m) {
 		if (m.bB != null) {
 			BodyState bB = m.bB;
@@ -3800,6 +4426,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 		pgsV2Contact.set(pgsVelB).add(obj2SpinVel);
 	}
 
+	/**
+	 * Executes one Projected Gauss-Seidel (PGS) velocity-constraint pass over manifold {@code m}'s
+	 * support points (plus optional Coulomb cone friction relaxation), clamping accumulated normal
+	 * impulses to {@code >= 0} and tangential impulses within {@code mu_k * J_n}.
+	 *
+	 * @param m              contact manifold to relax
+	 * @param forceInfiniteB {@code true} to treat {@code bB} as immovable (velocity shock pass)
+	 * @param solveFriction  {@code true} to solve tangential Coulomb friction after normal points
+	 * @param passIdx        pass parity index used to alternate forward/backward point sweep order
+	 * @return maximum normal velocity violation magnitude encountered across the manifold points
+	 */
 	private float solvePgsManifoldPass(ContactManifold m, boolean forceInfiniteB, boolean solveFriction, int passIdx) {
 		BodyState bA = m.bA;
 		float invDeg = 1.0f / FastMath.TODEGREES;
@@ -4013,6 +4650,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return maxDeltaV;
 	}
 
+	/**
+	 * Stage 5 of the global pipeline: checks whether any manifold still exhibits approaching
+	 * post-integration normal velocity and, if so, runs up to 40 alternating PGS velocity-relaxation
+	 * passes followed by 1 bottom-to-top velocity shock pass. Finally zeroes sub-noise angular velocity
+	 * dust ({@code < 0.01 deg/s}) on torque-free bodies.
+	 */
 	private void runPostIntegrationVelocityPgs() {
 		int mCount = activeManifolds.size();
 		if (mCount > 0) {
@@ -4083,6 +4726,22 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Swept-tests a secondary post-TOI motion from {@code (curPos, curRot)} to {@code (targetPos, targetRot)}
+	 * against all solid world objects, returning the largest safe fraction {@code t in [0, 1]}
+	 * before overlapping another obstacle so a CCD-rewound body does not tunnel during its remaining
+	 * substep fraction.
+	 *
+	 * @param b               body advancing through its post-TOI remainder
+	 * @param curPos          rewound pose origin at start of remainder
+	 * @param curRot          rewound orientation at start of remainder
+	 * @param targetPos       candidate end-of-step origin
+	 * @param targetRot       candidate end-of-step orientation
+	 * @param objects         world object array
+	 * @param lastObjectIndex highest valid index in {@code objects}
+	 * @param worldTime       simulation timestamp in milliseconds
+	 * @return safe advance fraction in {@code [0, 1]}
+	 */
 	private float clampSecondaryAdvance(BodyState b, WWVector curPos, WWQuaternion curRot,
 	                                    WWVector targetPos, WWQuaternion targetRot,
 	                                    WWObject[] objects, int lastObjectIndex, long worldTime) {
@@ -4173,6 +4832,18 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return bestT;
 	}
 
+	/**
+	 * Stage 6 of the global pipeline: applies rotational and translational movement freedoms to each
+	 * active body, reconstructs origin velocity from COM velocity, integrates any remaining post-TOI
+	 * substep fraction ({@link BodyState#ccdRemFrac}) safely via {@link #clampSecondaryAdvance}, and
+	 * commits modified states back to the {@link WWObject}s (or queues them if {@link #queueUpdates} is true).
+	 *
+	 * @param objects         world object array
+	 * @param lastObjectIndex highest valid index in {@code objects}
+	 * @param worldTime       target simulation timestamp in milliseconds
+	 * @param deltaTime       step duration in seconds
+	 * @param queuedUpdates   deferred update list when {@link #queueUpdates} is true
+	 */
 	private void commitBodiesAndAdvancePostToi(WWObject[] objects, int lastObjectIndex,
 	                                           long worldTime, float deltaTime, ArrayList<QueuedUpdate> queuedUpdates) {
 		float invDeg = 1.0f / FastMath.TODEGREES;
@@ -4280,7 +4951,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Looks up the collision record between object and object2 from the previous iteration.
+	 * Looks up the directional collision record for {@code (object, object2)} from the previous
+	 * simulation tick ({@link #previousCollidedObjects}).
+	 *
+	 * @param object  first object in the collision pair
+	 * @param object2 second object in the collision pair
+	 * @return matching {@link ObjectCollision}, or {@code null} if the pair did not collide last tick
 	 */
 	private ObjectCollision findPreviousCollision(WWObject object, WWObject object2) {
 		int psize = previousCollidedObjects.size();
@@ -4294,7 +4970,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Restricts a world-space displacement or linear velocity vector according to the object's local movement freedoms.
+	 * Restricts a world-space displacement or linear velocity vector {@code vec} in place according
+	 * to {@code object}'s local translational freedoms ({@code freedomMoveX/Y/Z}).
+	 *
+	 * @param vec    world-space vector to clamp in place
+	 * @param object object defining local movement freedoms
+	 * @param rot    world orientation quaternion of {@code object}
 	 */
 	private void applyMovementFreedom(WWVector vec, WWObject object, WWQuaternion rot) {
 		if (object.freedomMoveX && object.freedomMoveY && object.freedomMoveZ) {
@@ -4320,6 +5001,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		WWObject.rotate(vec, rot);
 	}
 
+	/**
+	 * Returns {@code true} if {@code obj} is either {@code root} itself or a member of compound
+	 * assembly {@code asm}.
+	 *
+	 * @param obj  candidate object
+	 * @param root body root object
+	 * @param asm  compound assembly, or {@code null} for standalone bodies
+	 * @return {@code true} if {@code obj} belongs to the body
+	 */
 	private boolean isBodyMember(WWObject obj, WWObject root, GluedAssembly asm) {
 		if (obj == root) {
 			return true;
@@ -4327,6 +5017,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return asm != null && getAssemblyFor(obj) == asm;
 	}
 
+	/**
+	 * Scans a collision list for any active solid static support contact involving {@code root}
+	 * (or any member of {@code asm}).
+	 *
+	 * @param list collision list to scan (e.g., {@link #newCollidedObjects} or {@link #previousCollidedObjects})
+	 * @param root body root object
+	 * @param asm  compound assembly, or {@code null} for standalone bodies
+	 * @return {@code true} if the body is supported by at least one solid static object
+	 */
 	private boolean hasStaticSupportIn(ArrayList<ObjectCollision> list, WWObject root, GluedAssembly asm) {
 		int size = list.size();
 		for (int k = 0; k < size; k++) {
@@ -4343,7 +5042,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 	 * Filters a world-space direction or displacement vector {@code dir} for physical body {@code root2}
 	 * (and optional compound assembly {@code asm2}) into {@code outDir}, respecting {@code root2}'s
 	 * movement freedoms and projecting out components that push into any solid static supports
-	 * currently in contact with {@code root2}.
+	 * currently in contact with {@code root2} (using {@link BodyState#staticManifolds} and
+	 * {@link BodyState#extraStaticNormals} in the global pipeline, or collision lists as fallback).
+	 *
+	 * @param dir      unconstrained world-space direction or impulse vector
+	 * @param root2    target physical body root
+	 * @param asm2     compound assembly owning {@code root2}, or {@code null} if standalone
+	 * @param root2Rot world orientation quaternion of {@code root2}
+	 * @param outDir   destination vector receiving the constrained free direction
 	 */
 	private void computeFreeDirectionForBody(WWVector dir, WWObject root2, GluedAssembly asm2, WWQuaternion root2Rot, WWVector outDir) {
 		outDir.set(dir);
@@ -4416,6 +5122,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		applyMovementFreedom(outDir, root2, root2Rot);
 	}
 
+	/**
+	 * Advances the double-buffered per-body transmitted-load arrays to a new physics frame,
+	 * promoting {@code nextTransLoad*} into {@code currTransLoad*}, zeroing working accumulators,
+	 * and clearing {@link #dirtyStaticSupportRoots}.
+	 *
+	 * @param lastObjectIndex highest valid object ID in the world
+	 */
 	private void beginTransmittedLoadFrame(int lastObjectIndex) {
 		int needed = Math.max(0, lastObjectIndex + 1);
 		if (currTransLoadX.length < needed) {
@@ -4454,6 +5167,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		transLoadCount = needed;
 	}
 
+	/**
+	 * Accumulates unconsumed normal load (in momentum units {@code mass * deltaV}) transmitted by
+	 * {@code root} into static supports during the main pass, so a subsequent
+	 * {@link #markDirtyStaticSupportRoot} post-pass can recompute friction and reaction loads.
+	 *
+	 * @param root        body root resting on static geometry
+	 * @param normal      unit contact normal into the static support
+	 * @param remMomentum residual normal impulse in momentum units
+	 */
 	private void addStaticRemainingLoad(WWObject root, WWVector normal, float remMomentum) {
 		if (root == null || !root.physical || remMomentum <= 0.000001f) {
 			return;
@@ -4467,6 +5189,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		staticRemLoadZ[id] += normal.z * remMomentum;
 	}
 
+	/**
+	 * Marks a lower supporting body {@code root2} as dirty if it was already processed earlier in the
+	 * current frame and has static supports, scheduling it for {@link #runStaticSupportPostPass} so
+	 * newly transmitted loads from upper bodies are properly reacted against the static floor.
+	 *
+	 * @param root2 supporting body root whose velocity/load changed
+	 * @param asm2  compound assembly of {@code root2}, or {@code null}
+	 */
 	private void markDirtyStaticSupportRoot(WWObject root2, GluedAssembly asm2) {
 		if (root2 == null || !root2.physical) {
 			return;
@@ -4482,6 +5212,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Re-projects static support contacts for every body in {@link #dirtyStaticSupportRoots} after
+	 * upper bodies finish pushing on them, consuming any newly accumulated transmitted loads.
+	 *
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param deltaTime     step duration in seconds
+	 * @param queuedUpdates optional deferred update queue
+	 */
 	private void runStaticSupportPostPass(long worldTime, float deltaTime, ArrayList<QueuedUpdate> queuedUpdates) {
 		inStaticPostPass = true;
 		try {
@@ -4521,6 +5259,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Re-resolves all solid static support contacts for a standalone physical {@code object} during
+	 * the static-support post-pass using its updated velocity and newly transmitted load.
+	 *
+	 * @param object        standalone physical body
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param deltaTime     step duration in seconds
+	 * @param queuedUpdates optional deferred update queue
+	 */
 	private void reprojectSingleStaticSupports(WWObject object, long worldTime, float deltaTime, ArrayList<QueuedUpdate> queuedUpdates) {
 		BodyState b = usingGlobalPipeline ? getBodyByObject(object) : null;
 		if (b != null) {
@@ -4655,6 +5402,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Re-resolves all solid static support contact manifolds for a glued compound assembly {@code asm}
+	 * during the static-support post-pass using its updated velocity and newly transmitted load.
+	 *
+	 * @param asm           glued compound assembly
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param deltaTime     step duration in seconds
+	 * @param queuedUpdates optional deferred update queue
+	 */
 	private void reprojectCompoundStaticSupports(GluedAssembly asm, long worldTime, float deltaTime, ArrayList<QueuedUpdate> queuedUpdates) {
 		WWObject root = asm.root;
 		BodyState b = usingGlobalPipeline ? getBodyByObject(root) : null;
@@ -4847,6 +5603,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Marks {@code root} as processed for the current frame and loads its incoming transmitted
+	 * load vector into {@link #remainingTransLoad}.
+	 *
+	 * @param root active body root object
+	 */
 	private void loadRemainingTransmittedLoad(WWObject root) {
 		int id = (root != null) ? root.getId() : -1;
 		if (id >= 0 && id < transLoadCount) {
@@ -4857,6 +5619,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Projects and consumes the positive component of {@link #remainingTransLoad} along {@code normal},
+	 * converting from momentum units to velocity-impulse units via {@code invMass1}.
+	 *
+	 * @param normal   unit contact normal pointing into the supporting surface
+	 * @param invMass1 reciprocal effective mass of the supported body
+	 * @return transmitted normal velocity impulse {@code deltaV_n >= 0}
+	 */
 	private float consumeTransmittedLoadAlong(WWVector normal, float invMass1) {
 		float proj = remainingTransLoad.dot(normal);
 		if (proj <= 0.000001f) {
@@ -4868,6 +5638,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return proj * invMass1;
 	}
 
+	/**
+	 * Records a momentum impulse blocked by static supports on {@code root2} into either
+	 * {@code currTransLoad*} (if {@code root2} has not been processed yet this frame) or
+	 * {@code nextTransLoad*} (for next frame / static post-pass).
+	 *
+	 * @param root2          receiving physical body root
+	 * @param blockedImpulse blocked impulse vector in momentum units ({@code mass * deltaV})
+	 */
 	private void addTransmittedLoadVector(WWObject root2, WWVector blockedImpulse) {
 		if (root2 == null || !root2.physical) {
 			return;
@@ -4891,8 +5669,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Computes the world-space external translational acceleration (gravity + velocity-clamped thrust)
-	 * acting on physical body {@code root2} (or its compound assembly {@code asm2}).
+	 * Computes the world-space external translational acceleration (gravity plus velocity-clamped
+	 * thrust) acting on physical body {@code root2} (or mass-weighted across its compound assembly
+	 * {@code asm2}).
+	 *
+	 * @param root2    physical body root
+	 * @param asm2     compound assembly owning {@code root2}, or {@code null} if standalone
+	 * @param root2Rot world orientation quaternion of {@code root2}
+	 * @param vel2     current world-space linear velocity of {@code root2} (m/s)
+	 * @param outAccel destination vector receiving net external acceleration (m/s^2)
 	 */
 	private void computeBodyExternalAccel(WWObject root2, GluedAssembly asm2, WWQuaternion root2Rot, WWVector vel2, WWVector outAccel) {
 		outAccel.zero();
@@ -4970,6 +5755,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Computes the world-space minimum and maximum Z bounds of {@code obj} at pose {@code (pos, rot)}
+	 * using directional support-point queries (falling back to {@code +/- 0.5 * size.z}).
+	 *
+	 * @param obj       object whose vertical extent is queried
+	 * @param pos       world origin of {@code obj}
+	 * @param rot       world orientation of {@code obj}
+	 * @param outMinMax 2-element array receiving {@code [zMin, zMax]}
+	 */
 	private void getWorldZBounds(WWObject obj, WWVector pos, WWQuaternion rot, float[] outMinMax) {
 		suppLocalDir.set(0.0f, 0.0f, 1.0f);
 		rot.antirotateVector(suppLocalDir);
@@ -4990,9 +5784,22 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Applies orientation-aware Archimedes buoyancy at the true center of buoyancy (producing
-	 * buoyant righting torque) and mass-, size-, and area-dependent linear+quadratic fluid drag
-	 * integrated analytically so high friction or large time steps never overshoot or oscillate.
+	 * Applies orientation-aware Archimedes buoyancy at the true submerged center of buoyancy
+	 * (including depth-compressed fluid density and buoyant righting torque about {@code bodyRoot}'s
+	 * center of mass), along with analytically integrated linear+quadratic translational and
+	 * rotational fluid drag so high friction or large time steps remain unconditionally stable.
+	 *
+	 * @param shape     solid member immersed in {@code fluid}
+	 * @param bodyRoot  physical body root receiving the resulting force and torque
+	 * @param asm       compound assembly owning {@code bodyRoot}, or {@code null} if standalone
+	 * @param shapePos  world origin position of {@code shape}
+	 * @param shapeRot  world orientation quaternion of {@code shape}
+	 * @param fluid     non-solid fluid object
+	 * @param fluidPos  world origin position of {@code fluid}
+	 * @param fluidRot  world orientation quaternion of {@code fluid}
+	 * @param bodyMass  total mass of {@code bodyRoot}'s rigid body
+	 * @param worldTime simulation timestamp in milliseconds
+	 * @param deltaTime step duration in seconds
 	 */
 	private void applyFluidBuoyancyAndDrag(WWObject shape, WWObject bodyRoot, GluedAssembly asm,
 	                                       WWVector shapePos, WWQuaternion shapeRot,
@@ -5152,7 +5959,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Restricts a world-space angular velocity vector according to the object's local rotational freedoms.
+	 * Restricts a world-space angular velocity vector {@code angularVel} in place according to
+	 * {@code object}'s local rotational freedoms ({@code freedomRotateX/Y/Z}).
+	 *
+	 * @param angularVel world-space angular velocity vector to clamp in place
+	 * @param object     object defining local rotational freedoms
+	 * @param rot        world orientation quaternion of {@code object}
 	 */
 	private void applyRotationFreedom(WWVector angularVel, WWObject object, WWQuaternion rot) {
 		if (object.freedomRotateX && object.freedomRotateY && object.freedomRotateZ) {
@@ -5179,9 +5991,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Applies the world-space inverse principal inertia tensor (per unit mass) of object to vec, writing to out.
-	 * Uses the shape's true moment of inertia (falling back to unit inertia when mass is zero), rotated by
-	 * its orientation and respecting rotational freedoms (freedomRotateX/Y/Z).
+	 * Applies the world-space inverse principal inertia tensor (per unit mass) of {@code object}
+	 * to angular impulse {@code vec}, writing {@code I^-1 * vec} into {@code out}. Uses the
+	 * shape's true moment of inertia (falling back to unit inertia when mass is zero), rotated
+	 * into world space and respecting rotational freedoms ({@code freedomRotateX/Y/Z}).
+	 *
+	 * @param vec    world-space angular impulse vector
+	 * @param object standalone body object
+	 * @param rot    world orientation quaternion of {@code object}
+	 * @param out    destination vector receiving {@code I^-1 * vec}
 	 */
 	private void applyInverseInertia(WWVector vec, WWObject object, WWQuaternion rot, WWVector out) {
 		out.set(vec);
@@ -5206,8 +6024,21 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Finds the distance from rayOrigin along unitDir to the outermost boundary of object (whose origin is objPos)
-	 * using getPenetration. Returns -1 if rayOrigin itself is not inside the solid volume.
+	 * Finds the distance from {@code rayOrigin} along {@code unitDir} to the outermost solid boundary
+	 * of {@code object} (whose origin is {@code objPos}) using {@code getPenetration}.
+	 * <p>
+	 * When {@code rayOrigin} itself lies in free space (such as inside a hollow cavity or torus hole),
+	 * probes near the directional support boundary, ellipsoid approximation, and uniformly spaced ray
+	 * samples before running a 16-step bisection to locate the outer exit surface.
+	 *
+	 * @param object    target object to ray-probe
+	 * @param objPos    world origin of {@code object}
+	 * @param rayOrigin world-space starting point of the ray
+	 * @param rot       world orientation quaternion of {@code object}
+	 * @param worldTime simulation timestamp in milliseconds
+	 * @param unitDir   normalized ray direction in world space
+	 * @param maxDist   maximum search distance along {@code unitDir}
+	 * @return distance along {@code unitDir} to the outermost surface, or {@code -1.0f} if no solid intersection is found
 	 */
 	private float findSurfaceDistance(WWObject object, WWVector objPos, WWVector rayOrigin, WWQuaternion rot, long worldTime, WWVector unitDir, float maxDist) {
 		probePoint.set(rayOrigin);
@@ -5308,7 +6139,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Finds how far object (whose origin is objPos) extends from an arbitrary interior base point along tangentDir.
+	 * Finds how far {@code object} (whose origin is {@code objPos}) extends from an interior base
+	 * point {@code (baseX, baseY, baseZ)} along {@code tangentDir} using a 10-step binary search.
+	 *
+	 * @param object     target object to measure
+	 * @param objPos     world origin of {@code object}
+	 * @param rot        world orientation quaternion of {@code object}
+	 * @param worldTime  simulation timestamp in milliseconds
+	 * @param baseX      interior probe origin X
+	 * @param baseY      interior probe origin Y
+	 * @param baseZ      interior probe origin Z
+	 * @param tangentDir normalized tangent direction to probe along
+	 * @param maxExtent  upper distance bound for the binary search
+	 * @return solid extent along {@code tangentDir}, or {@code 0.0f} if the base point is outside {@code object}
 	 */
 	private float findExtentFromPoint(WWObject object, WWVector objPos, WWQuaternion rot, long worldTime,
 	                                  float baseX, float baseY, float baseZ, WWVector tangentDir, float maxExtent) {
@@ -5338,11 +6181,28 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of object (whose origin is objPos) along tangentDir starting from anchorPoint,
-	 * shifted inward along -normalDir by two probe depths using Richardson extrapolation (2*w(d) - w(4*d)).
-	 * Curved surfaces and pointed corners evaluate to 0; flat faces and straight edges evaluate to their exact extent.
-	 * When pullInTangentPlane is true, anchorPoint is nudged slightly toward the comCenter ray purely in the
-	 * tangent plane (never along normalDir) so boundary corners start strictly inside without skewing the 1:4 depth ratio.
+	 * Measures the flat support extent of {@code object} (whose origin is {@code objPos}) along
+	 * {@code tangentDir} starting from {@code anchorPoint}, shifted inward along {@code -normalDir}
+	 * at two probe depths using Richardson extrapolation ({@code 2*w(d) - w(4*d)}).
+	 * <p>
+	 * Curved surfaces and pointed corners evaluate to {@code 0}; flat faces and straight edges
+	 * evaluate to their true extent. When {@code pullInTangentPlane} is {@code true},
+	 * {@code anchorPoint} is nudged slightly toward the {@code comCenter} ray purely in the tangent
+	 * plane (and snapped outward to the boundary if strictly interior) so boundary corners start
+	 * cleanly without skewing the 1:4 depth ratio.
+	 *
+	 * @param object             object whose support extent is measured
+	 * @param objPos             world origin of {@code object}
+	 * @param comCenter          world center of mass of {@code object}
+	 * @param rot                world orientation quaternion of {@code object}
+	 * @param worldTime          simulation timestamp in milliseconds
+	 * @param anchorPoint        world-space starting anchor on or near the contact surface
+	 * @param normalDir          unit outward contact normal pointing out of {@code object}
+	 * @param refDepth           reference depth from {@code comCenter} to the contact plane
+	 * @param tangentDir         normalized tangent direction along which extent is measured
+	 * @param maxExtent          maximum extent search bound
+	 * @param pullInTangentPlane whether to nudge {@code anchorPoint} slightly inward toward {@code comCenter} in the tangent plane
+	 * @return measured flat support extent along {@code tangentDir}, or {@code 0.0f} for curved/point contacts
 	 */
 	private float measureFlatSupportExtentFromPoint(WWObject object, WWVector objPos, WWVector comCenter, WWQuaternion rot, long worldTime,
 	                                                WWVector anchorPoint, WWVector normalDir, float refDepth,
@@ -5428,7 +6288,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of object along tangentDir at surfaceDepth along normalDir from comCenter.
+	 * Measures the flat support extent of {@code object} along {@code tangentDir} at
+	 * {@code surfaceDepth} along {@code normalDir} from {@code comCenter}.
+	 *
+	 * @param object       object whose support extent is measured
+	 * @param objPos       world origin of {@code object}
+	 * @param comCenter    world center of mass of {@code object}
+	 * @param rot          world orientation quaternion of {@code object}
+	 * @param worldTime    simulation timestamp in milliseconds
+	 * @param normalDir    unit outward normal pointing out of {@code object}
+	 * @param surfaceDepth distance along {@code normalDir} from {@code comCenter} to the face
+	 * @param tangentDir   normalized tangent direction along which extent is measured
+	 * @param maxExtent    maximum extent search bound
+	 * @return measured flat support extent along {@code tangentDir}, or {@code 0.0f} if non-flat
 	 */
 	private float measureFlatSupportExtent(WWObject object, WWVector objPos, WWVector comCenter, WWQuaternion rot, long worldTime,
 	                                       WWVector normalDir, float surfaceDepth, WWVector tangentDir, float maxExtent) {
@@ -5441,8 +6313,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Finds the outermost solid extent of {@code shape} along {@code tangentDir} starting from {@code (baseX, baseY, baseZ)},
-	 * even when the base point itself lies inside a hollow cavity or torus hole.
+	 * Finds the outermost solid extent of {@code shape} along {@code tangentDir} starting from
+	 * {@code (baseX, baseY, baseZ)}, even when the base point itself lies inside a hollow cavity
+	 * or torus hole.
+	 *
+	 * @param shape      target shape to measure
+	 * @param shapePos   world origin of {@code shape}
+	 * @param shapeRot   world orientation quaternion of {@code shape}
+	 * @param worldTime  simulation timestamp in milliseconds
+	 * @param baseX      probe origin X
+	 * @param baseY      probe origin Y
+	 * @param baseZ      probe origin Z
+	 * @param tangentDir normalized tangent direction to scan along
+	 * @param maxExtent  upper extent bound
+	 * @return outermost solid distance along {@code tangentDir} within {@code [0, maxExtent]}
 	 */
 	private float findOutermostExtentFromHole(WWObject shape, WWVector shapePos, WWQuaternion shapeRot, long worldTime,
 	                                          float baseX, float baseY, float baseZ, WWVector tangentDir, float maxExtent) {
@@ -5546,8 +6430,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of a hollow or torus {@code object} along {@code tangentDir} at {@code faceDepth}
-	 * along {@code normalDir} from {@code comCenter} via two-depth Richardson extrapolation.
+	 * Measures the flat support extent of a hollow or torus {@code object} along {@code tangentDir}
+	 * at {@code faceDepth} along {@code normalDir} from {@code comCenter} via two-depth Richardson
+	 * extrapolation.
+	 *
+	 * @param object     hollow or annular object to measure
+	 * @param objPos     world origin of {@code object}
+	 * @param comCenter  world center of mass of {@code object}
+	 * @param rot        world orientation quaternion of {@code object}
+	 * @param worldTime  simulation timestamp in milliseconds
+	 * @param normalDir  unit outward contact normal pointing out of {@code object}
+	 * @param faceDepth  distance from {@code comCenter} to the contact face plane along {@code normalDir}
+	 * @param tangentDir normalized tangent direction along which extent is measured
+	 * @param maxExtent  upper extent bound
+	 * @return measured flat support extent along {@code tangentDir}, or {@code 0.0f} if curved/non-flat
 	 */
 	private float measureFlatSupportExtentHollow(WWObject object, WWVector objPos, WWVector comCenter, WWQuaternion rot, long worldTime,
 	                                             WWVector normalDir, float faceDepth, WWVector tangentDir, float maxExtent) {
@@ -5586,9 +6482,24 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of {@code object2} when the center ray lands over a hollow opening of {@code object2}.
-	 * Snaps {@code obj2Anchor} onto {@code object2}'s boundary plane using {@code boundarySample} and runs Richardson
-	 * extrapolation inward along {@code +contactNormal}.
+	 * Measures the flat support extent of {@code object2} when the center ray lands over a hollow
+	 * opening of {@code object2}. Snaps {@code obj2Anchor} onto {@code object2}'s boundary plane
+	 * using {@code boundarySample} and runs two-depth Richardson extrapolation inward along
+	 * {@code +contactNormal}.
+	 *
+	 * @param object2        supporting object being measured
+	 * @param obj2Pos        world origin of {@code object2}
+	 * @param rot2           world orientation quaternion of {@code object2}
+	 * @param worldTime      simulation timestamp in milliseconds
+	 * @param obj2Anchor     center-ray anchor point on the contact plane
+	 * @param boundarySample solid contact sample on {@code object2} used to snap onto its boundary plane
+	 * @param contactNormal  unit contact normal pointing inward into {@code object2}
+	 * @param refDepth       reference depth of the primary body
+	 * @param overlapLen     measured overlap depth in meters
+	 * @param restingContact {@code true} if the contact was synthesized via resting persistence
+	 * @param tangentDir     normalized tangent direction along which extent is measured
+	 * @param maxNeeded      maximum extent required (clipped to the primary body's own flat extent)
+	 * @return measured flat support extent of {@code object2} clipped to {@code [0, maxNeeded]}
 	 */
 	private float measureObject2FlatSupportExtentHollow(WWObject object2, WWVector obj2Pos, WWQuaternion rot2, long worldTime,
 	                                                    WWVector obj2Anchor, WWVector boundarySample, WWVector contactNormal,
@@ -5688,8 +6599,26 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Verifies that both {@code object} and {@code object2} are simultaneously solid at {@code sExt} along
-	 * {@code tangentDir}, preventing an off-center pipe-on-pipe contact from masquerading as centered support.
+	 * Verifies that both {@code object} and {@code object2} are simultaneously solid at distance
+	 * {@code sExt} along {@code tangentDir}, preventing an off-center pipe-on-pipe contact from
+	 * masquerading as centered flat support.
+	 *
+	 * @param object        primary body object
+	 * @param object2       supporting object
+	 * @param objPos        world origin of {@code object}
+	 * @param rot           world orientation quaternion of {@code object}
+	 * @param com1          world center of mass of {@code object}
+	 * @param obj2Pos       world origin of {@code object2}
+	 * @param rot2          world orientation quaternion of {@code object2}
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param faceNormalDir unit outward face normal of {@code object}
+	 * @param faceDepth     distance from {@code com1} to {@code object}'s contact face
+	 * @param obj2Anchor    anchor point on {@code object2}'s surface plane
+	 * @param contactNormal unit contact normal pointing into {@code object2}
+	 * @param refDepth      reference depth used to scale the inward probe skin
+	 * @param tangentDir    normalized tangent direction being verified
+	 * @param sExt          measured support extent along {@code tangentDir}
+	 * @return {@code true} if both bodies remain solid just inside {@code sExt}
 	 */
 	private boolean confirmSimultaneousSupport(WWObject object, WWObject object2,
 	                                           WWVector objPos, WWQuaternion rot, WWVector com1,
@@ -5722,8 +6651,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Finds how far object extends from an interior base point along tangentDir up to maxExtent,
-	 * with a fast path when the object extends continuously past maxExtent and 14-step binary search otherwise.
+	 * Finds how far {@code object} extends from an interior base point {@code (baseX, baseY, baseZ)}
+	 * along {@code tangentDir} up to {@code maxExtent}, with a fast path when {@code object} extends
+	 * continuously past {@code maxExtent} and a 14-step binary search otherwise.
+	 *
+	 * @param object     object to measure
+	 * @param objPos     world origin of {@code object}
+	 * @param rot        world orientation quaternion of {@code object}
+	 * @param worldTime  simulation timestamp in milliseconds
+	 * @param baseX      interior probe origin X
+	 * @param baseY      interior probe origin Y
+	 * @param baseZ      interior probe origin Z
+	 * @param tangentDir normalized tangent direction to probe along
+	 * @param maxExtent  upper extent bound
+	 * @return solid extent along {@code tangentDir} in {@code [0, maxExtent]}
 	 */
 	private float findExtentFromPointBounded(WWObject object, WWVector objPos, WWQuaternion rot, long worldTime,
 	                                         float baseX, float baseY, float baseZ, WWVector tangentDir, float maxExtent) {
@@ -5776,10 +6717,24 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support extent of object2 (the supporting body) along tangentDir starting from anchorPoint,
-	 * probing inward into object2 along +contactNormal at two depths via Richardson extrapolation (2*w(d) - w(4*d)).
-	 * Curved supporting surfaces (cylinders, spheres) and sharp edges/wedges evaluate to 0; flat faces evaluate to
-	 * their true extent clipped to maxNeeded.
+	 * Measures the flat support extent of {@code object2} (the supporting body) along {@code tangentDir}
+	 * starting from {@code anchorPoint}, snapping onto {@code object2}'s true surface boundary and
+	 * probing inward along {@code +contactNormal} at two depths via Richardson extrapolation
+	 * ({@code 2*w(d) - w(4*d)}). Curved supporting surfaces (cylinders, spheres) and sharp edges
+	 * evaluate to {@code 0}; flat faces evaluate to their true extent clipped to {@code maxNeeded}.
+	 *
+	 * @param object2       supporting object being measured
+	 * @param obj2Pos       world origin of {@code object2}
+	 * @param obj2Com       world center of mass of {@code object2}
+	 * @param rot2          world orientation quaternion of {@code object2}
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param anchorPoint   world-space contact anchor on or near {@code object2}'s surface
+	 * @param contactNormal unit contact normal pointing inward into {@code object2}
+	 * @param refDepth      reference depth of the primary body
+	 * @param overlapLen    measured overlap depth in meters
+	 * @param tangentDir    normalized tangent direction along which extent is measured
+	 * @param maxNeeded     upper extent cap (typically the primary body's flat extent)
+	 * @return measured flat support extent of {@code object2} clipped to {@code [0, maxNeeded]}
 	 */
 	private float measureObject2FlatSupportExtentFromPoint(WWObject object2, WWVector obj2Pos, WWVector obj2Com,
 	                                                       WWQuaternion rot2, long worldTime,
@@ -5967,9 +6922,22 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * When the center-of-mass ray misses object2 (e.g., cliff overhang or off-center seesaw at rest),
-	 * probes from anchorPoint toward the projected COM to locate object2's supporting edge and writes
-	 * its tangent-plane side normal into outDir so (t1, t2) align with the true tipping edge.
+	 * When the center-of-mass ray misses {@code object2} (e.g., cliff overhang or off-center seesaw
+	 * at rest), probes from {@code anchorPoint} toward the projected {@code comCenter} to locate
+	 * {@code object2}'s supporting edge and writes its tangent-plane side normal into {@code outDir}
+	 * so {@code (t1, t2)} align with the true tipping edge.
+	 *
+	 * @param object2       supporting object
+	 * @param obj2Pos       world origin of {@code object2}
+	 * @param obj2Com       world center of mass of {@code object2}
+	 * @param rot2          world orientation quaternion of {@code object2}
+	 * @param worldTime     simulation timestamp in milliseconds
+	 * @param anchorPoint   world-space contact point on {@code object2}
+	 * @param comCenter     world center of mass of the supported body
+	 * @param contactNormal unit contact normal pointing inward into {@code object2}
+	 * @param overlapLen    measured overlap depth in meters
+	 * @param outDir        destination vector receiving the tangent-plane edge normal hint
+	 * @return {@code true} if a valid supporting edge normal was found and written to {@code outDir}
 	 */
 	private boolean findObject2EdgeNormalHint(WWObject object2, WWVector obj2Pos, WWVector obj2Com,
 	                                          WWQuaternion rot2, long worldTime,
@@ -6089,8 +7057,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Builds an orthonormal tangent basis (outT1, outT2) perpendicular to unitNormal, aligning outT1
-	 * with preferredDir when available.
+	 * Builds a right-handed orthonormal tangent basis {@code (outT1, outT2)} perpendicular to
+	 * {@code unitNormal}, aligning {@code outT1} with {@code preferredDir} when its tangent
+	 * projection is non-zero.
+	 *
+	 * @param unitNormal   normalized surface normal vector
+	 * @param preferredDir preferred world-space hint direction for {@code outT1}
+	 * @param outT1        destination vector for the first unit tangent axis
+	 * @param outT2        destination vector for the second unit tangent axis ({@code unitNormal x outT1})
 	 */
 	private void buildTangentBasis(WWVector unitNormal, WWVector preferredDir, WWVector outT1, WWVector outT2) {
 		float dot = preferredDir.dot(unitNormal);
@@ -6111,8 +7085,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Applies a critically-damped settling clamp to tempAngDelta when a flat face is already nearly parallel
-	 * to unitOverlapVector and tempAngDelta is rotating faceNormal toward unitOverlapVector.
+	 * Applies a critically-damped settling clamp to {@code angDeltaRad} when a flat face is already
+	 * nearly parallel to {@link #unitOverlapVector} ({@code settleNormalDot > 0.99}) and the
+	 * angular update is rotating {@link #settleNormal} toward {@link #unitOverlapVector}, preventing
+	 * overshoot across the flat resting pose.
+	 *
+	 * @param angDeltaRad     candidate world-space angular velocity increment (rad/s), clamped in place
+	 * @param curOmegaRad     body's current world-space angular velocity (rad/s)
+	 * @param settleNormalDot dot product between {@link #settleNormal} and {@link #unitOverlapVector}
+	 * @param deltaTime       step duration in seconds
 	 */
 	private void clampFlatFaceSettling(WWVector angDeltaRad, WWVector curOmegaRad, float settleNormalDot, float deltaTime) {
 		if (settleNormalDot <= 0.99f) {
@@ -6138,7 +7119,7 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	/**
 	 * Combines the elasticity coefficients of two colliding bodies into an effective
-	 * coefficient of restitution in [0, 1].
+	 * coefficient of restitution in {@code [0, 1]}.
 	 * <ul>
 	 *   <li>{@code elasticity == 0}: hard, reflective surface (like rock or glass) —
 	 *       neither adds bounce on its own nor absorbs energy from an elastic body.</li>
@@ -6147,6 +7128,10 @@ public class NeonPhysicsThread extends PhysicsThread {
 	 *   <li>{@code elasticity > 0}: elastic material (like rubber) —
 	 *       rebounds against reflective or other elastic surfaces up to {@code max(e1, e2)}.</li>
 	 * </ul>
+	 *
+	 * @param elasticity1 elasticity coefficient of the first body (clamped to {@code [-1, 1]})
+	 * @param elasticity2 elasticity coefficient of the second body (clamped to {@code [-1, 1]})
+	 * @return effective coefficient of restitution in {@code [0, 1]}
 	 */
 	static float computeRestitution(float elasticity1, float elasticity2) {
 		if (Float.isNaN(elasticity1) || Float.isNaN(elasticity2)) {
@@ -6166,9 +7151,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Computes an effective contact patch radius from measured support-patch bounds around anchor {@code (s1Zero, s2Zero)}.
-	 * Point contacts return a small Hertzian micro-contact patch radius; 1D line contacts return mean half-span;
-	 * 2D flat patches return the mean radial arm of the bounding rectangle around the anchor.
+	 * Computes an effective contact patch radius from measured support-patch bounds around anchor
+	 * {@code (s1Zero, s2Zero)}. Point contacts return a small Hertzian micro-contact patch radius;
+	 * 1D line contacts return the mean half-span; 2D flat patches return the mean radial arm of the
+	 * bounding rectangle around the anchor.
+	 *
+	 * @param s1Min  minimum patch extent along {@code t1}
+	 * @param s1Max  maximum patch extent along {@code t1}
+	 * @param s2Min  minimum patch extent along {@code t2}
+	 * @param s2Max  maximum patch extent along {@code t2}
+	 * @param s1Zero contact anchor coordinate along {@code t1}
+	 * @param s2Zero contact anchor coordinate along {@code t2}
+	 * @param dMax   contact depth along {@code unitOverlapVector}
+	 * @return effective patch lever-arm radius in meters for torsional friction
 	 */
 	private static float computeEffectivePatchRadius(float s1Min, float s1Max, float s2Min, float s2Max,
 	                                                 float s1Zero, float s2Zero, float dMax) {
@@ -6201,9 +7196,23 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Applies load-, contact-patch-radius-, and polar-inertia-dependent twisting spin damping (with static twist stiction)
-	 * around {@code unitOverlapVector}, with equal-and-opposite reaction on physical {@code root2}.
+	 * Applies load-, contact-patch-radius-, and polar-inertia-dependent twisting spin damping (with
+	 * static twist stiction and upright stance-twist damping for pitch/roll-locked bodies) around
+	 * {@link #unitOverlapVector}, with equal-and-opposite reaction on physical {@code root2}.
 	 *
+	 * @param body1           primary physical body root
+	 * @param asm1            compound assembly owning {@code body1}, or {@code null} if standalone
+	 * @param rot1            world orientation quaternion of {@code body1}
+	 * @param root2           opposing body root
+	 * @param asm2            compound assembly owning {@code root2}, or {@code null}
+	 * @param rot2            world orientation quaternion of {@code root2}
+	 * @param mass1           effective mass of {@code body1}
+	 * @param invMass2        reciprocal effective mass of {@code root2} ({@code 0} if static)
+	 * @param kineticFriction kinetic Coulomb friction coefficient
+	 * @param staticFriction  static Coulomb friction coefficient
+	 * @param jnTotal         total normal velocity impulse (per unit mass of {@code body1})
+	 * @param rPatchEff       effective contact patch radius in meters
+	 * @param deltaTime       step duration in seconds
 	 * @return {@code true} if {@code root2}'s angular velocity was modified
 	 */
 	private boolean applyTwistingSpinDamping(WWObject body1, GluedAssembly asm1, WWQuaternion rot1,
@@ -6312,8 +7321,11 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Computes tangential rolling axis ({@code rollAxis}) and contact-point velocity direction ({@code uRollVel})
-	 * from post-slip predicted angular velocity. Returns the rolling angular speed in rad/s, or {@code 0} if negligible.
+	 * Computes the tangential rolling axis ({@link #rollAxis}) and contact-point velocity direction
+	 * ({@link #uRollVel}) from post-slip predicted relative angular velocity.
+	 *
+	 * @param deltaTime step duration in seconds
+	 * @return tangential rolling angular speed in rad/s, or {@code 0.0f} if negligible
 	 */
 	private float computeRollingDirection(float deltaTime) {
 		float invDeg = 1.0f / FastMath.TODEGREES;
@@ -6348,9 +7360,26 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Applies coupled rolling-resistance torque and static rolling friction impulse after the slip/ZMP solver
-	 * so spheres, cylinders, and toruses decelerate smoothly to rest on flat floors and hold on sub-threshold slopes.
+	 * Applies coupled rolling-resistance torque and static rolling friction impulse after the slip/ZMP
+	 * solver so spheres, cylinders, and toruses decelerate smoothly to rest on flat floors and hold
+	 * on sub-threshold slopes.
 	 *
+	 * @param body1           primary physical body root
+	 * @param asm1            compound assembly owning {@code body1}, or {@code null} if standalone
+	 * @param rot1            world orientation quaternion of {@code body1}
+	 * @param root2           opposing body root
+	 * @param asm2            compound assembly owning {@code root2}, or {@code null}
+	 * @param rot2            world orientation quaternion of {@code root2}
+	 * @param mass1           effective mass of {@code body1}
+	 * @param invMass2        reciprocal effective mass of {@code root2} ({@code 0} if static)
+	 * @param kineticFriction kinetic Coulomb friction coefficient
+	 * @param staticFriction  static Coulomb friction coefficient
+	 * @param jnTotal         remaining normal impulse after slip resolution
+	 * @param preSlipSpeed    pre-step tangential slip speed at the contact anchor (m/s)
+	 * @param wRollSpeed      tangential rolling angular speed (rad/s)
+	 * @param rollScale       shape rolling-resistance scale factor
+	 * @param rRoll           effective rolling radius in meters
+	 * @param deltaTime       step duration in seconds
 	 * @return {@code true} if {@code root2}'s linear or angular velocity was modified
 	 */
 	private boolean applyRollingResistance(WWObject body1, GluedAssembly asm1, WWQuaternion rot1,
@@ -6478,8 +7507,24 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Resolves solid-vs-solid normal reaction, restitution, restoring support torque, and Coulomb friction
-	 * (both static and kinetic) in a coupled impulse-based formulation.
+	 * Resolves solid-vs-solid normal reaction, restitution, restoring support torque, twisting spin
+	 * damping, rolling resistance, and coupled Coulomb friction (static vs. kinetic) for a single
+	 * contacting object pair {@code (object, object2)} in an impulse-based formulation.
+	 * <p>
+	 * Uses {@code cachedManifold} geometry when available (or measures support patches on the fly via
+	 * two-depth Richardson extrapolation), solves multi-point PGS normal impact with a symmetric
+	 * centroid pre-impulse, distributes sustained normal force via two-body action-reaction, and then
+	 * solves either an off-center 2x2 pivot+normal system, a pitch/roll-locked translational slip, or
+	 * a Zero Moment Point (ZMP) bounded friction/tipping system along orthogonal patch axes.
+	 *
+	 * @param object         primary physical object whose state is currently loaded in scratch fields
+	 * @param object2        opposing contacting member (static or physical)
+	 * @param asm2           compound assembly owning {@code object2}, or {@code null}
+	 * @param worldTime      simulation timestamp in milliseconds
+	 * @param deltaTime      step duration in seconds
+	 * @param cachedRayDepth precomputed COM ray distance to {@code object}'s surface, or {@code < 0}
+	 * @param restingContact {@code true} if contact was synthesized by resting-persistence probing
+	 * @param cachedManifold pre-measured Stage 2 manifold, or {@code null} during fallback/legacy calls
 	 */
 	private void resolveSolidContact(WWObject object, WWObject object2, GluedAssembly asm2, long worldTime, float deltaTime, float cachedRayDepth, boolean restingContact, ContactManifold cachedManifold) {
 		WWObject root2 = (asm2 != null) ? asm2.root : object2;
@@ -8086,6 +9131,9 @@ public class NeonPhysicsThread extends PhysicsThread {
 	 * Non-physical solid, non-phantom children glued to a physical parent (such as humanoid
 	 * avatar limbs) are included in the parent's compound rigid body so they collide and
 	 * exchange forces as part of the physical assembly rather than acting as immovable static walls.
+	 *
+	 * @param object world object whose glued root ancestor is sought
+	 * @return the highest physical glued ancestor, or {@code object} itself if standalone or invalid
 	 */
 	private WWObject getGluedRoot(WWObject object) {
 		if (object == null || object.deleted) {
@@ -8185,6 +9233,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		}
 	}
 
+	/**
+	 * Returns the active {@link GluedAssembly} containing {@code object}, or {@code null} if
+	 * {@code object} is standalone or no glued assemblies exist in the world.
+	 *
+	 * @param object world object to look up
+	 * @return the owning {@link GluedAssembly}, or {@code null}
+	 */
 	private GluedAssembly getAssemblyFor(WWObject object) {
 		if (!hasGluedAssemblies || object == null) {
 			return null;
@@ -8197,6 +9252,12 @@ public class NeonPhysicsThread extends PhysicsThread {
 		return (asmIdx >= 0) ? activeAssemblies.get(asmIdx) : null;
 	}
 
+	/**
+	 * Invalidates the cached world-space transform on every member of {@code asm} after the
+	 * compound root moves or rotates.
+	 *
+	 * @param asm glued compound assembly
+	 */
 	private void invalidateAssemblyTransformCache(GluedAssembly asm) {
 		int count = asm.members.size();
 		for (int m = 0; m < count; m++) {
@@ -8206,8 +9267,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	/**
 	 * Computes each member's local transform relative to {@code asm.root}, the compound total mass,
-	 * compound center of mass in root's local frame, and the 3x3 symmetric per-unit-mass inverse inertia
-	 * tensor in root's local frame (via rotation + Parallel Axis Theorem, respecting root's rotational freedoms).
+	 * compound center of mass in {@code asm.root}'s local frame, and the 3x3 symmetric per-unit-mass
+	 * inverse inertia tensor in {@code asm.root}'s local frame (via rotation + Parallel Axis Theorem,
+	 * respecting {@code asm.root}'s rotational freedoms). Non-physical glued solid children act as
+	 * massless rigid collider attachments so they do not alter mass, center of mass, or inertia; if
+	 * total physical mass is negligible, falls back to {@code asm.root}'s unit inertia.
+	 *
+	 * @param asm     glued compound assembly to populate
+	 * @param objects world object array used to walk intermediate parent links
 	 */
 	private void computeAssemblyMassProperties(GluedAssembly asm, WWObject[] objects) {
 		WWObject root = asm.root;
@@ -8347,7 +9414,20 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Inverts a 3x3 symmetric per-unit-mass inertia tensor restricted to the free rotational axes.
+	 * Inverts a 3x3 symmetric per-unit-mass inertia tensor restricted to the free rotational axes
+	 * ({@code fx}, {@code fy}, {@code fz}), falling back to diagonal reciprocals if a sub-block is
+	 * nearly singular, and writes the 3x3 row-major result into {@code out}.
+	 *
+	 * @param ixx diagonal XX inertia component per unit mass
+	 * @param iyy diagonal YY inertia component per unit mass
+	 * @param izz diagonal ZZ inertia component per unit mass
+	 * @param ixy off-diagonal XY product of inertia per unit mass
+	 * @param ixz off-diagonal XZ product of inertia per unit mass
+	 * @param iyz off-diagonal YZ product of inertia per unit mass
+	 * @param fx  whether local X rotation is free
+	 * @param fy  whether local Y rotation is free
+	 * @param fz  whether local Z rotation is free
+	 * @param out 9-element row-major array receiving the inverse inertia tensor
 	 */
 	private static void invertSymmetric3x3WithFreedoms(float ixx, float iyy, float izz,
 	                                                   float ixy, float ixz, float iyz,
@@ -8425,7 +9505,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Applies the compound assembly's world-space inverse per-unit-mass inertia tensor to {@code vec}, writing to {@code out}.
+	 * Applies the compound assembly's world-space inverse per-unit-mass inertia tensor to angular
+	 * impulse {@code vec}, writing {@code I^-1 * vec} into {@code out}.
+	 *
+	 * @param vec     world-space angular impulse vector
+	 * @param asm     compound assembly providing {@link GluedAssembly#invInertiaLocal}
+	 * @param rootRot world orientation quaternion of {@code asm.root}
+	 * @param out     destination vector receiving {@code I^-1 * vec}
 	 */
 	private void applyAssemblyInverseInertia(WWVector vec, GluedAssembly asm, WWQuaternion rootRot, WWVector out) {
 		out.set(vec);
@@ -8443,6 +9529,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 		rootRot.rotateVector(out);
 	}
 
+	/**
+	 * Applies the world-space per-unit-mass inverse inertia tensor to angular impulse {@code vec}
+	 * (writing {@code I^-1 * vec} into {@code out}), dispatching to {@link #applyAssemblyInverseInertia}
+	 * for compound assemblies or {@link #applyInverseInertia} for standalone bodies.
+	 *
+	 * @param vec  world-space angular impulse vector
+	 * @param body body root object
+	 * @param asm  compound assembly, or {@code null} if standalone
+	 * @param rot  world orientation quaternion of {@code body}
+	 * @param out  destination vector for the resulting angular velocity delta (rad/s per unit mass)
+	 */
 	private void applyBodyInverseInertia(WWVector vec, WWObject body, GluedAssembly asm, WWQuaternion rot, WWVector out) {
 		if (asm != null) {
 			applyAssemblyInverseInertia(vec, asm, rot, out);
@@ -8452,8 +9549,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Computes world position, rotation, and shape COM for member {@code m} of {@code asm}
-	 * given the root's world position and rotation.
+	 * Computes world origin position, world orientation, and world center of mass for member index
+	 * {@code m} of {@code asm} given the compound root's world position and orientation.
+	 *
+	 * @param asm     glued compound assembly
+	 * @param m       member index within {@code asm.members}
+	 * @param rootPos world origin position of {@code asm.root}
+	 * @param rootRot world orientation quaternion of {@code asm.root}
+	 * @param outPos  destination vector for the member's world origin position
+	 * @param outRot  destination quaternion for the member's world orientation
+	 * @param outCom  destination vector for the member's world center of mass
 	 */
 	private void computeMemberWorldPose(GluedAssembly asm, int m, WWVector rootPos, WWQuaternion rootRot,
 	                                    WWVector outPos, WWQuaternion outRot, WWVector outCom) {
@@ -8482,7 +9587,14 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	/**
 	 * Writes the world-space velocity of {@code obj} at {@code worldPoint} into {@code outVel}.
-	 * For a glued child, this derives the rigid-body velocity from its glued root.
+	 * Uses the active {@link BodyState} (COM velocity plus {@code omega x (worldPoint - com)}) when
+	 * available in the global pipeline, otherwise derives rigid-body velocity from the glued root
+	 * (or falls back to {@code obj.getVelocity(outVel)} for standalone non-pipeline objects).
+	 *
+	 * @param obj        target object
+	 * @param worldPoint world-space point at which velocity is evaluated
+	 * @param worldTime  simulation timestamp in milliseconds
+	 * @param outVel     destination vector receiving the world-space velocity (m/s)
 	 */
 	private void getWorldVelocityAt(WWObject obj, WWVector worldPoint, long worldTime, WWVector outVel) {
 		GluedAssembly asm = getAssemblyFor(obj);
@@ -8514,8 +9626,17 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Updates {@code obj}'s orientation from world-space {@code absPos} and {@code absRot}, converting back
-	 * to parent-local coordinates if {@code obj.parentId != 0}, and invalidates cached absolute transforms.
+	 * Updates {@code obj}'s orientation from world-space {@code absPos} and {@code absRot}, converting
+	 * back to parent-local coordinates if {@code obj.parentId != 0}, and invalidates cached
+	 * absolute transforms on {@code asm} when non-null.
+	 *
+	 * @param obj       target object to update
+	 * @param absPos    new world-space origin position
+	 * @param absRot    new world-space orientation quaternion
+	 * @param vel       new world-space linear velocity (m/s)
+	 * @param angVel    new world-space angular velocity (deg/s)
+	 * @param worldTime simulation timestamp in milliseconds
+	 * @param asm       owning compound assembly whose member caches should be invalidated, or {@code null}
 	 */
 	private void setObjectOrientationFromAbsolute(WWObject obj, WWVector absPos, WWQuaternion absRot,
 	                                              WWVector vel, WWVector angVel, long worldTime, GluedAssembly asm) {
@@ -8543,9 +9664,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Absorbs any externally set velocity or angular velocity on glued children into the compound root
-	 * via conservation of linear and angular momentum, then zeroes the children's local velocities so
-	 * they remain rigidly attached to their parent.
+	 * Absorbs any externally set velocity or angular velocity on glued physical children into the
+	 * compound root via conservation of linear and angular momentum (enforcing {@code asm.root}'s
+	 * rotational and translational freedoms), then zeroes the children's local velocities so they
+	 * remain rigidly attached to their parent.
+	 *
+	 * @param asm       glued compound assembly
+	 * @param worldTime simulation timestamp in milliseconds
 	 */
 	private void absorbGluedChildrenVelocity(GluedAssembly asm, long worldTime) {
 		int count = asm.members.size();
@@ -8638,6 +9763,13 @@ public class NeonPhysicsThread extends PhysicsThread {
 		memVel.copyInto(rootVel);
 	}
 
+	/**
+	 * Ensures the scratch PGS vertex and convex-hull arrays ({@link #pgsS1}, {@link #pgsS2},
+	 * {@link #pgsTarget}, {@link #pgsAcc}, {@link #hullX}, {@link #hullY}) can hold at least
+	 * {@code needed} contact vertices.
+	 *
+	 * @param needed minimum required vertex capacity
+	 */
 	private void ensurePgsCapacity(int needed) {
 		if (pgsS1.length >= needed) {
 			return;
@@ -8658,10 +9790,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 		hullY = new float[cap];
 	}
 
+	/**
+	 * Acquires a {@link MemberContact} instance from {@link #contactPool}, allocating a new one if empty.
+	 *
+	 * @return a {@link MemberContact} instance
+	 */
 	private MemberContact obtainMemberContact() {
 		return contactPool.isEmpty() ? new MemberContact() : contactPool.remove(contactPool.size() - 1);
 	}
 
+	/**
+	 * Returns all active {@link MemberContact} entries in {@link #memberContacts} back to
+	 * {@link #contactPool} and clears {@link #memberContacts}.
+	 */
 	private void recycleMemberContacts() {
 		contactPool.addAll(memberContacts);
 		memberContacts.clear();
@@ -8669,7 +9810,11 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	/**
 	 * Finds the point inside the 2D convex hull of {@code (pgsS1[0..numPts-1], pgsS2[0..numPts-1])}
-	 * closest to the origin {@code (0, 0)}, writing {@code (s1Zero, s2Zero)} into {@code out[0..1]}.
+	 * (built via Jarvis march) closest to the origin {@code (0, 0)}, writing {@code (s1Zero, s2Zero)}
+	 * into {@code out[0..1]}.
+	 *
+	 * @param numPts number of active vertices in {@link #pgsS1} and {@link #pgsS2}
+	 * @param out    2-element array receiving {@code [s1Zero, s2Zero]}
 	 */
 	private void closestPointOnConvexHullToOrigin(int numPts, float[] out) {
 		if (numPts <= 0) {
@@ -8766,6 +9911,16 @@ public class NeonPhysicsThread extends PhysicsThread {
 		out[1] = bestY;
 	}
 
+	/**
+	 * Computes the closest point to the 2D origin {@code (0, 0)} on the line segment connecting
+	 * {@code (ax, ay)} and {@code (bx, by)}, writing the coordinates into {@code out[0..1]}.
+	 *
+	 * @param ax  segment start X
+	 * @param ay  segment start Y
+	 * @param bx  segment end X
+	 * @param by  segment end Y
+	 * @param out 2-element array receiving {@code [x, y]}
+	 */
 	private static void closestPointOnSegmentToOrigin(float ax, float ay, float bx, float by, float[] out) {
 		float dx = bx - ax;
 		float dy = by - ay;
@@ -8776,10 +9931,15 @@ public class NeonPhysicsThread extends PhysicsThread {
 	}
 
 	/**
-	 * Measures the flat support patch of one contacting member {@code mc} intersected with {@code mc.object2},
-	 * expressed as {@code [s1Min, s1Max, s2Min, s2Max]} relative to {@code originalCom1} along {@code (t1, t2)}.
-	 * Also writes {@code mc.member}'s outward face normal into {@code memberFaceNormal} and returns its dot product
-	 * with {@code unitOverlapVector}.
+	 * Measures the flat support patch of one contacting member {@code mc} intersected with
+	 * {@code mc.object2}, expressed as {@code [s1Min, s1Max, s2Min, s2Max]} relative to
+	 * {@link #originalCom1} along {@code (t1, t2)}. Also writes {@code mc.member}'s outward face
+	 * normal into {@link #memberFaceNormal} and returns its dot product with {@link #unitOverlapVector}.
+	 *
+	 * @param mc        member contact to measure
+	 * @param worldTime simulation timestamp in milliseconds
+	 * @param outBounds 4-element array receiving {@code [mS1Min, mS1Max, mS2Min, mS2Max]}
+	 * @return dot product between {@link #memberFaceNormal} and {@link #unitOverlapVector}
 	 */
 	private float measureMemberSupportPatch(MemberContact mc, long worldTime, float[] outBounds) {
 		WWObject member = mc.member;
@@ -9102,7 +10262,19 @@ public class NeonPhysicsThread extends PhysicsThread {
 
 	/**
 	 * Resolves a coplanar group of one or more member contacts on compound body {@code asm} as a single
-	 * unified multi-point support manifold (PGS normal impact/restitution + coupled ZMP/2x2 friction solver).
+	 * unified multi-point support manifold.
+	 * <p>
+	 * Aggregates member support patches into a 2D convex hull, finds the closest point on that hull
+	 * to the compound center of mass projection as the reaction anchor, executes multi-point PGS
+	 * normal impact/restitution using the compound 3x3 inverse inertia tensor, distributes sustained
+	 * normal load with two-body action-reaction, and applies spin damping, coupled 2x2 pivot or
+	 * convex-hull ZMP Coulomb friction, and rolling resistance.
+	 *
+	 * @param asm            glued compound assembly whose state is loaded in scratch fields
+	 * @param group          coplanar member contacts belonging to this manifold
+	 * @param worldTime      simulation timestamp in milliseconds
+	 * @param deltaTime      step duration in seconds
+	 * @param cachedManifold pre-measured Stage 2 manifold, or {@code null} during fallback passes
 	 */
 	private void resolveCompoundContactGroup(GluedAssembly asm, ArrayList<MemberContact> group, long worldTime, float deltaTime, ContactManifold cachedManifold) {
 		WWObject root = asm.root;
