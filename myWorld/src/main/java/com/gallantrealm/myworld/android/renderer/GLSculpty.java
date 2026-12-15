@@ -28,17 +28,18 @@ public class GLSculpty extends GLObject {
 		if (bitmap != null) {
 			int width = bitmap.getWidth();
 			int height = bitmap.getHeight();
-			GLSurface surface = new GLSurface(width, height);
-			for (int y = 0; y < height; y++) {
-				for (int x = 0; x < width; x++) {
-					int pixel = bitmap.getPixel(x, y);
+			GLSurface surface = new GLSurface(width+1, height+1);
+			for (int y = 0; y < height+1; y++) {
+				int bmpY = height - y; // Row 0 in surface = bottom row of Bitmap
+				for (int x = 0; x < width+1; x++) {
+					int pixel = bitmap.getPixel(x % width, bmpY % height);
 					float px = (((pixel >> 16) & 0xFF) / 255.0f - 0.5f) * sizeX;
 					float py = (((pixel >> 8) & 0xFF) / 255.0f - 0.5f) * sizeY;
 					float pz = ((pixel & 0xFF) / 255.0f - 0.5f) * sizeZ;
 					surface.setVertex(x, y, px, py, pz);
 				}
 			}
-			surface.generateNormals(sculpty.closed, sculpty.closed);
+			surface.generateNormals(true, true); //sculpty.closed, sculpty.closed);
 			sides[1] = surface;
 			bitmap.recycle();
 		}

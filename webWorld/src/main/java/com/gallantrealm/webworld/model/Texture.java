@@ -1,5 +1,7 @@
 package com.gallantrealm.webworld.model;
 
+import static com.gallantrealm.webworld.model.World.worldPrefixUrl;
+
 import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.model.WWTexture;
 
@@ -27,30 +29,6 @@ public class Texture extends WWTexture {
 
 	public Texture(String url, float scaleX, float scaleY, float rotation, float offsetX, float offsetY, boolean pixelate) {
 		super(worldPrefixUrl(url), scaleX, scaleY, rotation, offsetX, offsetY, pixelate);
-	}
-
-	public static String worldPrefixUrl(String url) {
-		if (url != null) {
-			if (!url.contains(":") && url.contains(".")) { // a file in the world or avatar
-				AndroidClientModel clientModel = AndroidClientModel.getClientModel();
-				if (World.runningAvatarScript) {
-					String avatarName = clientModel.getAvatarName();
-					if (World.runningLocalAvatarScript) {
-						return clientModel.getLocalFolder() + "/avatars/" + avatarName + "/" + url;
-					} else {
-						return clientModel.getSharedServer() + "/avatars/" + avatarName + "/" + url;
-					}
-				} else {
-					String worldName = clientModel.getWorldName();
-					if (World.runningLocalWorldScript) {
-						return clientModel.getLocalFolder() + "/worlds/" + worldName + "/" + url;
-					} else {
-						return clientModel.getSharedServer() + "/worlds/" + worldName + "/" + url;
-					}
-				}
-			}
-		}
-		return url;
 	}
 
 	@Override

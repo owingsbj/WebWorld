@@ -72,7 +72,7 @@ public class GlobalFunctions implements Serializable {
 			if (jsImageFileNames == null) {
 				selections[i] = new Selection(String.valueOf(jsSelections.get(i)), null);
 			} else {
-				selections[i] = new Selection(String.valueOf(jsSelections.get(i)), Texture.worldPrefixUrl(String.valueOf(jsImageFileNames.get(i))));
+				selections[i] = new Selection(String.valueOf(jsSelections.get(i)), World.worldPrefixUrl(String.valueOf(jsImageFileNames.get(i))));
 			}
 		}
 		returnedIndex = null;

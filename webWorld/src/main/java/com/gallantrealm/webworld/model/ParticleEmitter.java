@@ -137,7 +137,7 @@ public class ParticleEmitter extends WWParticleEmitter {
 		System.out.println(particleImage);
 		this.particleImage = particleImage;
 		//temporary
-		setTexture(Texture.worldPrefixUrl(particleImage));
+		setTexture(World.worldPrefixUrl(particleImage));
 	}
 
 	public float getParticleTransparency() {

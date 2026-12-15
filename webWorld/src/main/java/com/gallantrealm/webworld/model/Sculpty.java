@@ -113,4 +113,8 @@ public class Sculpty extends WWSculpty {
 		getAnimationBehavior().stop();
 	}
 
+	public void setSculptyImage(String sculptyImage) {
+		super.setSculptyImage(World.worldPrefixUrl(sculptyImage));
+	}
+
 }

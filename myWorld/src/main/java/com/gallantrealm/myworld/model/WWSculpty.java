@@ -28,7 +28,7 @@ public class WWSculpty extends WWSimpleShape {
 		super(sizeX, sizeY, sizeZ);
 	}
 
-	public final void setSculptyImage(String sculptyImage) {
+	public void setSculptyImage(String sculptyImage) {
 		this.sculptyImage = sculptyImage;
 	}
 
