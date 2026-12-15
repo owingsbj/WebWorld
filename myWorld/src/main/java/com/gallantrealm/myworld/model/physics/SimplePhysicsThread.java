@@ -605,7 +605,16 @@ public class SimplePhysicsThread extends PhysicsThread {
 		float kz = Math.max(tempInertia.z, 0.0001f);
 		out.x = object.isFreedomRotateX() ? (out.x / kx) : 0.0f;
 		out.y = object.isFreedomRotateY() ? (out.y / ky) : 0.0f;
-		out.z = object.isFreedomRotateZ() ? (out.z / kz) : 0.0f;
+		
+		// In SimplePhysics, if an object has X and Y locked (like an avatar), we ignore physics-induced 
+		// yaw (Z rotation) to prevent them from randomly spinning on slopes or when hitting walls.
+		// They will still be able to turn via user torque input.
+		if (!object.isFreedomRotateX() && !object.isFreedomRotateY()) {
+			out.z = 0.0f;
+		} else {
+			out.z = object.isFreedomRotateZ() ? (out.z / kz) : 0.0f;
+		}
+		
 		rot.rotateVector(out);
 	}
 
