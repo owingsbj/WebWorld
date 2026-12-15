@@ -19,4 +19,9 @@ public interface ITextureRenderer {
      */
     boolean textureHasAlpha(String textureName);
 
+    /**
+     * Returns the bitmap/image associated with a texture name.
+     */
+    Object getTextureBitmap(String textureName);
+
 }

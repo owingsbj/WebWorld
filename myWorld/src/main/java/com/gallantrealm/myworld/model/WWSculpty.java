@@ -16,7 +16,7 @@ public class WWSculpty extends WWSimpleShape {
 	public boolean noXPenetration;
 	public boolean noYPenetration;
 	public boolean noZPenetration;
-	public String sculptyTexture = "sculptedsphere";
+	public String sculptyImage = "sculptedsphere";
 	public boolean closed = true;
 	public boolean smooth;
 
@@ -28,12 +28,12 @@ public class WWSculpty extends WWSimpleShape {
 		super(sizeX, sizeY, sizeZ);
 	}
 
-	public final void setSculptyTexture(String sculptyTexture) {
-		this.sculptyTexture = sculptyTexture;
+	public final void setSculptyImage(String sculptyImage) {
+		this.sculptyImage = sculptyImage;
 	}
 
-	public final String getSculptyTexture() {
-		return sculptyTexture;
+	public final String getSculptyImage() {
+		return sculptyImage;
 	}
 
 	public final void setClosed(boolean closed) {
@@ -57,7 +57,7 @@ public class WWSculpty extends WWSimpleShape {
 		os.writeBoolean(noXPenetration);
 		os.writeBoolean(noYPenetration);
 		os.writeBoolean(noZPenetration);
-		os.writeString(sculptyTexture);
+		os.writeString(sculptyImage);
 		os.writeBoolean(closed);
 		os.writeBoolean(smooth);
 		super.send(os);
@@ -68,7 +68,7 @@ public class WWSculpty extends WWSimpleShape {
 		noXPenetration = is.readBoolean();
 		noYPenetration = is.readBoolean();
 		noZPenetration = is.readBoolean();
-		sculptyTexture = is.readString();
+		sculptyImage = is.readString();
 		closed = is.readBoolean();
 		smooth = is.readBoolean();
 		super.receive(is);
