@@ -441,4 +441,53 @@ public class AndroidTextureRenderer implements ITextureRenderer {
         this.regenTextureName = textureName;
     }
 
+    @Override
+    public Object getTextureBitmap(String textureName) {
+        if (textureName.equals("surface_select")) { // a special bitmap
+            Bitmap bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.RGB_565);
+            for (int i = 0; i < 512; i++) {
+                int red = ((i & 0x1C0) >> 1) | 0x10;
+                int green = (i & 0x03F) << 2;
+                int blue = 0;
+                int color = 0xFF000000 | (red << 16) | (green << 8) | blue;
+                for (int j = 0; j < 512; j++) {
+                    bitmap.setPixel(i, j, color);
+                }
+            }
+            return bitmap;
+        } else if (textureName.contains(":")) { // a url
+            Uri uri = Uri.parse(textureName);
+            Bitmap unscaledBitmap = readImageTexture(uri);
+            if (unscaledBitmap != null) {
+                return unscaledBitmap;
+            }
+        } else {
+            if (textureName.startsWith("/")) { // fully qualified file name
+                try {
+                    File file = new File(textureName);
+                    InputStream is = new BufferedInputStream(new FileInputStream(file), 65536);
+                    Bitmap bitmap = BitmapFactory.decodeStream(is);
+                    return bitmap;
+                } catch (Exception e2) {
+                    e2.printStackTrace();
+                }
+            } else { // open an asset or local file
+                try {
+                    InputStream is = context.getAssets().open(textureName + ".png"); // asset
+                    Bitmap bitmap = BitmapFactory.decodeStream(is);
+                    return bitmap;
+                } catch (Exception e) {
+                    try {
+                        File file = new File(context.getFilesDir(), textureName + ".png"); // local file
+                        InputStream is = new BufferedInputStream(new FileInputStream(file), 65536);
+                        Bitmap bitmap = BitmapFactory.decodeStream(is);
+                        return bitmap;
+                    } catch (Exception e2) {
+                        e2.printStackTrace();
+                    }
+                }
+            }
+        }
+        return null;
+    }
 }
