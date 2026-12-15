@@ -46,6 +46,32 @@ public class SimplePhysicsThread extends PhysicsThread {
 	private final WWVector originalVelocity = new WWVector();
 	private final WWVector originalAngularVelocity = new WWVector();
 
+	private final WWVector localCom1 = new WWVector();
+	private final WWVector comOffset1 = new WWVector();
+	private final WWVector com1 = new WWVector();
+	private final WWVector originalCom1 = new WWVector();
+
+	private final WWVector leverArm = new WWVector();
+	private final WWVector impactTorque = new WWVector();
+	private final WWVector tempAngDelta = new WWVector();
+	private final WWVector tempInertia = new WWVector();
+	private final WWVector r1 = new WWVector();
+	private final WWVector r2 = new WWVector();
+	private final WWVector w1Rad = new WWVector();
+	private final WWVector w2Rad = new WWVector();
+	private final WWVector obj2SpinVel = new WWVector();
+	private final WWVector v2Contact = new WWVector();
+	private final WWVector tempCross = new WWVector();
+	private final WWVector tempInvInertia = new WWVector();
+	private final WWVector spinVel = new WWVector();
+	private final WWVector surfaceVelocity = new WWVector();
+	private final WWVector surfaceVelocity2 = new WWVector();
+	private final WWVector relativeSurfaceVelocity = new WWVector();
+	private final WWVector frictionForce = new WWVector();
+	private final WWVector rollingTorque = new WWVector();
+	private final WWVector normalForceComponent = new WWVector();
+	private final WWVector tangentialForce = new WWVector();
+
 	private final WWVector force = new WWVector();
 	private final WWVector unitOverlapVector = new WWVector();
 	private final WWVector mirrorVector = new WWVector();
@@ -108,6 +134,18 @@ public class SimplePhysicsThread extends PhysicsThread {
 				rotation.copyInto(originalRotation);
 				velocity.copyInto(originalVelocity);
 				angularVelocity.copyInto(originalAngularVelocity);
+
+				object.getCenterOfMass(localCom1);
+				boolean hasComOffset1 = !localCom1.isZero();
+				if (hasComOffset1) {
+					comOffset1.set(localCom1);
+					rotation.rotateVector(comOffset1);
+					com1.set(position).add(comOffset1);
+				} else {
+					comOffset1.zero();
+					com1.set(position);
+				}
+				com1.copyInto(originalCom1);
 
 				force.zero();
 
@@ -193,6 +231,35 @@ public class SimplePhysicsThread extends PhysicsThread {
 										mirrorVector.set(unitOverlapVector).scale(-1.0f);
 										velocity.reflect(mirrorVector).scale(object.getElasticity());
 									} else { // slide on the object
+										// 1. Cancel contact-point velocity (v_cm + w x r) into the surface
+										// using single-point normal impulse so spinning/tilted corners are
+										// braked and generate restoring torque even when elasticity == 0.
+										r1.set(overlapPoint).subtract(originalCom1);
+										r2.set(overlapPoint).subtract(position2);
+										float invDeg = 1.0f / FastMath.TODEGREES;
+										w1Rad.set(angularVelocity).scale(invDeg);
+										w2Rad.set(object2.getAngularVelocity()).scale(invDeg);
+										obj2SpinVel.set(w2Rad).cross(r2);
+										v2Contact.set(object2.getVelocity()).add(obj2SpinVel);
+										float vCmN = (velocity.x - v2Contact.x) * unitOverlapVector.x
+												+ (velocity.y - v2Contact.y) * unitOverlapVector.y
+												+ (velocity.z - v2Contact.z) * unitOverlapVector.z;
+										tempCross.set(r1).cross(unitOverlapVector);
+										float vContactN = vCmN + w1Rad.dot(tempCross);
+										if (vContactN > 0.0f) {
+											applyInverseInertia(tempCross, object, originalRotation, tempInvInertia);
+											float rotTerm = tempCross.dot(tempInvInertia);
+											float dj = vContactN / (1.0f + rotTerm);
+											velocity.x -= dj * unitOverlapVector.x;
+											velocity.y -= dj * unitOverlapVector.y;
+											velocity.z -= dj * unitOverlapVector.z;
+											if (rotTerm > 0.0f) {
+												angularVelocity.x -= dj * tempInvInertia.x * FastMath.TODEGREES;
+												angularVelocity.y -= dj * tempInvInertia.y * FastMath.TODEGREES;
+												angularVelocity.z -= dj * tempInvInertia.z * FastMath.TODEGREES;
+											}
+										}
+
 										antiForceVector.set(unitOverlapVector).scale(-force.length());
 										force.add(antiForceVector);
 										// TODO add velocity attuning (and do not stop in all dimensions)
@@ -200,7 +267,21 @@ public class SimplePhysicsThread extends PhysicsThread {
 										velocity.scale(1.0f, 1.0f, 1.0f + unitOverlapVector.z);
 									}
 
-									// Note: Angular velocity should be adjusted as well.  It is ignored for simple physics
+									// Adjust angular velocity due to the collision, using the object's center of mass
+									// and shape-specific moment of inertia tensor.
+
+									// 1. The lever arm (r): vector FROM the center of mass TO the overlap point.
+									leverArm.set(overlapPoint).subtract(originalCom1);
+
+									// 2. Compute angular acceleration from spring impact torque (I^-1 * (r x F)).
+									float objectMass = object.getMass();
+									float elasticity = Math.max(object.getElasticity(), object2.getElasticity());
+									if (objectMass > 0.0001f) {
+										impactTorque.set(leverArm).cross(overlapVector).scale(-elasticity * FastMath.TODEGREES);
+										applyInverseInertia(impactTorque, object, originalRotation, tempAngDelta);
+										tempAngDelta.scale(deltaTime);
+										angularVelocity.add(tempAngDelta);
+									}
 
 								} // solid
 
@@ -234,14 +315,76 @@ public class SimplePhysicsThread extends PhysicsThread {
 								} // nonsolid
 
 								// Depending on friction forces, slow the object movement
-								float friction = FastMath.min(object.getFriction(), object2.getFriction()) * deltaTime * 10.0f;
+								float friction = FastMath.min(object.getFriction(), object2.getFriction());
 								if (friction > 0.0) {
-									velocity.average(object2.getVelocity(), friction);
-									angularVelocity.average(object2.getAngularVelocity(), friction);
-									// degrade forces
-									force.average(WWVector.ZERO_VECTOR, friction);
+									if (object.solid && object2.solid) {
+										// Solid-against-solid friction
+											
+										// Calculate the lever arm (radius) from the center of mass DOWN to the contact point
+										r1.set(overlapPoint).subtract(originalCom1);
 
-									// Note:  Changes to angular velocity should occur as well due to friction but are ignored for simple physics
+										// Calculate the relative linear velocity of the surfaces in contact
+										// The surface velocity is the linear velocity PLUS the velocity contributed by the spin: v + (w x r)
+										// We must convert the engine's degrees/sec angular velocity back to radians/sec for the math
+										spinVel.set(angularVelocity).scale(1.0f / FastMath.TODEGREES).cross(r1);
+										surfaceVelocity.set(velocity).add(spinVel);
+
+										// We compare this against the other object's surface velocity
+										r2.set(overlapPoint).subtract(position2);
+										obj2SpinVel.set(object2.getAngularVelocity()).scale(1.0f / FastMath.TODEGREES).cross(r2);
+										surfaceVelocity2.set(object2.getVelocity()).add(obj2SpinVel);
+
+										relativeSurfaceVelocity.set(surfaceVelocity).subtract(surfaceVelocity2);
+
+										// The friction force pushes back against the slipping surface!
+										// If the block is spinning, but not moving (like a car tire burning out),
+										// relativeSurfaceVelocity is high. The friction force will push forward,
+										// which ACCELERATES the block linearly!
+										frictionForce.set(relativeSurfaceVelocity).scale(-2.5f * friction);
+										force.add(frictionForce);
+
+										// Apply friction only to angular velocity inline with the penetration (normal/twisting), without slowing rolling rotation
+										float normalSpin = angularVelocity.dot(unitOverlapVector);
+										float spinScale = Math.max(0.0f, 1.0f - 10.0f * friction * deltaTime);
+										float spinReduction = (1.0f - spinScale) * normalSpin;
+										angularVelocity.x -= spinReduction * unitOverlapVector.x;
+										angularVelocity.y -= spinReduction * unitOverlapVector.y;
+										angularVelocity.z -= spinReduction * unitOverlapVector.z;
+
+										// Calculate the resulting Rolling Torque (from the friction force pushing on the bottom of the block)
+										// Torque is the cross product of the lever arm and the force (T = r x F)
+										rollingTorque.set(r1).cross(frictionForce).scale(FastMath.TODEGREES);
+										boolean isRound = object instanceof com.gallantrealm.myworld.model.WWSphere || object instanceof com.gallantrealm.myworld.model.WWCylinder || object instanceof com.gallantrealm.myworld.model.WWTorus;
+										if (!isRound) {
+											rollingTorque.scale(0.25f);
+										}
+										applyInverseInertia(rollingTorque, object, originalRotation, tempAngDelta);
+										tempAngDelta.scale(deltaTime);
+										angularVelocity.add(tempAngDelta);
+
+										// Simulate static friction: removing contribution to totalForce and forcing velocity to equal object2's velocity
+										normalForceComponent.set(unitOverlapVector).scale(force.dot(unitOverlapVector));
+										tangentialForce.set(force).subtract(normalForceComponent);
+										if (relativeSurfaceVelocity.length() < 10 * friction && tangentialForce.length() < 10 * friction) {
+											force.zero();
+											velocity.subtract(relativeSurfaceVelocity);
+
+											// Static friction at the contact point converts tangential force into rolling torque
+											rollingTorque.set(r1).cross(tangentialForce).scale(-FastMath.TODEGREES);
+											if (!isRound) {
+												rollingTorque.scale(0.05f);
+											}
+											applyInverseInertia(rollingTorque, object, originalRotation, tempAngDelta);
+											tempAngDelta.scale(deltaTime);
+											angularVelocity.add(tempAngDelta);
+										}
+									} else {
+										friction *= deltaTime * 10.0f;
+										velocity.average(object2.getVelocity(), friction);
+										angularVelocity.average(object2.getAngularVelocity(), friction);
+										// degrade forces
+										force.average(WWVector.ZERO_VECTOR, friction);
+									}
 
 								} // friction
 
@@ -308,34 +451,59 @@ public class SimplePhysicsThread extends PhysicsThread {
 					velocity.z = rotatedThrustVelocity.z;
 				}
 
-				// Apply torque to object.  Again, ignoring freedom of movement settings
+				// Apply torque to object. Torque and torqueVelocity are in local space.
+				WWVector localAngularVelocity = new WWVector();
+				localAngularVelocity.set(angularVelocity);
+				WWObject.antiRotate(localAngularVelocity, rotation);
+
 				if (object.isFreedomRotateX()) {
-					if (torqueVelocity.x < 0.0 && torqueVelocity.x < angularVelocity.x) {
-						angularVelocity.x = FastMath.max(torqueVelocity.x, angularVelocity.x + torque.x * 10.0f * deltaTime);
-					} else if (torqueVelocity.x > 0.0 && torqueVelocity.x > angularVelocity.x) {
-						angularVelocity.x = FastMath.min(torqueVelocity.x, angularVelocity.x + torque.x * 10.0f * deltaTime);
+					if (torqueVelocity.x < 0.0 && torqueVelocity.x < localAngularVelocity.x) {
+						localAngularVelocity.x = FastMath.max(torqueVelocity.x, localAngularVelocity.x + torque.x * 10.0f * deltaTime);
+					} else if (torqueVelocity.x > 0.0 && torqueVelocity.x > localAngularVelocity.x) {
+						localAngularVelocity.x = FastMath.min(torqueVelocity.x, localAngularVelocity.x + torque.x * 10.0f * deltaTime);
+					} else if (torqueVelocity.x == 0.0 && torque.x > 0.0) {
+						if (localAngularVelocity.x > 0.0) {
+							localAngularVelocity.x = FastMath.max(0.0f, localAngularVelocity.x - torque.x * 10.0f * deltaTime);
+						} else if (localAngularVelocity.x < 0.0) {
+							localAngularVelocity.x = FastMath.min(0.0f, localAngularVelocity.x + torque.x * 10.0f * deltaTime);
+						}
 					}
 				} else {
-					angularVelocity.x = torqueVelocity.x;
+					localAngularVelocity.x = 0.0f;
 				}
 				if (object.isFreedomRotateY()) {
-					if (torqueVelocity.y < 0.0 && torqueVelocity.y < angularVelocity.y) {
-						angularVelocity.y = FastMath.max(torqueVelocity.y, angularVelocity.y + torque.y * 10.0f * deltaTime);
-					} else if (torqueVelocity.y > 0.0 && torqueVelocity.y > angularVelocity.y) {
-						angularVelocity.y = FastMath.min(torqueVelocity.y, angularVelocity.y + torque.y * 10.0f * deltaTime);
+					if (torqueVelocity.y < 0.0 && torqueVelocity.y < localAngularVelocity.y) {
+						localAngularVelocity.y = FastMath.max(torqueVelocity.y, localAngularVelocity.y + torque.y * 10.0f * deltaTime);
+					} else if (torqueVelocity.y > 0.0 && torqueVelocity.y > localAngularVelocity.y) {
+						localAngularVelocity.y = FastMath.min(torqueVelocity.y, localAngularVelocity.y + torque.y * 10.0f * deltaTime);
+					} else if (torqueVelocity.y == 0.0 && torque.y > 0.0) {
+						if (localAngularVelocity.y > 0.0) {
+							localAngularVelocity.y = FastMath.max(0.0f, localAngularVelocity.y - torque.y * 10.0f * deltaTime);
+						} else if (localAngularVelocity.y < 0.0) {
+							localAngularVelocity.y = FastMath.min(0.0f, localAngularVelocity.y + torque.y * 10.0f * deltaTime);
+						}
 					}
 				} else {
-					angularVelocity.y = torqueVelocity.y;
+					localAngularVelocity.y = 0.0f;
 				}
 				if (object.isFreedomRotateZ()) {
-					if (torqueVelocity.z < 0.0 && torqueVelocity.z < angularVelocity.z) {
-						angularVelocity.z = FastMath.max(torqueVelocity.z, angularVelocity.z + torque.z * 10.0f * deltaTime);
-					} else if (torqueVelocity.z > 0.0 && torqueVelocity.z > angularVelocity.z) {
-						angularVelocity.z = FastMath.min(torqueVelocity.z, angularVelocity.z + torque.z * 10.0f * deltaTime);
+					if (torqueVelocity.z < 0.0 && torqueVelocity.z < localAngularVelocity.z) {
+						localAngularVelocity.z = FastMath.max(torqueVelocity.z, localAngularVelocity.z + torque.z * 10.0f * deltaTime);
+					} else if (torqueVelocity.z > 0.0 && torqueVelocity.z > localAngularVelocity.z) {
+						localAngularVelocity.z = FastMath.min(torqueVelocity.z, localAngularVelocity.z + torque.z * 10.0f * deltaTime);
+					} else if (torqueVelocity.z == 0.0 && torque.z > 0.0) {
+						if (localAngularVelocity.z > 0.0) {
+							localAngularVelocity.z = FastMath.max(0.0f, localAngularVelocity.z - torque.z * 10.0f * deltaTime);
+						} else if (localAngularVelocity.z < 0.0) {
+							localAngularVelocity.z = FastMath.min(0.0f, localAngularVelocity.z + torque.z * 10.0f * deltaTime);
+						}
 					}
 				} else {
-					angularVelocity.z = torqueVelocity.z;
+					localAngularVelocity.z = 0.0f;
 				}
+
+				rotation.rotateVector(localAngularVelocity);
+				angularVelocity.set(localAngularVelocity);
 
 				// Update the position, rotation, velocity and angular velocity values on the object if any have changed due to
 				// physical interaction with another object, but only if the object has not been moved by some other thread
@@ -412,6 +580,33 @@ public class SimplePhysicsThread extends PhysicsThread {
 
 //		} // synchronize world
 
+	}
+
+	/**
+	 * Applies the world-space inverse principal inertia tensor (per unit mass) of object to vec, writing to out.
+	 * Uses the shape's true moment of inertia (falling back to unit inertia when mass is zero), rotated by
+	 * its orientation, with zero inverse inertia along locked rotational freedom axes.
+	 */
+	private void applyInverseInertia(WWVector vec, WWObject object, WWQuaternion rot, WWVector out) {
+		out.set(vec);
+		if (out.isZero()) {
+			return;
+		}
+		rot.antirotateVector(out);
+		float mass = object.getMass();
+		if (mass > 0.0001f) {
+			object.getMomentOfInertia(tempInertia);
+			tempInertia.scale(1.0f / mass);
+		} else {
+			object.getUnitMomentOfInertia(tempInertia);
+		}
+		float kx = Math.max(tempInertia.x, 0.0001f);
+		float ky = Math.max(tempInertia.y, 0.0001f);
+		float kz = Math.max(tempInertia.z, 0.0001f);
+		out.x = object.isFreedomRotateX() ? (out.x / kx) : 0.0f;
+		out.y = object.isFreedomRotateY() ? (out.y / ky) : 0.0f;
+		out.z = object.isFreedomRotateZ() ? (out.z / kz) : 0.0f;
+		rot.rotateVector(out);
 	}
 
 }
