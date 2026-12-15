@@ -15,7 +15,7 @@ import com.gallantrealm.myworld.communication.TCPCommunications;
 import com.gallantrealm.myworld.model.WWBox;
 import com.gallantrealm.myworld.model.WWColor;
 import com.gallantrealm.myworld.model.WWCylinder;
-import com.gallantrealm.myworld.model.WWMesh;
+import com.gallantrealm.myworld.model.WWTerrain;
 import com.gallantrealm.myworld.model.WWSimpleShape;
 import com.gallantrealm.myworld.model.WWSphere;
 import com.gallantrealm.myworld.model.WWTexture;
@@ -204,7 +204,7 @@ public class ConnectToWorldActivity extends GallantActivity {
 		world.setLastModifyTime(time);
 
 		// the ground
-		WWMesh ground = new WWMesh(); // for the ground
+		WWTerrain ground = new WWTerrain(); // for the ground
 		ground.setName("ground");
 		ground.setPickable(false);
 		ground.setPenetratable(false);
@@ -214,26 +214,26 @@ public class ConnectToWorldActivity extends GallantActivity {
 		ground.setColor(new WWColor(0x404000)); // all others brown
 		ground.setSize(new WWVector(1000, 1000, 250));
 		ground.setPosition(new WWVector(0, 0, -10.0f));
-		int meshSize = 100;
-		ground.setMeshSize(meshSize, meshSize);
+		int terrainSize = 100;
+		ground.setTerrainSize(terrainSize, terrainSize);
 		// - roughen the general terrain
-		for (int i = 0; i <= meshSize; i++) {
-			for (int j = 0; j <= meshSize; j++) {
-				ground.setMeshPoint(i, j, 0.5f + FastMath.random() * 0.02f);
+		for (int i = 0; i <= terrainSize; i++) {
+			for (int j = 0; j <= terrainSize; j++) {
+				ground.setTerrainPoint(i, j, 0.5f + FastMath.random() * 0.02f);
 			}
 		}
 		// - add a few peaks
 		for (int i = 0; i < 50; i++) {
-			int x = (int) (meshSize * FastMath.random());
-			int y = (int) (meshSize * FastMath.random());
+			int x = (int) (terrainSize * FastMath.random());
+			int y = (int) (terrainSize * FastMath.random());
 			float z = FastMath.random() * 0.0005f;
 			int baseSize = (int) (FastMath.random() * 20) + 5;
 			for (int cx = x - baseSize; cx < x + baseSize; cx++) {
 				for (int cy = y - baseSize; cy < y + baseSize; cy++) {
-					if (cx >= 0 && cx <= meshSize && cy >= 0 && cy <= meshSize) {
+					if (cx >= 0 && cx <= terrainSize && cy >= 0 && cy <= terrainSize) {
 						float d = (float)Math.sqrt((cx - x) * (cx - x) + (cy - y) * (cy - y));
 						if (d < baseSize) {
-							ground.setMeshPoint(cx, cy, ground.getMeshPoint(cx, cy) + (baseSize - d) * (baseSize - d) * z);
+							ground.setTerrainPoint(cx, cy, ground.getTerrainPoint(cx, cy) + (baseSize - d) * (baseSize - d) * z);
 						}
 					}
 				}
@@ -241,16 +241,16 @@ public class ConnectToWorldActivity extends GallantActivity {
 		}
 		// - add a few gorges
 		for (int i = 0; i < 100; i++) {
-			int x = (int) (meshSize * FastMath.random());
-			int y = (int) (meshSize * FastMath.random());
+			int x = (int) (terrainSize * FastMath.random());
+			int y = (int) (terrainSize * FastMath.random());
 			float z = -FastMath.random() * 0.00001f;
 			int baseSize = (int) (FastMath.random() * 20) + 5;
 			for (int cx = x - baseSize; cx < x + baseSize; cx++) {
 				for (int cy = y - baseSize; cy < y + baseSize; cy++) {
-					if (cx >= 0 && cx <= meshSize && cy >= 0 && cy <= meshSize) {
+					if (cx >= 0 && cx <= terrainSize && cy >= 0 && cy <= terrainSize) {
 						float d = (float)Math.sqrt((cx - x) * (cx - x) + (cy - y) * (cy - y));
 						if (d < baseSize) {
-							ground.setMeshPoint(cx, cy, ground.getMeshPoint(cx, cy) + baseSize * (baseSize - d) * z);
+							ground.setTerrainPoint(cx, cy, ground.getTerrainPoint(cx, cy) + baseSize * (baseSize - d) * z);
 						}
 					}
 				}

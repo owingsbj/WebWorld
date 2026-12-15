@@ -247,7 +247,7 @@ public class NewPhysicsThread extends PhysicsThread {
 							// Test object1's points penetrating object2
 							object.getOverlap(object2, position, rotation, rotationPoint, position2, rotation2, worldTime, tempPoint, tempPoint2, overlapPoint, overlapVector);
 							
-							// Test object2's points penetrating object1 (important for small objects vs large meshes)
+							// Test object2's points penetrating object1 (important for small objects vs large terrain)
 							object2.getOverlap(object, position2, rotation2, object2.getRotationPoint(), position, rotation, worldTime, tempPoint, tempPoint2, overlapPoint2, overlapVector2);
 							
 							// Keep the deepest overlap

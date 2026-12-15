@@ -4085,44 +4085,44 @@ public class NeonPhysicsThreadTest {
     }
 
     @Test
-    public void testUltraLightHollowCylinderRollsOnMeshAcrossOrdersAndOrientations() {
-        // Exact WebWorld scenario: hollow=0.9, density=0.01, size=<5,5,5> cylinder on WWMesh,
+    public void testUltraLightHollowCylinderRollsOnTerrainAcrossOrdersAndOrientations() {
+        // Exact WebWorld scenario: hollow=0.9, density=0.01, size=<5,5,5> cylinder on WWTerrain,
         // tested across all object insertion orders (including FCA produced by World.restored()),
-        // thin and tall meshes, both rolling orientations, lower/higher thrusts, and glued limbs.
+        // thin and tall terrain, both rolling orientations, lower/higher thrusts, and glued limbs.
         int[] orders = {0, 1, 2}; // 0=AFC, 1=FAC, 2=FCA
-        float[] meshHeights = {20.0f, 2.0f, 5.0f};
-        for (float meshH : meshHeights) {
+        float[] terrainHeights = {20.0f, 2.0f, 5.0f};
+        for (float terrainH : terrainHeights) {
             for (int order : orders) {
-                float[] res = runUltraLightMeshHollowCylinderCase(meshH, order, false, 30.0f, false);
-                String tag = "meshH=" + meshH + " ord=" + order + " rot90Y limbs=false";
+                float[] res = runUltraLightTerrainHollowCylinderCase(terrainH, order, false, 30.0f, false);
+                String tag = "terrainH=" + terrainH + " ord=" + order + " rot90Y limbs=false";
                 Assert.assertTrue("Cylinder should roll forward (" + tag + ", disp=" + res[0] + ")", res[0] > 7.0f);
                 Assert.assertTrue("Cylinder should maintain positive forward rolling ratio (" + tag
                         + ", avgRatio=" + res[1] + ", minRollW=" + res[2] + ")", res[1] > 0.85f && res[2] > -2.0f);
-                Assert.assertEquals("Cylinder should stay on mesh (" + tag + ")", 2.5f, res[3], 0.08f);
+                Assert.assertEquals("Cylinder should stay on terrain (" + tag + ")", 2.5f, res[3], 0.08f);
                 Assert.assertTrue("Avatar should remain inside cylinder (" + tag + ", relAv=" + res[4] + ")", res[4] < 2.25f);
             }
         }
 
         // Verify rot90X orientation, glued humanoid limbs, and gentler thrust in FCA & AFC orders
         for (int order : new int[]{0, 2}) {
-            float[] rotX = runUltraLightMeshHollowCylinderCase(20.0f, order, false, 30.0f, true);
+            float[] rotX = runUltraLightTerrainHollowCylinderCase(20.0f, order, false, 30.0f, true);
             String tagX = "rot90X ord=" + order;
             Assert.assertTrue("Cylinder should roll forward (" + tagX + ", disp=" + rotX[0] + ")", rotX[0] > 7.0f);
             Assert.assertTrue("Cylinder should roll without sliding trap (" + tagX
                     + ", avgRatio=" + rotX[1] + ", minRollW=" + rotX[2] + ")", rotX[1] > 0.80f && rotX[2] > -2.0f);
-            Assert.assertEquals("Cylinder should stay on mesh (" + tagX + ")", 2.5f, rotX[3], 0.08f);
+            Assert.assertEquals("Cylinder should stay on terrain (" + tagX + ")", 2.5f, rotX[3], 0.08f);
 
-            float[] limbs = runUltraLightMeshHollowCylinderCase(20.0f, order, true, 30.0f, false);
+            float[] limbs = runUltraLightTerrainHollowCylinderCase(20.0f, order, true, 30.0f, false);
             String tagL = "limbs=true ord=" + order;
             Assert.assertTrue("Cylinder should roll forward with humanoid limbs (" + tagL
                     + ", disp=" + limbs[0] + ")", limbs[0] > 5.0f);
             Assert.assertTrue("Cylinder should roll cleanly with humanoid limbs (" + tagL
                     + ", avgRatio=" + limbs[1] + ", minRollW=" + limbs[2] + ")", limbs[1] > 0.85f && limbs[2] > -2.0f);
-            Assert.assertEquals("Cylinder should stay on mesh with limbs (" + tagL + ")", 2.5f, limbs[3], 0.08f);
+            Assert.assertEquals("Cylinder should stay on terrain with limbs (" + tagL + ")", 2.5f, limbs[3], 0.08f);
             Assert.assertTrue("Avatar should stay inside cylinder with limbs (" + tagL
                     + ", relAv=" + limbs[4] + ")", limbs[4] < 2.25f);
 
-            float[] gentle = runUltraLightMeshHollowCylinderCase(20.0f, order, false, 10.0f, false);
+            float[] gentle = runUltraLightTerrainHollowCylinderCase(20.0f, order, false, 10.0f, false);
             String tagG = "thrust=10 ord=" + order;
             Assert.assertTrue("Cylinder should roll forward under gentle thrust (" + tagG
                     + ", disp=" + gentle[0] + ")", gentle[0] > 1.5f);
@@ -4133,17 +4133,17 @@ public class NeonPhysicsThreadTest {
         }
     }
 
-    private float[] runUltraLightMeshHollowCylinderCase(float meshHeight, int order, boolean withLimbs,
-                                                        float thrust, boolean rot90X) {
+    private float[] runUltraLightTerrainHollowCylinderCase(float terrainHeight, int order, boolean withLimbs,
+                                                          float thrust, boolean rot90X) {
         WWWorld world = new WWWorld();
-        com.gallantrealm.myworld.model.WWMesh floor =
-                new com.gallantrealm.myworld.model.WWMesh(200.0f, 200.0f, meshHeight);
+        com.gallantrealm.myworld.model.WWTerrain floor =
+                new com.gallantrealm.myworld.model.WWTerrain(200.0f, 200.0f, terrainHeight);
         floor.setPosition(0.0f, 0.0f, 0.0f);
         floor.solid = true;
         floor.physical = false;
         floor.friction = 0.9f;
 
-        float groundZ = floor.getMeshValue(new WWVector(0.0f, 0.0f, 0.0f));
+        float groundZ = floor.getTerrainValue(new WWVector(0.0f, 0.0f, 0.0f));
         float rOut = 2.5f;
         float rIn = rOut * 0.9f;
         WWCylinder cyl = new WWCylinder(5.0f, 5.0f, 5.0f);

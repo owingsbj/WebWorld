@@ -7,7 +7,7 @@ import com.gallantrealm.myworld.communication.DataInputStreamX;
 import com.gallantrealm.myworld.communication.DataOutputStreamX;
 
 /**
- * Represents a box with a mesh on each side. The points of the mesh can be moved in x,y,z dimensions for very odd
+ * Represents a box with a terrain grid on each side. The points of the terrain grid can be moved in x,y,z dimensions for very odd
  * shapes.
  */
 public class WWSculpty extends WWSimpleShape {

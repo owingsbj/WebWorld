@@ -9,8 +9,8 @@ import android.opengl.GLES20;
 import android.opengl.Matrix;
 
 /**
- * Creates a primitive with a complex surface shape composed from a two dimensional array of rectangles. Three types of meshes are possible: flat, cylindrical, and spherical. A flat mesh can be used for land and other large flat surfaces.
- * Cylindrical is useful for "carved" objects such as statues and limbs of an avatar. Spherical meshes can simulate round objects like the head of an avatar or a model of a planet.
+ * Creates a primitive with a complex surface shape composed from a two dimensional array of rectangles. Three types of terrain are possible: flat, cylindrical, and spherical. A flat terrain can be used for land and other large flat surfaces.
+ * Cylindrical is useful for "carved" objects such as statues and limbs of an avatar. Spherical terrain can simulate round objects like the head of an avatar or a model of a planet.
  */
 public class GLParticleEmitter extends GLObject {
 

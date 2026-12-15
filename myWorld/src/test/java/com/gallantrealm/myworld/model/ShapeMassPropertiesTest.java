@@ -289,33 +289,33 @@ public class ShapeMassPropertiesTest {
 	}
 
 	@Test
-	public void testMeshMassPropertiesAndCacheInvalidation() {
-		WWMesh mesh = new WWMesh(4.0f, 4.0f, 2.0f);
-		// Default mesh has all points at 0.5 -> occupies bottom half z in [-1, 0]
-		Assert.assertEquals(4.0f * 4.0f * 1.0f, mesh.getVolume(), EPS);
-		WWVector com = mesh.getCenterOfMass();
+	public void testTerrainMassPropertiesAndCacheInvalidation() {
+		WWTerrain terrain = new WWTerrain(4.0f, 4.0f, 2.0f);
+		// Default terrain has all points at 0.5 -> occupies bottom half z in [-1, 0]
+		Assert.assertEquals(4.0f * 4.0f * 1.0f, terrain.getVolume(), EPS);
+		WWVector com = terrain.getCenterOfMass();
 		Assert.assertEquals(0.0f, com.x, EPS);
 		Assert.assertEquals(0.0f, com.y, EPS);
 		Assert.assertEquals(-0.5f, com.z, EPS);
 
-		WWVector moi = mesh.getMomentOfInertia();
+		WWVector moi = terrain.getMomentOfInertia();
 		// Same as a 4x4x1 box with density 1 (mass = 16): Ix = 16*(16+1)/12, Iz = 16*(16+16)/12
 		Assert.assertEquals(16.0f * 17.0f / 12.0f, moi.x, EPS);
 		Assert.assertEquals(16.0f * 17.0f / 12.0f, moi.y, EPS);
 		Assert.assertEquals(16.0f * 32.0f / 12.0f, moi.z, EPS);
 
 		// Raise one corner plateau -> cache must invalidate and COM must shift toward (+X, +Y, +Z)
-		mesh.setMeshPoint(mesh.cellsX, mesh.cellsY, 1.0f);
-		Assert.assertTrue(mesh.getVolume() > 16.0f);
-		WWVector raisedCom = mesh.getCenterOfMass();
+		terrain.setTerrainPoint(terrain.cellsX, terrain.cellsY, 1.0f);
+		Assert.assertTrue(terrain.getVolume() > 16.0f);
+		WWVector raisedCom = terrain.getCenterOfMass();
 		Assert.assertTrue(raisedCom.x > 0.0f);
 		Assert.assertTrue(raisedCom.y > 0.0f);
 		Assert.assertTrue(raisedCom.z > -0.5f);
 
-		// Resize mesh -> resets points to 0.5 and invalidates cache
-		mesh.setMeshSize(8, 8);
-		Assert.assertEquals(16.0f, mesh.getVolume(), EPS);
-		Assert.assertEquals(-0.5f, mesh.getCenterOfMass().z, EPS);
+		// Resize terrain -> resets points to 0.5 and invalidates cache
+		terrain.setTerrainSize(8, 8);
+		Assert.assertEquals(16.0f, terrain.getVolume(), EPS);
+		Assert.assertEquals(-0.5f, terrain.getCenterOfMass().z, EPS);
 	}
 
 	private interface ShapeInsideTest {
@@ -443,13 +443,13 @@ public class ShapeMassPropertiesTest {
 		Assert.assertEquals((float) Math.PI, cyl.getProjectedArea(new WWVector(0, 0, 1)), 1e-3f);
 		Assert.assertEquals(8.0f, cyl.getProjectedArea(new WWVector(1, 0, 0)), 1e-3f);
 
-		// Torus, mesh, sculpty, translucency return positive direction-sensitive areas
+		// Torus, terrain, sculpty, translucency return positive direction-sensitive areas
 		WWTorus torus = new WWTorus(4.0f, 4.0f, 1.0f);
 		Assert.assertTrue(torus.getProjectedArea(new WWVector(0, 0, 1)) > torus.getProjectedArea(new WWVector(1, 0, 0)));
 
-		WWMesh mesh = new WWMesh(4.0f, 4.0f, 2.0f);
-		Assert.assertEquals(16.0f, mesh.getProjectedArea(new WWVector(0, 0, 1)), EPS);
-		Assert.assertEquals(4.0f, mesh.getProjectedArea(new WWVector(1, 0, 0)), EPS);
+		WWTerrain terrain = new WWTerrain(4.0f, 4.0f, 2.0f);
+		Assert.assertEquals(16.0f, terrain.getProjectedArea(new WWVector(0, 0, 1)), EPS);
+		Assert.assertEquals(4.0f, terrain.getProjectedArea(new WWVector(1, 0, 0)), EPS);
 
 		WWSculpty sculpty = new WWSculpty(2.0f, 3.0f, 4.0f);
 		Assert.assertEquals(6.0f, sculpty.getProjectedArea(new WWVector(0, 0, 1)), EPS);
@@ -566,18 +566,18 @@ public class ShapeMassPropertiesTest {
 			}
 		});
 
-		// 7. Mesh with raised terrain plateau
-		WWMesh mesh = new WWMesh(4.0f, 4.0f, 2.0f);
-		mesh.setMeshPoint(mesh.cellsX, mesh.cellsY, 1.0f);
-		WWVector meshCob = new WWVector();
-		float fullMeshVol = mesh.getSubmergedProperties(tilt, -10.0f, 10.0f, meshCob);
-		Assert.assertEquals(mesh.getVolume(), fullMeshVol, 1e-3f);
-		Assert.assertEquals(mesh.getCenterOfMass().x, meshCob.x, 1e-3f);
-		Assert.assertEquals(mesh.getCenterOfMass().y, meshCob.y, 1e-3f);
-		Assert.assertEquals(mesh.getCenterOfMass().z, meshCob.z, 1e-3f);
-		float halfMeshVol = mesh.getSubmergedProperties(new WWVector(0, 0, 1), -1.0f, -0.5f, meshCob);
-		Assert.assertEquals(8.0f, halfMeshVol, 1e-2f);
-		Assert.assertEquals(-0.75f, meshCob.z, 1e-2f);
+		// 7. Terrain with raised plateau
+		WWTerrain terrain = new WWTerrain(4.0f, 4.0f, 2.0f);
+		terrain.setTerrainPoint(terrain.cellsX, terrain.cellsY, 1.0f);
+		WWVector terrainCob = new WWVector();
+		float fullTerrainVol = terrain.getSubmergedProperties(tilt, -10.0f, 10.0f, terrainCob);
+		Assert.assertEquals(terrain.getVolume(), fullTerrainVol, 1e-3f);
+		Assert.assertEquals(terrain.getCenterOfMass().x, terrainCob.x, 1e-3f);
+		Assert.assertEquals(terrain.getCenterOfMass().y, terrainCob.y, 1e-3f);
+		Assert.assertEquals(terrain.getCenterOfMass().z, terrainCob.z, 1e-3f);
+		float halfTerrainVol = terrain.getSubmergedProperties(new WWVector(0, 0, 1), -1.0f, -0.5f, terrainCob);
+		Assert.assertEquals(8.0f, halfTerrainVol, 1e-2f);
+		Assert.assertEquals(-0.75f, terrainCob.z, 1e-2f);
 
 		// 8. Sculpty and Translucency delegation
 		WWSculpty sculpty = new WWSculpty(2.0f, 3.0f, 4.0f);

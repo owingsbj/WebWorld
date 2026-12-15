@@ -25,7 +25,7 @@ package com.gallantrealm.myworld.model;
  *       lever arm {@code (COB - COM) x F_buoyancy} that produces stabilizing righting torque
  *       (or capsizing torque for top-heavy/unstable geometries).</li>
  * </ul>
- * Shapes such as {@link WWObject}, {@link WWBox}, {@link WWSculpty}, and {@link WWMesh} express
+ * Shapes such as {@link WWObject}, {@link WWBox}, {@link WWSculpty}, and {@link WWTerrain} express
  * the horizontal fluid layer as a local-space slab {@code hMin <= dot(p, n) <= hMax} (where
  * {@code n} is world {@code +Z} transformed into the object's local frame) and feed their
  * boundary faces into this accumulator via {@link WWObject#getSubmergedProperties}.

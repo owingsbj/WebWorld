@@ -93,16 +93,16 @@ public class WWObjectTest {
     }
 
     @Test
-    public void testMeshHeightValueZUp() {
-        WWMesh mesh = new WWMesh(10.0f, 10.0f, 2.0f); // 10x10 ground mesh, height 2 along Z
-        mesh.setPosition(new WWVector(0.0f, 0.0f, 0.0f));
+    public void testTerrainHeightValueZUp() {
+        WWTerrain terrain = new WWTerrain(10.0f, 10.0f, 2.0f); // 10x10 ground terrain, height 2 along Z
+        terrain.setPosition(new WWVector(0.0f, 0.0f, 0.0f));
 
         // Point at center (0,0)
         WWVector centerPoint = new WWVector(0.0f, 0.0f, 0.0f);
-        float meshVal = mesh.getMeshValue(centerPoint);
+        float terrainVal = terrain.getTerrainValue(centerPoint);
 
-        // Default mesh point value is 5000 / 10000 = 0.5 -> (0.5 - 0.5) * 2 = 0.0 along Z
-        Assert.assertEquals(0.0f, meshVal, EPSILON);
+        // Default terrain point value is 5000 / 10000 = 0.5 -> (0.5 - 0.5) * 2 = 0.0 along Z
+        Assert.assertEquals(0.0f, terrainVal, EPSILON);
     }
 
     @Test
