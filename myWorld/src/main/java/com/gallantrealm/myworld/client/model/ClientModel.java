@@ -30,6 +30,7 @@ import com.android.billingclient.api.PurchasesUpdatedListener;
 import com.android.billingclient.api.SkuDetails;
 import com.android.billingclient.api.SkuDetailsParams;
 import com.android.billingclient.api.SkuDetailsResponseListener;
+import com.gallantrealm.android.HttpFileCache;
 import com.gallantrealm.android.MessageDialog;
 import com.gallantrealm.myworld.FastMath;
 import com.gallantrealm.myworld.android.AdDialog;
@@ -1996,7 +1997,16 @@ public abstract class ClientModel {
 
 	public InputStream loadFile(String fileName, boolean external) {
 		InputStream inStream = null;
-		if (fileName.startsWith("file:")) { // via an external url
+		if (fileName.startsWith("http:") || fileName.startsWith("https:")) { // via web url
+			try {
+				File file = HttpFileCache.getFile(fileName, getContext());
+				if (file != null) {
+					inStream = new FileInputStream(file);
+				}
+			} catch (Exception e) {
+				System.err.println("ClientModel.loadFile: " + e.getMessage());
+			}
+		} else if (fileName.startsWith("file:")) { // via an external url
 			try {
 				File file = new File(fileName.substring(7));
 				inStream = new FileInputStream(file);
