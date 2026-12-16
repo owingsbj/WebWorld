@@ -19,6 +19,8 @@ import java.util.Arrays;
  * whose COM-orbiting integration is handled by {@link #updateDynamicProperties}); this thread
  * computes forces, impulses, and positional/velocity constraints to match physical laws.
  * <p>
+ * This class was written with the help of Google Gemini Neon and replaces NewPhysicsThread as
+ * the default physics engine.
  * Compared to {@link NewPhysicsThread}, which resolves collisions sequentially in a single pass
  * using discrete end-of-step overlaps, linear-only mass-ratio separation, heuristic velocity-damping
  * friction, AABB-height buoyancy, and independent per-object stepping, {@code NeonPhysicsThread}
