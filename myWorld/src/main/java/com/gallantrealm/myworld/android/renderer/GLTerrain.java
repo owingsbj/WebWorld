@@ -35,7 +35,7 @@ public class GLTerrain extends GLObject {
 		float sizeYPerCell = sizeY / cellsY;
 
 		// Create the top. This is the actual terrain.
-		GLSurface topGeometry = new GLSurface(cellsX + 1, cellsY + 1);
+		GLGridSurface topGeometry = new GLGridSurface(cellsX + 1, cellsY + 1);
 		for (int cy = 0; cy <= cellsY; cy++) {
 			for (int cx = 0; cx <= cellsX; cx++) {
 				topGeometry.setVertex(cx, cy,
@@ -52,7 +52,7 @@ public class GLTerrain extends GLObject {
 		// Create each of the sides. These "edge" the sides of the terrain
 
 		// - side1 (front)
-		GLSurface side1Geometry = new GLSurface(cellsX + 1, 2);
+		GLGridSurface side1Geometry = new GLGridSurface(cellsX + 1, 2);
 		for (int cx = 0; cx <= cellsX; cx++) {
 			side1Geometry.setVertex(cellsX - cx, 0,
 					cx * sizeXPerCell - sizeX / 2,
@@ -70,7 +70,7 @@ public class GLTerrain extends GLObject {
 		setSide(WWObject.SIDE_SIDE1, side1Geometry);
 
 		// - side2 (right)
-		GLSurface side2Geometry = new GLSurface(cellsY + 1, 2);
+		GLGridSurface side2Geometry = new GLGridSurface(cellsY + 1, 2);
 		for (int cy = 0; cy <= cellsY; cy++) {
 			side2Geometry.setVertex(cy, 0,
 					sizeX / 2,
@@ -88,7 +88,7 @@ public class GLTerrain extends GLObject {
 		setSide(WWObject.SIDE_SIDE2, side2Geometry);
 
 		// - side3 (back)
-		GLSurface side3Geometry = new GLSurface(cellsX + 1, 2);
+		GLGridSurface side3Geometry = new GLGridSurface(cellsX + 1, 2);
 		for (int cx = 0; cx <= cellsX; cx++) {
 			side3Geometry.setVertex(cx, 0,
 					cx * sizeXPerCell - sizeX / 2,
@@ -106,7 +106,7 @@ public class GLTerrain extends GLObject {
 		setSide(WWObject.SIDE_SIDE3, side3Geometry);
 
 		// - side4 (left)
-		GLSurface side4Geometry = new GLSurface(cellsY + 1, 2);
+		GLGridSurface side4Geometry = new GLGridSurface(cellsY + 1, 2);
 		for (int cy = 0; cy <= cellsY; cy++) {
 			side4Geometry.setVertex(cellsY - cy, 0,
 					-sizeX / 2,
@@ -124,7 +124,7 @@ public class GLTerrain extends GLObject {
 		setSide(WWObject.SIDE_SIDE4, side4Geometry);
 
 		// Create the bottom. This is simply a rectangle to close the shape
-		GLSurface bottomGeometry = new GLSurface(2, 2);
+		GLGridSurface bottomGeometry = new GLGridSurface(2, 2);
 		bottomGeometry.setVertex(0, 0,
 				-sizeX / 2,
 				-sizeY / 2,
@@ -165,7 +165,7 @@ public class GLTerrain extends GLObject {
 		float sizeXPerCell = sizeX / cellsX;
 		float sizeYPerCell = sizeY / cellsY;
 
-		GLSurface topGeometry = getSide(WWObject.SIDE_TOP);
+		GLGridSurface topGeometry = (GLGridSurface) getSide(WWObject.SIDE_TOP);
 
 		// Create the top. This is the actual terrain.
 		for (int cy = 0; cy <= cellsY; cy++) {

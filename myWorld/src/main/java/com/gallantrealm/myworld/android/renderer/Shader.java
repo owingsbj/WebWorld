@@ -278,8 +278,72 @@ public abstract class Shader {
 			lastDrawProgram = program;
 		}
 		GLES30.glDrawElements(GLES30.GL_TRIANGLE_STRIP, nindices, GLES30.GL_UNSIGNED_INT, baseIndex * 4); // indices);
-//		AndroidRenderer.checkGlError();
-//		AndroidRenderer.ignoreGlError();  // clear errors
+	}
+
+	/**
+	 * Draw individual triangles.
+	 */
+	public final void drawTriangles(int nindices, int baseIndex, float[] textureMatrix, float r, float g, float b, float a, float shininess, int fullBright) {
+		if (program != lastProgram) {
+			GLES30.glUseProgram(program);
+			lastProgram = program;
+		}
+		if (textureMatrixLocation >= 0) {
+			GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0);
+		}
+		if (colorLocation >= 0) {
+			GLES30.glUniform4f(colorLocation, r, g, b, a);
+		}
+		if (shininessLocation >= 0) {
+			GLES30.glUniform1f(shininessLocation, shininess);
+		}
+		if (fullBrightLocation >= 0) {
+			GLES30.glUniform1i(fullBrightLocation, fullBright);
+		}
+		if (pointDrawLocation >= 0) {
+			GLES30.glUniform1i(pointDrawLocation, 0);
+		}
+
+		if (program != lastDrawProgram) { // need to rebind
+			if (aPositionLocation >= 0) {
+				GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, verticesBufferId);
+				GLES30.glEnableVertexAttribArray(ATTRIB_POSITION);
+				GLES30.glVertexAttribPointer(ATTRIB_POSITION, 3, GLES30.GL_HALF_FLOAT, false, 3 * 2, 0);
+			} else {
+				GLES30.glDisableVertexAttribArray(ATTRIB_POSITION);
+			}
+			if (aNormalLocation >= 0) {
+				GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, normalsBufferId);
+				GLES30.glEnableVertexAttribArray(ATTRIB_NORMAL);
+				GLES30.glVertexAttribPointer(ATTRIB_NORMAL, 3, GLES30.GL_BYTE, false, 3 * 1, 0);
+			} else {
+				GLES30.glDisableVertexAttribArray(ATTRIB_NORMAL);
+			}
+			if (aTangentLocation >= 0) {
+				GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tangentsBufferId);
+				GLES30.glEnableVertexAttribArray(ATTRIB_TANGENT);
+				GLES30.glVertexAttribPointer(ATTRIB_TANGENT, 3, GLES30.GL_BYTE, false, 3 * 1, 0);
+			} else {
+				GLES30.glDisableVertexAttribArray(ATTRIB_TANGENT);
+			}
+			if (aBitangentLocation >= 0) {
+				GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, bitangentsBufferId);
+				GLES30.glEnableVertexAttribArray(ATTRIB_BITANGENT);
+				GLES30.glVertexAttribPointer(ATTRIB_BITANGENT, 3, GLES30.GL_BYTE, false, 3 * 1, 0);
+			} else {
+				GLES30.glDisableVertexAttribArray(ATTRIB_BITANGENT);
+			}
+			if (aTextureCoordLocation >= 0) {
+				GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, textureCoordsBufferId);
+				GLES30.glEnableVertexAttribArray(ATTRIB_TEXTURE_COORD);
+				GLES30.glVertexAttribPointer(ATTRIB_TEXTURE_COORD, 2, GLES30.GL_HALF_FLOAT, false, 2 * 2, 0);
+			} else {
+				GLES30.glDisableVertexAttribArray(ATTRIB_TEXTURE_COORD);
+			}
+			GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, indicesBufferId);
+			lastDrawProgram = program;
+		}
+		GLES30.glDrawElements(GLES30.GL_TRIANGLES, nindices, GLES30.GL_UNSIGNED_INT, baseIndex * 4);
 	}
 
 	/**

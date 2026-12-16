@@ -45,7 +45,7 @@ public class GLPlant extends GLObject {
 		float y2 = (float) (0.5 * (Math.cos(r)  + dy) * plant.size.y);
 		float z2 = (float) (0.5 * plant.size.z);
 
-		GLSurface sideGeometry = new GLSurface(2, 2);
+		GLGridSurface sideGeometry = new GLGridSurface(2, 2);
 		sideGeometry.setVertex(0, 0,
 				x1,
 				y1,
@@ -67,7 +67,7 @@ public class GLPlant extends GLObject {
 		adjustTextureCoords(sideGeometry, WWObject.SIDE_SIDE1 + i);
 		setSide(WWObject.SIDE_SIDE1 + i, sideGeometry);
 
-		sideGeometry = new GLSurface(2, 2);
+		sideGeometry = new GLGridSurface(2, 2);
 		sideGeometry.setVertex(0, 0,
 				x2,
 				y2,

@@ -301,9 +301,9 @@ public class GLSimpleShape extends GLObject {
 		// --------------------------
 
 		if (hasEnds) {
-			GLSurface baseGeometry;
+			GLGridSurface baseGeometry;
 			if (polygon.length == 4 && twist == 0 && cutStart == 0 && cutEnd == 1 && hollow == 0) { // simple box
-				baseGeometry = new GLSurface(2, 2);
+				baseGeometry = new GLGridSurface(2, 2);
 				baseGeometry.setVertex(0, 0,
 						sweepPath[0].x + polygon[0].x * sweepRadius[0].x,
 						sweepPath[0].y + polygon[0].y * sweepRadius[0].y,
@@ -323,7 +323,7 @@ public class GLSimpleShape extends GLObject {
 			} else {
 				if (object instanceof WWBox && roundedBottom) {
 					// the base curves up on the ends (like a plate) for rounded bottoms
-					baseGeometry = new GLSurface((lastVertex - firstVertex + 2), 3);
+					baseGeometry = new GLGridSurface((lastVertex - firstVertex + 2), 3);
 					for (int v = firstVertex; v <= lastVertex + 1; v++) {
 						if (v < polygon.length) {
 							baseGeometry.setVertex(v - firstVertex, 0,
@@ -354,7 +354,7 @@ public class GLSimpleShape extends GLObject {
 						}
 					}
 				} else {
-					baseGeometry = new GLSurface((lastVertex - firstVertex + 2), 2);
+					baseGeometry = new GLGridSurface((lastVertex - firstVertex + 2), 2);
 					for (int v = firstVertex; v <= lastVertex + 1; v++) {
 						if (v < polygon.length) {
 							baseGeometry.setVertex(v - firstVertex, 0,
@@ -394,7 +394,7 @@ public class GLSimpleShape extends GLObject {
 
 			// For smooth surfaces there is only one side. This is so that normals will be properly
 			// created for when the sides are smooth.
-			GLSurface sidesGeometry = new GLSurface(lastVertex - firstVertex + 2, nsweeps);
+			GLGridSurface sidesGeometry = new GLGridSurface(lastVertex - firstVertex + 2, nsweeps);
 			for (int i = 0; i < nsweeps; i++) {
 				for (int v = firstVertex; v <= lastVertex + 1; v++) {
 					if (v < polygon.length) {
@@ -425,7 +425,7 @@ public class GLSimpleShape extends GLObject {
 				int startVertex = Math.max(firstVertex, side * nvertices / nsides);
 				int endVertex = Math.min(lastVertex, (side + 1) * nvertices / nsides - 1);
 				if (startVertex <= endVertex) {
-					GLSurface sideGeometry = new GLSurface(endVertex - startVertex + 2, nsweeps);
+					GLGridSurface sideGeometry = new GLGridSurface(endVertex - startVertex + 2, nsweeps);
 					for (int v = startVertex; v <= endVertex + 1; v++) {
 						for (int i = 0; i < nsweeps; i++) {
 							if (v < polygon.length) {
@@ -460,7 +460,7 @@ public class GLSimpleShape extends GLObject {
 
 				// For smooth surfaces there is only one side. This is so that normals will be properly
 				// created for when the sides are smooth.
-				GLSurface insidesGeometry = new GLSurface(lastVertex - firstVertex + 2, nsweeps);
+				GLGridSurface insidesGeometry = new GLGridSurface(lastVertex - firstVertex + 2, nsweeps);
 				for (int i = 0; i < nsweeps; i++) {
 					for (int v = firstVertex; v <= lastVertex + 1; v++) {
 						if (v < polygon.length) {
@@ -490,7 +490,7 @@ public class GLSimpleShape extends GLObject {
 					int startVertex = Math.max(firstVertex, side * nvertices / nsides);
 					int endVertex = Math.min(lastVertex, (side + 1) * nvertices / nsides - 1);
 					if (startVertex <= endVertex) {
-						GLSurface insideGeometry = new GLSurface(endVertex - startVertex + 2, nsweeps);
+						GLGridSurface insideGeometry = new GLGridSurface(endVertex - startVertex + 2, nsweeps);
 						for (int v = startVertex; v <= endVertex + 1; v++) {
 							for (int i = 0; i < nsweeps; i++) {
 								if (v < polygon.length) {
@@ -523,7 +523,7 @@ public class GLSimpleShape extends GLObject {
 
 		if (cutStart != 0.0 || cutEnd != 1.0) {
 
-			GLSurface cutout1Geometry = new GLSurface(2, nsweeps);
+			GLGridSurface cutout1Geometry = new GLGridSurface(2, nsweeps);
 			int v = firstVertex;
 			for (int i = 0; i < nsweeps; i++) {
 				cutout1Geometry.setVertex(0, i,
@@ -541,7 +541,7 @@ public class GLSimpleShape extends GLObject {
 			adjustTextureCoords(cutout1Geometry, WWObject.SIDE_CUTOUT1);
 			setSide(WWObject.SIDE_CUTOUT1, cutout1Geometry);
 
-			GLSurface cutout2Geometry = new GLSurface(2, nsweeps);
+			GLGridSurface cutout2Geometry = new GLGridSurface(2, nsweeps);
 			v = lastVertex + 1;
 			if (v >= polygon.length) {
 				v = 0;
@@ -568,10 +568,10 @@ public class GLSimpleShape extends GLObject {
 		// --------------------------
 
 		if (hasEnds) {
-			GLSurface topGeometry;
+			GLGridSurface topGeometry;
 			if (object instanceof WWBox && roundedTop) {
 				// the top curves down on the ends (like an umbrella) for rounded tops
-				topGeometry = new GLSurface((lastVertex - firstVertex + 2), 3);
+				topGeometry = new GLGridSurface((lastVertex - firstVertex + 2), 3);
 				for (int v = firstVertex; v <= lastVertex + 1; v++) {
 					if (v < polygon.length) {
 						topGeometry.setVertex(v - firstVertex, 0,
@@ -603,7 +603,7 @@ public class GLSimpleShape extends GLObject {
 				}
 			} else {
 				if (polygon.length == 4 && twist == 0 && cutStart == 0 && cutEnd == 1 && hollow == 0) { // simple box
-					topGeometry = new GLSurface(2, 2);
+					topGeometry = new GLGridSurface(2, 2);
 					topGeometry.setVertex(0, 0,
 							sweepPath[nsweeps - 1].x + polygon[0].x * sweepRadius[nsweeps - 1].x,
 							sweepPath[nsweeps - 1].y + polygon[0].y * sweepRadius[nsweeps - 1].y,
@@ -621,7 +621,7 @@ public class GLSimpleShape extends GLObject {
 							sweepPath[nsweeps - 1].y + polygon[3].y * sweepRadius[nsweeps - 1].y,
 							sweepPath[nsweeps - 1].z);
 				} else {
-					topGeometry = new GLSurface(lastVertex - firstVertex + 2, 2);
+					topGeometry = new GLGridSurface(lastVertex - firstVertex + 2, 2);
 					for (int v = firstVertex; v <= lastVertex + 1; v++) {
 						if (v < polygon.length) {
 							topGeometry.setVertex(v - firstVertex, 0,

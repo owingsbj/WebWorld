@@ -43,7 +43,7 @@ public class GLTranslucency extends GLObject  {
 		topLayers = (int) (layerDensity * sizeZ);
 
 		// Create top (use a 10x10 matrix for better fog look on large transparencies like water
-		GLSurface topGeometry = new GLSurface(11, 11);
+		GLGridSurface topGeometry = new GLGridSurface(11, 11);
 		for (int y = 0; y < 11; y++) {
 			for (int x = 0; x < 11; x++) {
 				topGeometry.setVertex(x, y,
@@ -56,7 +56,7 @@ public class GLTranslucency extends GLObject  {
 		this.setSide(WWObject.SIDE_TOP, topGeometry);
 
 		// Create the inside top, no normals
-		GLSurface insideTopGeometry = new GLSurface(11, 11);
+		GLGridSurface insideTopGeometry = new GLGridSurface(11, 11);
 		for (int y = 0; y < 11; y++) {
 			for (int x = 0; x < 11; x++) {
 				insideTopGeometry.setVertex(10 - x, y,
@@ -68,7 +68,7 @@ public class GLTranslucency extends GLObject  {
 		this.setSide(WWObject.SIDE_INSIDE_TOP, insideTopGeometry);
 
 		// Create the inside bottom, again no normals
-		GLSurface insideBottomGeometry = new GLSurface(11, 11);
+		GLGridSurface insideBottomGeometry = new GLGridSurface(11, 11);
 		for (int y = 0; y < 11; y++) {
 			for (int x = 0; x < 11; x++) {
 				insideBottomGeometry.setVertex(x, y,
@@ -80,7 +80,7 @@ public class GLTranslucency extends GLObject  {
 		this.setSide(WWObject.SIDE_INSIDE_BOTTOM, insideBottomGeometry);
 
 		// Create the inside sides (inside1-inside4), no normals.  These are drawn "far away" as if fully hollow
-		GLSurface inside1Geometry = new GLSurface(2, 2);
+		GLGridSurface inside1Geometry = new GLGridSurface(2, 2);
 		inside1Geometry.setVertex(0, 0,
 				-sizeX / 2,
 				sizeY / 2,
@@ -98,7 +98,7 @@ public class GLTranslucency extends GLObject  {
 				sizeY / 2,
 				sizeZ / 2);
 		this.setSide(WWObject.SIDE_INSIDE1, inside1Geometry);
-		GLSurface inside2Geometry = new GLSurface(2, 2);
+		GLGridSurface inside2Geometry = new GLGridSurface(2, 2);
 		inside2Geometry.setVertex(0, 0,
 				-sizeX / 2,
 				-sizeY / 2,
@@ -116,7 +116,7 @@ public class GLTranslucency extends GLObject  {
 				sizeY / 2,
 				sizeZ / 2);
 		this.setSide(WWObject.SIDE_INSIDE2, inside2Geometry);
-		GLSurface inside3Geometry = new GLSurface(2, 2);
+		GLGridSurface inside3Geometry = new GLGridSurface(2, 2);
 		inside3Geometry.setVertex(0, 0,
 				sizeX / 2,
 				-sizeY / 2,
@@ -134,7 +134,7 @@ public class GLTranslucency extends GLObject  {
 				-sizeY / 2,
 				sizeZ / 2);
 		this.setSide(WWObject.SIDE_INSIDE3, inside3Geometry);
-		GLSurface inside4Geometry = new GLSurface(2, 2);
+		GLGridSurface inside4Geometry = new GLGridSurface(2, 2);
 		inside4Geometry.setVertex(0, 0,
 				sizeX / 2,
 				sizeY / 2,
@@ -155,7 +155,7 @@ public class GLTranslucency extends GLObject  {
 
 		// Create an inside shape to box the camera. This shape is only shown when the object is clipped by the camera frustrum.
 		// It provides a (crude) illusion of the translucency even when the translucency is penetrated. Mapped to CUTOUT1
-		GLSurface insideXGeometry = new GLSurface(2, 2);
+		GLGridSurface insideXGeometry = new GLGridSurface(2, 2);
 		float maskWidth = 1000 * AndroidRenderer.CLOSENESS;
 		float maskDistance = 1.01f * AndroidRenderer.CLOSENESS;
 		insideXGeometry.setVertex(0, 0,

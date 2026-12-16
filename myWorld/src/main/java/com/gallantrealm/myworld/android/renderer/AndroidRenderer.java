@@ -26,6 +26,7 @@ import com.gallantrealm.myworld.client.renderer.ITextureRenderer;
 import com.gallantrealm.myworld.client.renderer.IVideoTextureRenderer;
 import com.gallantrealm.myworld.model.WWBox;
 import com.gallantrealm.myworld.model.WWCylinder;
+import com.gallantrealm.myworld.model.WWMesh;
 import com.gallantrealm.myworld.model.WWTerrain;
 import com.gallantrealm.myworld.model.WWObject;
 import com.gallantrealm.myworld.model.WWParticleEmitter;
@@ -235,6 +236,11 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 	@Override
 	public IRendering createSculptyRendering(WWSculpty sculpty, long worldTime) {
 		return new GLSculpty(this, sculpty, worldTime);
+	}
+
+	@Override
+	public IRendering createMeshRendering(WWMesh mesh, long worldTime) {
+		return new GLMesh(this, mesh, worldTime);
 	}
 
 	@Override

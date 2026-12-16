@@ -2,6 +2,7 @@ package com.gallantrealm.myworld.client.renderer;
 
 import com.gallantrealm.myworld.model.WWBox;
 import com.gallantrealm.myworld.model.WWCylinder;
+import com.gallantrealm.myworld.model.WWMesh;
 import com.gallantrealm.myworld.model.WWTerrain;
 import com.gallantrealm.myworld.model.WWParticleEmitter;
 import com.gallantrealm.myworld.model.WWSculpty;
@@ -31,6 +32,8 @@ public interface IRenderer {
 	IRendering createTerrainRendering(WWTerrain terrain, long worldTime);
 
 	IRendering createSculptyRendering(WWSculpty sculpty, long worldTime);
+
+	IRendering createMeshRendering(WWMesh mesh, long worldTime);
 
 	IRendering createPlantRendering(WWPlant plant, long worldTime);
 

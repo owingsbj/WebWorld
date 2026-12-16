@@ -28,7 +28,7 @@ public class GLSculpty extends GLObject {
 		if (bitmap != null) {
 			int width = bitmap.getWidth();
 			int height = bitmap.getHeight();
-			GLSurface surface = new GLSurface(width+1, height+1);
+			GLGridSurface surface = new GLGridSurface(width+1, height+1);
 			for (int y = 0; y < height+1; y++) {
 				int bmpY = height - y; // Row 0 in surface = bottom row of Bitmap
 				for (int x = 0; x < width+1; x++) {
