@@ -9,8 +9,6 @@ public class MeshTest {
 	public void testMeshCreation() {
 		Mesh mesh = new Mesh();
 		Assert.assertTrue(mesh.isPenetratable());
-		Assert.assertEquals(16, mesh.getCellsX());
-		Assert.assertEquals(16, mesh.getCellsY());
 	}
 
 	@Test

@@ -2168,7 +2168,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return sideAttributes[side];
 	}
 
-	private final WWColor getColor(int side) {
+	public final WWColor getColor(int side) {
 		return sideAttributes[side].color;
 	}
 
@@ -2232,7 +2232,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return getColor(SIDE_CUTOUT2);
 	}
 
-	private final void setColor(int side, WWColor color) {
+	public final void setColor(int side, WWColor color) {
 		getEditableSideAttributes(side).color = color;
 	}
 
@@ -2439,7 +2439,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		setTexture(SIDE_CUTOUT2, texture);
 	}
 
-	private final float getTransparency(int side) {
+	public final float getTransparency(int side) {
 		return sideAttributes[side].transparency;
 	}
 
@@ -2503,7 +2503,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return getTransparency(SIDE_CUTOUT2);
 	}
 
-	private final void setTransparency(int side, float transparency) {
+	public final void setTransparency(int side, float transparency) {
 		getEditableSideAttributes(side).transparency = transparency;
 	}
 
@@ -2567,7 +2567,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		setTransparency(SIDE_CUTOUT2, transparency);
 	}
 
-	private final float getShininess(int side) {
+	public final float getShininess(int side) {
 		return sideAttributes[side].shininess;
 	}
 
@@ -2631,7 +2631,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return getShininess(SIDE_CUTOUT2);
 	}
 
-	private final void setShininess(int side, float shininess) {
+	public final void setShininess(int side, float shininess) {
 		getEditableSideAttributes(side).shininess = shininess;
 	}
 
@@ -2695,7 +2695,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		getEditableSideAttributes(SIDE_CUTOUT2).shininess = shininess;
 	}
 
-	private final boolean isFullBright(int side) {
+	public final boolean isFullBright(int side) {
 		return sideAttributes[side].fullBright;
 	}
 
@@ -2759,7 +2759,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return isFullBright(SIDE_CUTOUT2);
 	}
 
-	private final void setFullBright(int side, boolean fullBright) {
+	public final void setFullBright(int side, boolean fullBright) {
 		getEditableSideAttributes(side).fullBright = fullBright;
 	}
 

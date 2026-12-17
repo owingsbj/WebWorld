@@ -17,11 +17,28 @@ public class GLMesh extends GLObject {
 
 	public void buildRendering() {
 		WWMesh mesh = (WWMesh) this.object;
-		WWVector[] points = mesh.getMeshPoints();
-
-		GLSurface surface = new GLTriangleSurface(points);
-		adjustTextureCoords(surface, WWObject.SIDE_SIDE1);
-		setSide(WWObject.SIDE_SIDE1, surface);
+		boolean hasSidePoints = false;
+		if (mesh.getSideMeshPointsArray() != null) {
+			for (int s = 0; s < WWObject.NSIDES; s++) {
+				WWVector[] sidePoints = mesh.getSideMeshPoints(s);
+				if (sidePoints != null && sidePoints.length > 0) {
+					hasSidePoints = true;
+					GLSurface surface = new GLTriangleSurface(sidePoints);
+					adjustTextureCoords(surface, s);
+					setSide(s, surface);
+				} else {
+					setSide(s, null);
+				}
+			}
+		}
+		if (!hasSidePoints) {
+			WWVector[] points = mesh.getMeshPoints();
+			if (points != null && points.length > 0) {
+				GLSurface surface = new GLTriangleSurface(points);
+				adjustTextureCoords(surface, WWObject.SIDE_SIDE1);
+				setSide(WWObject.SIDE_SIDE1, surface);
+			}
+		}
 	}
 
 	@Override

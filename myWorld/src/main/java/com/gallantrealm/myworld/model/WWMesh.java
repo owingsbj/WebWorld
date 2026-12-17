@@ -25,6 +25,7 @@ public class WWMesh extends WWObject {
 	static final long serialVersionUID = 1L;
 
 	private WWVector[] meshPoints;
+	private WWVector[][] sideMeshPoints;
 
 	public WWMesh() {
 		super();
@@ -45,6 +46,19 @@ public class WWMesh extends WWObject {
 				}
 			}
 		}
+		if (sideMeshPoints != null) {
+			clone.sideMeshPoints = new WWVector[sideMeshPoints.length][];
+			for (int s = 0; s < sideMeshPoints.length; s++) {
+				if (sideMeshPoints[s] != null) {
+					clone.sideMeshPoints[s] = new WWVector[sideMeshPoints[s].length];
+					for (int i = 0; i < sideMeshPoints[s].length; i++) {
+						if (sideMeshPoints[s][i] != null) {
+							clone.sideMeshPoints[s][i] = sideMeshPoints[s][i].clone();
+						}
+					}
+				}
+			}
+		}
 		return clone;
 	}
 
@@ -55,6 +69,32 @@ public class WWMesh extends WWObject {
 	public final void setMeshPoints(WWVector[] meshPoints) {
 		this.meshPoints = meshPoints;
 		updateRendering();
+	}
+
+	public final WWVector[][] getSideMeshPointsArray() {
+		return sideMeshPoints;
+	}
+
+	public final void setSideMeshPointsArray(WWVector[][] sideMeshPoints) {
+		this.sideMeshPoints = sideMeshPoints;
+		updateRendering();
+	}
+
+	public final WWVector[] getSideMeshPoints(int side) {
+		if (sideMeshPoints != null && side >= 0 && side < sideMeshPoints.length) {
+			return sideMeshPoints[side];
+		}
+		return null;
+	}
+
+	public final void setSideMeshPoints(int side, WWVector[] points) {
+		if (sideMeshPoints == null) {
+			sideMeshPoints = new WWVector[NSIDES][];
+		}
+		if (side >= 0 && side < sideMeshPoints.length) {
+			sideMeshPoints[side] = points;
+			updateRendering();
+		}
 	}
 
 	public final WWVector getMeshPoint(int index) {
@@ -212,6 +252,7 @@ public class WWMesh extends WWObject {
 
 			List<Map<String, Object>> accessors = getList(jsonRoot, "accessors");
 			List<Map<String, Object>> bufferViews = getList(jsonRoot, "bufferViews");
+			List<Map<String, Object>> materials = getList(jsonRoot, "materials");
 			if (accessors == null || bufferViews == null) {
 				System.out.println("<WWMesh.loadMeshFromGLB: json doesnt have accessors or bufferViews");
 				return;
@@ -224,9 +265,16 @@ public class WWMesh extends WWObject {
 			float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
 			float minZ = Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
 
+			sideMeshPoints = new WWVector[NSIDES][];
+			int validPrimCount = 0;
+
 			for (Map<String, Object> primitive : primitives) {
 				if (primitive == null) {
 					continue;
+				}
+
+				if (validPrimCount >= 14) {
+					break;
 				}
 
 				int mode = getInt(primitive, "mode", 4);
@@ -310,6 +358,8 @@ public class WWMesh extends WWObject {
 					if (wz > maxZ) maxZ = wz;
 				}
 
+				List<WWVector> primMeshPoints = new ArrayList<>();
+
 				int indicesAccessorIndex = getInt(primitive, "indices", -1);
 				if (indicesAccessorIndex >= 0 && indicesAccessorIndex < accessors.size()) {
 					Map<String, Object> indicesAccessor = accessors.get(indicesAccessorIndex);
@@ -342,25 +392,83 @@ public class WWMesh extends WWObject {
 								indexVal = binBuffer.getShort() & 0xFFFF;
 							}
 							if (indexVal >= 0 && indexVal < vertices.length && vertices[indexVal] != null) {
-								allMeshPoints.add(vertices[indexVal]);
+								primMeshPoints.add(vertices[indexVal]);
 							} else {
-								allMeshPoints.add(new WWVector());
+								primMeshPoints.add(new WWVector());
 							}
 						}
 					} else {
 						for (WWVector v : vertices) {
 							if (v != null) {
-								allMeshPoints.add(v);
+								primMeshPoints.add(v);
 							}
 						}
 					}
 				} else {
 					for (WWVector v : vertices) {
 						if (v != null) {
-							allMeshPoints.add(v);
+							primMeshPoints.add(v);
 						}
 					}
 				}
+
+				int side = SIDE_TOP + validPrimCount;
+				sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
+				allMeshPoints.addAll(primMeshPoints);
+
+				int materialIndex = getInt(primitive, "material", -1);
+				if (materials != null && materialIndex >= 0 && materialIndex < materials.size()) {
+					Map<String, Object> material = materials.get(materialIndex);
+					if (material != null) {
+						Map<String, Object> pbr = getMap(material, "pbrMetallicRoughness");
+						List<Object> baseColorFactor = null;
+						if (pbr != null) {
+							baseColorFactor = getObjectList(pbr, "baseColorFactor");
+						}
+						if (baseColorFactor == null) {
+							baseColorFactor = getObjectList(material, "baseColorFactor");
+						}
+						if (baseColorFactor != null && baseColorFactor.size() >= 3) {
+							float r = ((Number) baseColorFactor.get(0)).floatValue();
+							float g = ((Number) baseColorFactor.get(1)).floatValue();
+							float b = ((Number) baseColorFactor.get(2)).floatValue();
+							setColor(side, new WWColor(r, g, b));
+							if (baseColorFactor.size() >= 4) {
+								float alpha = ((Number) baseColorFactor.get(3)).floatValue();
+								setTransparency(side, 1.0f - alpha);
+							}
+						}
+
+						Object roughnessObj = null;
+						if (pbr != null) {
+							roughnessObj = pbr.get("roughnessFactor");
+						}
+						if (roughnessObj == null) {
+							roughnessObj = material.get("roughnessFactor");
+						}
+						if (roughnessObj instanceof Number) {
+							float roughness = ((Number) roughnessObj).floatValue();
+							setShininess(side, 1.0f - roughness);
+						}
+
+						List<Object> emissiveFactor = getObjectList(material, "emissiveFactor");
+						if (emissiveFactor != null && emissiveFactor.size() >= 3) {
+							float er = ((Number) emissiveFactor.get(0)).floatValue();
+							float eg = ((Number) emissiveFactor.get(1)).floatValue();
+							float eb = ((Number) emissiveFactor.get(2)).floatValue();
+							if (er > 0.0f || eg > 0.0f || eb > 0.0f) {
+								setFullBright(side, true);
+							}
+						}
+
+						String alphaMode = getString(material, "alphaMode", null);
+						if ("OPAQUE".equalsIgnoreCase(alphaMode)) {
+							setTransparency(side, 0.0f);
+						}
+					}
+				}
+
+				validPrimCount++;
 			}
 
 			if (!allMeshPoints.isEmpty()) {
@@ -374,6 +482,14 @@ public class WWMesh extends WWObject {
 			e.printStackTrace();
 		}
 		System.out.println("<WWMesh.loadMeshFromGLB");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Object> getObjectList(Map<String, Object> map, String key) {
+		if (map == null) return null;
+		Object val = map.get(key);
+		if (val instanceof List) return (List<Object>) val;
+		return null;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -527,6 +643,31 @@ public class WWMesh extends WWObject {
 		} else {
 			os.writeInt(0);
 		}
+		if (sideMeshPoints != null) {
+			os.writeInt(sideMeshPoints.length);
+			for (int s = 0; s < sideMeshPoints.length; s++) {
+				WWVector[] spts = sideMeshPoints[s];
+				if (spts != null) {
+					os.writeInt(spts.length);
+					for (int i = 0; i < spts.length; i++) {
+						WWVector pt = spts[i];
+						if (pt != null) {
+							os.writeFloat(pt.x);
+							os.writeFloat(pt.y);
+							os.writeFloat(pt.z);
+						} else {
+							os.writeFloat(0.0f);
+							os.writeFloat(0.0f);
+							os.writeFloat(0.0f);
+						}
+					}
+				} else {
+					os.writeInt(0);
+				}
+			}
+		} else {
+			os.writeInt(0);
+		}
 	}
 
 	@Override
@@ -539,6 +680,24 @@ public class WWMesh extends WWObject {
 			float py = is.readFloat();
 			float pz = is.readFloat();
 			meshPoints[i] = new WWVector(px, py, pz);
+		}
+		if (is.available() > 0) {
+			int sideLen = is.readInt();
+			if (sideLen > 0) {
+				sideMeshPoints = new WWVector[sideLen][];
+				for (int s = 0; s < sideLen; s++) {
+					int slen = is.readInt();
+					if (slen > 0) {
+						sideMeshPoints[s] = new WWVector[slen];
+						for (int i = 0; i < slen; i++) {
+							float px = is.readFloat();
+							float py = is.readFloat();
+							float pz = is.readFloat();
+							sideMeshPoints[s][i] = new WWVector(px, py, pz);
+						}
+					}
+				}
+			}
 		}
 	}
 
