@@ -119,14 +119,17 @@ public class WWMeshTest {
 		WWVector p0 = mesh.getMeshPoint(0);
 		Assert.assertNotNull(p0);
 		Assert.assertEquals(-1.0f, p0.x, 1e-3f);
-		Assert.assertEquals(0.0f, p0.y, 1e-3f);
+		Assert.assertEquals(0.25f, p0.y, 1e-3f);
 		Assert.assertEquals(-1.0f, p0.z, 1e-3f);
 
 		WWVector p3 = mesh.getMeshPoint(3);
 		Assert.assertNotNull(p3);
 		Assert.assertEquals(1.0f, p3.x, 1e-3f);
-		Assert.assertEquals(-0.5f, p3.y, 1e-3f);
+		Assert.assertEquals(-0.25f, p3.y, 1e-3f);
 		Assert.assertEquals(1.0f, p3.z, 1e-3f);
+		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(0.5f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(2.0f, mesh.size.z, 1e-3f);
 	}
 
 	@Test
@@ -238,15 +241,15 @@ public class WWMeshTest {
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(6, mesh.getMeshPoints().length);
 		// Triangle 1: v0, v2, v1
-		Assert.assertEquals(0.0f, mesh.getMeshPoint(0).x, 1e-3f); // v0
-		Assert.assertEquals(0.0f, mesh.getMeshPoint(1).x, 1e-3f); // v2
-		Assert.assertEquals(1.0f, mesh.getMeshPoint(1).z, 1e-3f); // v2.z (was Y=1 in glTF, now Z=1 in MyWorld)
-		Assert.assertEquals(1.0f, mesh.getMeshPoint(2).x, 1e-3f); // v1
+		Assert.assertEquals(-0.5f, mesh.getMeshPoint(0).x, 1e-3f); // v0
+		Assert.assertEquals(-0.5f, mesh.getMeshPoint(1).x, 1e-3f); // v2
+		Assert.assertEquals(0.5f, mesh.getMeshPoint(1).z, 1e-3f);  // v2.z (was Y=1 in glTF, now Z=0.5 in MyWorld)
+		Assert.assertEquals(0.5f, mesh.getMeshPoint(2).x, 1e-3f);  // v1
 		// Triangle 2: v1, v2, v3
-		Assert.assertEquals(1.0f, mesh.getMeshPoint(3).x, 1e-3f); // v1
-		Assert.assertEquals(0.0f, mesh.getMeshPoint(4).x, 1e-3f); // v2
-		Assert.assertEquals(1.0f, mesh.getMeshPoint(5).x, 1e-3f); // v3
-		Assert.assertEquals(1.0f, mesh.getMeshPoint(5).z, 1e-3f); // v3.z
+		Assert.assertEquals(0.5f, mesh.getMeshPoint(3).x, 1e-3f);  // v1
+		Assert.assertEquals(-0.5f, mesh.getMeshPoint(4).x, 1e-3f); // v2
+		Assert.assertEquals(0.5f, mesh.getMeshPoint(5).x, 1e-3f);  // v3
+		Assert.assertEquals(0.5f, mesh.getMeshPoint(5).z, 1e-3f);  // v3.z
 	}
 
 	@Test
@@ -276,24 +279,24 @@ public class WWMeshTest {
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(9, mesh.getMeshPoints().length);
 		// Prim 0
-		Assert.assertEquals(0.0f, mesh.getMeshPoint(0).x, 1e-3f);
+		Assert.assertEquals(-2.5f, mesh.getMeshPoint(0).x, 1e-3f);
 		// Prim 1
-		Assert.assertEquals(2.0f, mesh.getMeshPoint(3).x, 1e-3f);
+		Assert.assertEquals(-0.5f, mesh.getMeshPoint(3).x, 1e-3f);
 		// Prim 2
-		Assert.assertEquals(4.0f, mesh.getMeshPoint(6).x, 1e-3f);
+		Assert.assertEquals(1.5f, mesh.getMeshPoint(6).x, 1e-3f);
 
 		// Test separate side mesh points
 		Assert.assertNotNull(mesh.getSideMeshPoints(WWConstant.SIDE_TOP));
 		Assert.assertEquals(3, mesh.getSideMeshPoints(WWConstant.SIDE_TOP).length);
-		Assert.assertEquals(0.0f, mesh.getSideMeshPoints(WWConstant.SIDE_TOP)[0].x, 1e-3f);
+		Assert.assertEquals(-2.5f, mesh.getSideMeshPoints(WWConstant.SIDE_TOP)[0].x, 1e-3f);
 
 		Assert.assertNotNull(mesh.getSideMeshPoints(WWConstant.SIDE_BOTTOM));
 		Assert.assertEquals(3, mesh.getSideMeshPoints(WWConstant.SIDE_BOTTOM).length);
-		Assert.assertEquals(2.0f, mesh.getSideMeshPoints(WWConstant.SIDE_BOTTOM)[0].x, 1e-3f);
+		Assert.assertEquals(-0.5f, mesh.getSideMeshPoints(WWConstant.SIDE_BOTTOM)[0].x, 1e-3f);
 
 		Assert.assertNotNull(mesh.getSideMeshPoints(WWConstant.SIDE_SIDE1));
 		Assert.assertEquals(3, mesh.getSideMeshPoints(WWConstant.SIDE_SIDE1).length);
-		Assert.assertEquals(4.0f, mesh.getSideMeshPoints(WWConstant.SIDE_SIDE1)[0].x, 1e-3f);
+		Assert.assertEquals(1.5f, mesh.getSideMeshPoints(WWConstant.SIDE_SIDE1)[0].x, 1e-3f);
 	}
 
 	@Test

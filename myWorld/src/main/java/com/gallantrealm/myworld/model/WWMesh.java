@@ -9,9 +9,12 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.renderer.IRenderer;
@@ -472,10 +475,26 @@ public class WWMesh extends WWObject {
 			}
 
 			if (!allMeshPoints.isEmpty()) {
-				setMeshPoints(allMeshPoints.toArray(new WWVector[0]));
-				if (maxX >= minX && maxY >= minY && maxZ >= minZ) {
-					size.set(maxX - minX, maxY - minY, maxZ - minZ);
+				float centerX = (minX + maxX) / 2.0f;
+				float centerY = (minY + maxY) / 2.0f;
+				float centerZ = (minZ + maxZ) / 2.0f;
+
+				Set<WWVector> uniquePoints = Collections.newSetFromMap(new IdentityHashMap<>());
+				uniquePoints.addAll(allMeshPoints);
+
+				for (WWVector pt : uniquePoints) {
+					if (pt != null) {
+						pt.x -= centerX;
+						pt.y -= centerY;
+						pt.z -= centerZ;
+					}
 				}
+
+				if (maxX >= minX && maxY >= minY && maxZ >= minZ) {
+					setSize(maxX - minX, maxY - minY, maxZ - minZ);
+				}
+
+				setMeshPoints(allMeshPoints.toArray(new WWVector[0]));
 			}
 
 		} catch (Exception e) {
