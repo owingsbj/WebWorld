@@ -204,8 +204,8 @@ public class WWMeshTest {
 				{  1.0f, -1.0f, 0.0f },
 				{ -1.0f,  1.0f, 0.5f }
 		};
-		// mode is 5 (TRIANGLE_STRIP), which is not mode 4
-		byte[] glbData = createSampleGLB("TestMesh", verts, 5, null);
+		// mode is 1 (LINES), which is not a triangle primitive
+		byte[] glbData = createSampleGLB("TestMesh", verts, 1, null);
 		File tempFile = File.createTempFile("testMesh", ".glb");
 		tempFile.deleteOnExit();
 		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
@@ -503,6 +503,190 @@ public class WWMeshTest {
 		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
 		Assert.assertEquals(3.0f, mesh.size.y, 1e-3f);
 		Assert.assertEquals(4.0f, mesh.size.z, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBTriangleStripAndFan() throws IOException {
+		float[][] verts = new float[][] {
+				{ 0.0f, 0.0f, 0.0f }, // 0
+				{ 1.0f, 0.0f, 0.0f }, // 1
+				{ 0.0f, 1.0f, 0.0f }, // 2
+				{ 1.0f, 1.0f, 0.0f }  // 3
+		};
+		short[] stripIndices = new short[] { 0, 1, 2, 3 };
+		byte[] stripGlb = createSampleGLB("StripMesh", verts, 5, stripIndices);
+		File stripFile = File.createTempFile("stripMesh", ".glb");
+		stripFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(stripFile)) {
+			fos.write(stripGlb);
+		}
+		WWMesh stripMesh = new WWMesh();
+		stripMesh.loadMeshFromGLB(stripFile.getAbsolutePath(), "StripMesh");
+		WWVector[] stripPts = stripMesh.getSideMeshPoints(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(stripPts);
+		Assert.assertEquals(6, stripPts.length);
+		// Both triangles should have normal pointing in MyWorld -Y (same as glTF +Z)
+		for (int t = 0; t < 2; t++) {
+			WWVector p0 = stripPts[t * 3];
+			WWVector p1 = stripPts[t * 3 + 1];
+			WWVector p2 = stripPts[t * 3 + 2];
+			float ny = (p1.z - p0.z) * (p2.x - p0.x) - (p1.x - p0.x) * (p2.z - p0.z);
+			Assert.assertTrue("Strip triangle " + t + " should face -Y, got ny=" + ny, ny < 0.0f);
+		}
+
+		short[] fanIndices = new short[] { 0, 1, 3, 2 };
+		byte[] fanGlb = createSampleGLB("FanMesh", verts, 6, fanIndices);
+		File fanFile = File.createTempFile("fanMesh", ".glb");
+		fanFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(fanFile)) {
+			fos.write(fanGlb);
+		}
+		WWMesh fanMesh = new WWMesh();
+		fanMesh.loadMeshFromGLB(fanFile.getAbsolutePath(), "FanMesh");
+		WWVector[] fanPts = fanMesh.getSideMeshPoints(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(fanPts);
+		Assert.assertEquals(6, fanPts.length);
+		for (int t = 0; t < 2; t++) {
+			WWVector p0 = fanPts[t * 3];
+			WWVector p1 = fanPts[t * 3 + 1];
+			WWVector p2 = fanPts[t * 3 + 2];
+			float ny = (p1.z - p0.z) * (p2.x - p0.x) - (p1.x - p0.x) * (p2.z - p0.z);
+			Assert.assertTrue("Fan triangle " + t + " should face -Y, got ny=" + ny, ny < 0.0f);
+		}
+	}
+
+	@Test
+	public void testLoadMeshFromGLBNegativeScaleReversesWinding() throws IOException {
+		float[][] p0Verts = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		short[] p0Indices = new short[] { 0, 1, 2 };
+
+		String nodesJson = "  \"nodes\": [\n" +
+				"    {\"name\": \"MirroredNode\", \"mesh\": 0, \"scale\": [-1.0, 1.0, 1.0]}\n" +
+				"  ],\n";
+
+		byte[] glbData = createCustomGLBWithNodes("MirroredMesh", new float[][][] { p0Verts }, new short[][] { p0Indices }, nodesJson);
+		File tempFile = File.createTempFile("mirroredMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "MirroredMesh");
+
+		WWVector[] pts = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(pts);
+		Assert.assertEquals(3, pts.length);
+		WWVector p0 = pts[0], p1 = pts[1], p2 = pts[2];
+		float ny = (p1.z - p0.z) * (p2.x - p0.x) - (p1.x - p0.x) * (p2.z - p0.z);
+		Assert.assertTrue("Negative scale should reverse winding to keep -Y front face, ny=" + ny, ny < 0.0f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBDoubleSidedMaterial() throws IOException {
+		float[][] p0Verts = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		short[] p0Indices = new short[] { 0, 1, 2 };
+
+		String materialsJson = "  \"materials\": [\n" +
+				"    {\n" +
+				"      \"name\": \"DoubleSidedMat\",\n" +
+				"      \"doubleSided\": true,\n" +
+				"      \"pbrMetallicRoughness\": { \"baseColorFactor\": [1, 1, 1, 1] }\n" +
+				"    }\n" +
+				"  ],\n";
+
+		byte[] glbData = createCustomGLB("DoubleSidedMesh", new float[][][] { p0Verts }, new short[][] { p0Indices }, materialsJson);
+		File tempFile = File.createTempFile("doubleSidedMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "DoubleSidedMesh");
+
+		WWVector[] pts = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(pts);
+		Assert.assertEquals(6, pts.length);
+		// Front face normal (-Y) and back face normal (+Y)
+		float nyFront = (pts[1].z - pts[0].z) * (pts[2].x - pts[0].x) - (pts[1].x - pts[0].x) * (pts[2].z - pts[0].z);
+		float nyBack = (pts[4].z - pts[3].z) * (pts[5].x - pts[3].x) - (pts[4].x - pts[3].x) * (pts[5].z - pts[3].z);
+		Assert.assertTrue(nyFront < 0.0f);
+		Assert.assertTrue(nyBack > 0.0f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBPreservesWindingRegardlessOfNormals() throws IOException {
+		// Triangle vertices (0,0,0), (0,1,0), (1,0,0) are wound CW for +Z glTF normal
+		float[][] verts = new float[][] {
+				{ 0, 0, 0 },
+				{ 0, 1, 0 },
+				{ 1, 0, 0 }
+		};
+		float[][] normals = new float[][] {
+				{ 0, 0, 1 },
+				{ 0, 0, 1 },
+				{ 0, 0, 1 }
+		};
+		short[] indices = new short[] { 0, 1, 2 };
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		ByteBuffer posBuf = ByteBuffer.allocate(verts.length * 12).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : verts) { posBuf.putFloat(v[0]); posBuf.putFloat(v[1]); posBuf.putFloat(v[2]); }
+		baosBin.write(posBuf.array());
+
+		ByteBuffer normBuf = ByteBuffer.allocate(normals.length * 12).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] n : normals) { normBuf.putFloat(n[0]); normBuf.putFloat(n[1]); normBuf.putFloat(n[2]); }
+		baosBin.write(normBuf.array());
+
+		ByteBuffer indBuf = ByteBuffer.allocate(indices.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+		for (short idx : indices) { indBuf.putShort(idx); }
+		baosBin.write(indBuf.array());
+
+		byte[] binData = baosBin.toByteArray();
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"meshes\": [{\"name\": \"NormalWindingMesh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"indices\": 2, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"byteOffset\": 0, \"componentType\": 5123, \"count\": 3, \"type\": \"SCALAR\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 72, \"byteLength\": 6}\n" +
+				"  ]\n" +
+				"}";
+
+		byte[] jsonRaw = json.getBytes(StandardCharsets.UTF_8);
+		int jsonPadding = (4 - (jsonRaw.length % 4)) % 4;
+		int jsonChunkLen = jsonRaw.length + jsonPadding;
+		int binPadding = (4 - (binData.length % 4)) % 4;
+		int binChunkLen = binData.length + binPadding;
+		int totalLength = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+		ByteBuffer glb = ByteBuffer.allocate(totalLength).order(ByteOrder.LITTLE_ENDIAN);
+		glb.putInt(0x46546C67); glb.putInt(2); glb.putInt(totalLength);
+		glb.putInt(jsonChunkLen); glb.putInt(0x4E4F534A); glb.put(jsonRaw);
+		for (int i = 0; i < jsonPadding; i++) glb.put((byte) 0x20);
+		glb.putInt(binChunkLen); glb.putInt(0x004E4942); glb.put(binData);
+		for (int i = 0; i < binPadding; i++) glb.put((byte) 0x00);
+
+		File tempFile = File.createTempFile("normalWindingMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glb.array());
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "NormalWindingMesh");
+
+		WWVector[] pts = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(pts);
+		Assert.assertEquals(3, pts.length);
+		// Strict glTF winding should preserve CW winding (+Y in MyWorld) regardless of +Z glTF NORMAL (-Y in MyWorld)
+		float ny = (pts[1].z - pts[0].z) * (pts[2].x - pts[0].x) - (pts[1].x - pts[0].x) * (pts[2].z - pts[0].z);
+		Assert.assertTrue("Strict glTF winding should not be flipped by NORMAL, ny=" + ny, ny > 0.0f);
 	}
 
 	private byte[] createCustomGLBWithNodes(String meshName, float[][][] primVerts, short[][] primIndices, String customNodesJson) {

@@ -252,6 +252,8 @@ public class WWMesh extends WWObject {
 			}
 
 			float[] nodeWorldMatrix = getNodeWorldMatrix(jsonRoot, targetMeshIndex);
+			float nodeDet = getDeterminant3x3(nodeWorldMatrix);
+			boolean flipWindingFromDet = nodeDet < 0.0f;
 
 			List<Map<String, Object>> primitives = getList(targetMesh, "primitives");
 			if (primitives == null || primitives.isEmpty()) {
@@ -283,13 +285,9 @@ public class WWMesh extends WWObject {
 					continue;
 				}
 
-				if (validPrimCount >= 14) {
-					break;
-				}
-
 				int mode = getInt(primitive, "mode", 4);
-				if (mode != 4) {
-					System.out.println("  mode is not 4 (TRIANGLES).  Skipping.");
+				if (mode != 4 && mode != 5 && mode != 6) {
+					System.out.println("  mode " + mode + " is not a triangle primitive.  Skipping.");
 					continue;
 				}
 
@@ -322,18 +320,18 @@ public class WWMesh extends WWObject {
 				int byteStride = getInt(bufferView, "byteStride", 0);
 
 				int numComponents = "VEC2".equals(type) ? 2 : ("VEC4".equals(type) ? 4 : 3);
-				int componentSize = (componentType == 5122 || componentType == 5123) ? 2 : 4;
+				int componentSize = (componentType == 5120 || componentType == 5121) ? 1 : ((componentType == 5122 || componentType == 5123) ? 2 : 4);
 				int elementByteSize = numComponents * componentSize;
 				int stride = (byteStride > 0) ? byteStride : elementByteSize;
 				int startOffset = bufferViewByteOffset + accessorByteOffset;
 
-				System.out.println("  vertex count = "+count);
+				System.out.println("  vertex count = " + count);
 
 				WWVector[] vertices = new WWVector[count];
 
 				for (int i = 0; i < count; i++) {
 					int pos = startOffset + i * stride;
-					if (pos + elementByteSize > binBytes.length) {
+					if (pos < 0 || pos + elementByteSize > binBytes.length) {
 						break;
 					}
 					binBuffer.position(pos);
@@ -356,6 +354,18 @@ public class WWMesh extends WWObject {
 						if (numComponents >= 3) {
 							vz = binBuffer.getShort() & 0xFFFF;
 						}
+					} else if (componentType == 5120) { // BYTE
+						vx = binBuffer.get();
+						vy = binBuffer.get();
+						if (numComponents >= 3) {
+							vz = binBuffer.get();
+						}
+					} else if (componentType == 5121) { // UNSIGNED_BYTE
+						vx = binBuffer.get() & 0xFF;
+						vy = binBuffer.get() & 0xFF;
+						if (numComponents >= 3) {
+							vz = binBuffer.get() & 0xFF;
+						}
 					}
 					// Transform by node world matrix in glTF space, then convert to MyWorld space (+X right, +Y away, +Z up)
 					float[] tv = transformPoint(nodeWorldMatrix, vx, vy, vz);
@@ -373,8 +383,11 @@ public class WWMesh extends WWObject {
 					if (wz > maxZ) maxZ = wz;
 				}
 
-				List<WWVector> primMeshPoints = new ArrayList<>();
+				int materialIndex = getInt(primitive, "material", -1);
+				Map<String, Object> material = (materials != null && materialIndex >= 0 && materialIndex < materials.size()) ? materials.get(materialIndex) : null;
+				boolean doubleSided = material != null && Boolean.TRUE.equals(material.get("doubleSided"));
 
+				int[] rawIndices;
 				int indicesAccessorIndex = getInt(primitive, "indices", -1);
 				if (indicesAccessorIndex >= 0 && indicesAccessorIndex < accessors.size()) {
 					Map<String, Object> indicesAccessor = accessors.get(indicesAccessorIndex);
@@ -383,7 +396,7 @@ public class WWMesh extends WWObject {
 					int indicesComponentType = getInt(indicesAccessor, "componentType", 5123); // 5123 = UNSIGNED_SHORT default
 					int indicesCount = getInt(indicesAccessor, "count", 0);
 
-					if (indicesBufferViewIndex < bufferViews.size() && indicesCount > 0) {
+					if (indicesBufferViewIndex >= 0 && indicesBufferViewIndex < bufferViews.size() && indicesCount > 0) {
 						Map<String, Object> indicesBufferView = bufferViews.get(indicesBufferViewIndex);
 						int indicesBufferViewByteOffset = getInt(indicesBufferView, "byteOffset", 0);
 						int indicesByteStride = getInt(indicesBufferView, "byteStride", 0);
@@ -392,9 +405,11 @@ public class WWMesh extends WWObject {
 						int indicesStride = (indicesByteStride > 0) ? indicesByteStride : indicesComponentSize;
 						int indicesStartOffset = indicesBufferViewByteOffset + indicesAccessorByteOffset;
 
+						int maxRead = 0;
+						int[] tempIndices = new int[indicesCount];
 						for (int i = 0; i < indicesCount; i++) {
 							int pos = indicesStartOffset + i * indicesStride;
-							if (pos + indicesComponentSize > binBytes.length) {
+							if (pos < 0 || pos + indicesComponentSize > binBytes.length) {
 								break;
 							}
 							binBuffer.position(pos);
@@ -406,79 +421,150 @@ public class WWMesh extends WWObject {
 							} else { // 5122 or 5123 (SHORT or UNSIGNED_SHORT)
 								indexVal = binBuffer.getShort() & 0xFFFF;
 							}
-							if (indexVal >= 0 && indexVal < vertices.length && vertices[indexVal] != null) {
-								primMeshPoints.add(vertices[indexVal]);
-							} else {
-								primMeshPoints.add(new WWVector());
-							}
+							tempIndices[maxRead++] = indexVal;
+						}
+						if (maxRead == indicesCount) {
+							rawIndices = tempIndices;
+						} else {
+							rawIndices = new int[maxRead];
+							System.arraycopy(tempIndices, 0, rawIndices, 0, maxRead);
 						}
 					} else {
-						for (WWVector v : vertices) {
-							if (v != null) {
-								primMeshPoints.add(v);
-							}
-						}
+						rawIndices = sequentialIndices(vertices.length);
 					}
 				} else {
-					for (WWVector v : vertices) {
-						if (v != null) {
-							primMeshPoints.add(v);
+					rawIndices = sequentialIndices(vertices.length);
+				}
+
+				List<WWVector> singleSidedTris = new ArrayList<>();
+				int trailingIndexStart = rawIndices.length;
+				if (mode == 4) { // TRIANGLES
+					int i = 0;
+					for (; i + 2 < rawIndices.length; i += 3) {
+						addTriangle(singleSidedTris, vertices, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
+					}
+					trailingIndexStart = i;
+				} else if (mode == 5) { // TRIANGLE_STRIP
+					for (int i = 0; i + 2 < rawIndices.length; i++) {
+						int a = rawIndices[i];
+						int b = rawIndices[i + 1];
+						int c = rawIndices[i + 2];
+						if (a == b || b == c || a == c) {
+							continue;
+						}
+						if ((i & 1) == 0) {
+							addTriangle(singleSidedTris, vertices, a, b, c, flipWindingFromDet);
+						} else {
+							addTriangle(singleSidedTris, vertices, b, a, c, flipWindingFromDet);
+						}
+					}
+				} else { // mode == 6, TRIANGLE_FAN
+					if (rawIndices.length >= 3) {
+						int root = rawIndices[0];
+						for (int i = 1; i + 1 < rawIndices.length; i++) {
+							int b = rawIndices[i];
+							int c = rawIndices[i + 1];
+							if (root == b || b == c || root == c) {
+								continue;
+							}
+							addTriangle(singleSidedTris, vertices, root, b, c, flipWindingFromDet);
 						}
 					}
 				}
 
-				int side = SIDE_TOP + validPrimCount;
-				sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
+				List<WWVector> primMeshPoints;
+				if (doubleSided) {
+					primMeshPoints = new ArrayList<>(singleSidedTris.size() * 2 + 2);
+					for (int t = 0; t + 2 < singleSidedTris.size(); t += 3) {
+						WWVector p0 = singleSidedTris.get(t);
+						WWVector p1 = singleSidedTris.get(t + 1);
+						WWVector p2 = singleSidedTris.get(t + 2);
+						primMeshPoints.add(p0);
+						primMeshPoints.add(p1);
+						primMeshPoints.add(p2);
+						primMeshPoints.add(p0);
+						primMeshPoints.add(p2);
+						primMeshPoints.add(p1);
+					}
+				} else {
+					primMeshPoints = singleSidedTris;
+				}
+				if (mode == 4) {
+					for (int i = trailingIndexStart; i < rawIndices.length; i++) {
+						int idx = rawIndices[i];
+						if (idx >= 0 && idx < vertices.length && vertices[idx] != null) {
+							primMeshPoints.add(vertices[idx]);
+						} else {
+							primMeshPoints.add(new WWVector());
+						}
+					}
+				}
+
+				int side = (validPrimCount < 14) ? (SIDE_TOP + validPrimCount) : SIDE_CUTOUT2;
+				if (validPrimCount < 14) {
+					sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
+				} else {
+					WWVector[] existing = sideMeshPoints[side];
+					if (existing != null && existing.length > 0) {
+						WWVector[] merged = new WWVector[existing.length + primMeshPoints.size()];
+						System.arraycopy(existing, 0, merged, 0, existing.length);
+						for (int k = 0; k < primMeshPoints.size(); k++) {
+							merged[existing.length + k] = primMeshPoints.get(k);
+						}
+						sideMeshPoints[side] = merged;
+					} else {
+						sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
+					}
+				}
 				allMeshPoints.addAll(primMeshPoints);
 
-				int materialIndex = getInt(primitive, "material", -1);
-				if (materials != null && materialIndex >= 0 && materialIndex < materials.size()) {
-					Map<String, Object> material = materials.get(materialIndex);
-					if (material != null) {
-						Map<String, Object> pbr = getMap(material, "pbrMetallicRoughness");
-						List<Object> baseColorFactor = null;
-						if (pbr != null) {
-							baseColorFactor = getObjectList(pbr, "baseColorFactor");
+				if (validPrimCount < 14 && material != null) {
+					Map<String, Object> pbr = getMap(material, "pbrMetallicRoughness");
+					List<Object> baseColorFactor = null;
+					if (pbr != null) {
+						baseColorFactor = getObjectList(pbr, "baseColorFactor");
+					}
+					if (baseColorFactor == null) {
+						baseColorFactor = getObjectList(material, "baseColorFactor");
+					}
+					if (baseColorFactor != null && baseColorFactor.size() >= 3) {
+						float r = ((Number) baseColorFactor.get(0)).floatValue();
+						float g = ((Number) baseColorFactor.get(1)).floatValue();
+						float b = ((Number) baseColorFactor.get(2)).floatValue();
+						setColor(side, new WWColor(r, g, b));
+						String alphaMode = getString(material, "alphaMode", null);
+						if ("BLEND".equalsIgnoreCase(alphaMode) && baseColorFactor.size() >= 4) {
+							float alpha = ((Number) baseColorFactor.get(3)).floatValue();
+							setTransparency(side, 1.0f - alpha);
+						} else {
+							setTransparency(side, 0.0f);
 						}
-						if (baseColorFactor == null) {
-							baseColorFactor = getObjectList(material, "baseColorFactor");
-						}
-						if (baseColorFactor != null && baseColorFactor.size() >= 3) {
-							float r = ((Number) baseColorFactor.get(0)).floatValue();
-							float g = ((Number) baseColorFactor.get(1)).floatValue();
-							float b = ((Number) baseColorFactor.get(2)).floatValue();
-							setColor(side, new WWColor(r, g, b));
-							if (baseColorFactor.size() >= 4) {
-								float alpha = ((Number) baseColorFactor.get(3)).floatValue();
-								setTransparency(side, 1.0f - alpha);
-							}
-						}
-
-						Object roughnessObj = null;
-						if (pbr != null) {
-							roughnessObj = pbr.get("roughnessFactor");
-						}
-						if (roughnessObj == null) {
-							roughnessObj = material.get("roughnessFactor");
-						}
-						if (roughnessObj instanceof Number) {
-							float roughness = ((Number) roughnessObj).floatValue();
-							setShininess(side, 1.0f - roughness);
-						}
-
-						List<Object> emissiveFactor = getObjectList(material, "emissiveFactor");
-						if (emissiveFactor != null && emissiveFactor.size() >= 3) {
-							float er = ((Number) emissiveFactor.get(0)).floatValue();
-							float eg = ((Number) emissiveFactor.get(1)).floatValue();
-							float eb = ((Number) emissiveFactor.get(2)).floatValue();
-							if (er > 0.0f || eg > 0.0f || eb > 0.0f) {
-								setFullBright(side, true);
-							}
-						}
-
+					} else {
 						String alphaMode = getString(material, "alphaMode", null);
 						if ("OPAQUE".equalsIgnoreCase(alphaMode)) {
 							setTransparency(side, 0.0f);
+						}
+					}
+
+					Object roughnessObj = null;
+					if (pbr != null) {
+						roughnessObj = pbr.get("roughnessFactor");
+					}
+					if (roughnessObj == null) {
+						roughnessObj = material.get("roughnessFactor");
+					}
+					if (roughnessObj instanceof Number) {
+						float roughness = ((Number) roughnessObj).floatValue();
+						setShininess(side, 1.0f - roughness);
+					}
+
+					List<Object> emissiveFactor = getObjectList(material, "emissiveFactor");
+					if (emissiveFactor != null && emissiveFactor.size() >= 3) {
+						float er = ((Number) emissiveFactor.get(0)).floatValue();
+						float eg = ((Number) emissiveFactor.get(1)).floatValue();
+						float eb = ((Number) emissiveFactor.get(2)).floatValue();
+						if (er > 0.0f || eg > 0.0f || eb > 0.0f) {
+							setFullBright(side, true);
 						}
 					}
 				}
@@ -547,6 +633,37 @@ public class WWMesh extends WWObject {
 			z /= w;
 		}
 		return new float[] { x, y, z };
+	}
+
+	private static float getDeterminant3x3(float[] m) {
+		return m[0] * (m[5] * m[10] - m[9] * m[6])
+				- m[4] * (m[1] * m[10] - m[9] * m[2])
+				+ m[8] * (m[1] * m[6] - m[5] * m[2]);
+	}
+
+	private static int[] sequentialIndices(int count) {
+		int[] indices = new int[count];
+		for (int i = 0; i < count; i++) {
+			indices[i] = i;
+		}
+		return indices;
+	}
+
+	private static void addTriangle(List<WWVector> primMeshPoints, WWVector[] vertices,
+									int i0, int i1, int i2, boolean flipWindingFromDet) {
+		WWVector p0 = (i0 >= 0 && i0 < vertices.length && vertices[i0] != null) ? vertices[i0] : new WWVector();
+		WWVector p1 = (i1 >= 0 && i1 < vertices.length && vertices[i1] != null) ? vertices[i1] : new WWVector();
+		WWVector p2 = (i2 >= 0 && i2 < vertices.length && vertices[i2] != null) ? vertices[i2] : new WWVector();
+
+		if (flipWindingFromDet) {
+			WWVector tmp = p1;
+			p1 = p2;
+			p2 = tmp;
+		}
+
+		primMeshPoints.add(p0);
+		primMeshPoints.add(p1);
+		primMeshPoints.add(p2);
 	}
 
 	private static float getFloat(List<Object> list, int index, float defaultValue) {
