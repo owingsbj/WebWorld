@@ -2296,8 +2296,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		setColor(SIDE_CUTOUT2, color);
 	}
 
-	private final WWTexture getTexture(int side) {
-		WWTexture texture = new WWTexture();
+	public final WWTexture getTexture(int side) {
 		SideAttributes sideAttributes = getEditableSideAttributes(side);
 		return sideAttributes.texture;
 	}
@@ -2362,7 +2361,7 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		return getTexture(SIDE_CUTOUT2);
 	}
 
-	private final void setTexture(int side, WWTexture texture) {
+	public final void setTexture(int side, WWTexture texture) {
 		SideAttributes sideAttributes = getEditableSideAttributes(side);
 		sideAttributes.texture = texture;
 	}
