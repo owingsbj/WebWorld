@@ -3,18 +3,21 @@ package com.gallantrealm.myworld.model;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.CRC32;
 
 import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.renderer.IRenderer;
@@ -26,16 +29,18 @@ import com.gallantrealm.myworld.communication.DataOutputStreamX;
  * One WWMesh can have up to 14 of these arrays, stored as "sides" of the mesh (although
  * they may not actually map directly to the sides.
  * <p>
- * Supports loading geometry and basic scalar material attributes from binary glTF 2.0
- * ({@code .glb}) files via {@link #loadMeshFromGLB(String, String)}. Currently only vertex
- * positions and scalar material properties are stored; textures, UV coordinates, and other
- * glTF features noted on {@link #loadMeshFromGLB(String, String)} are not yet supported.
+ * Supports loading geometry, UV texture coordinates, base color textures, and scalar
+ * material attributes from binary glTF 2.0 ({@code .glb}) files via
+ * {@link #loadMeshFromGLB(String, String)}. Remaining glTF limitations are documented on
+ * {@link #loadMeshFromGLB(String, String)}.
  */
 public class WWMesh extends WWObject {
 	static final long serialVersionUID = 1L;
 
 	private WWVector[] meshPoints;
 	private WWVector[][] sideMeshPoints;
+	private float[] meshTextureCoords;
+	private float[][] sideTextureCoords;
 
 	public WWMesh() {
 		super();
@@ -66,6 +71,17 @@ public class WWMesh extends WWObject {
 							clone.sideMeshPoints[s][i] = sideMeshPoints[s][i].clone();
 						}
 					}
+				}
+			}
+		}
+		if (meshTextureCoords != null) {
+			clone.meshTextureCoords = meshTextureCoords.clone();
+		}
+		if (sideTextureCoords != null) {
+			clone.sideTextureCoords = new float[sideTextureCoords.length][];
+			for (int s = 0; s < sideTextureCoords.length; s++) {
+				if (sideTextureCoords[s] != null) {
+					clone.sideTextureCoords[s] = sideTextureCoords[s].clone();
 				}
 			}
 		}
@@ -103,6 +119,41 @@ public class WWMesh extends WWObject {
 		}
 		if (side >= 0 && side < sideMeshPoints.length) {
 			sideMeshPoints[side] = points;
+			updateRendering();
+		}
+	}
+
+	public final float[] getMeshTextureCoords() {
+		return meshTextureCoords;
+	}
+
+	public final void setMeshTextureCoords(float[] meshTextureCoords) {
+		this.meshTextureCoords = meshTextureCoords;
+		updateRendering();
+	}
+
+	public final float[][] getSideTextureCoordsArray() {
+		return sideTextureCoords;
+	}
+
+	public final void setSideTextureCoordsArray(float[][] sideTextureCoords) {
+		this.sideTextureCoords = sideTextureCoords;
+		updateRendering();
+	}
+
+	public final float[] getSideTextureCoords(int side) {
+		if (sideTextureCoords != null && side >= 0 && side < sideTextureCoords.length) {
+			return sideTextureCoords[side];
+		}
+		return null;
+	}
+
+	public final void setSideTextureCoords(int side, float[] texCoords) {
+		if (sideTextureCoords == null) {
+			sideTextureCoords = new float[NSIDES][];
+		}
+		if (side >= 0 && side < sideTextureCoords.length) {
+			sideTextureCoords[side] = texCoords;
 			updateRendering();
 		}
 	}
@@ -154,7 +205,11 @@ public class WWMesh extends WWObject {
 	 *       for the first node referencing the target mesh, with negative-determinant winding flip</li>
 	 *   <li>Triangle primitives ({@code mode} 4 = {@code TRIANGLES}, 5 = {@code TRIANGLE_STRIP},
 	 *       6 = {@code TRIANGLE_FAN})</li>
-	 *   <li>{@code POSITION} vertex attribute and optional {@code indices} accessor</li>
+	 *   <li>{@code POSITION}, {@code TEXCOORD_0} (and {@code TEXCOORD_n} referenced by
+	 *       {@code baseColorTexture.texCoord}), and optional {@code indices} accessors</li>
+	 *   <li>Material textures via {@code pbrMetallicRoughness.baseColorTexture} &rarr;
+	 *       {@code textures} &rarr; {@code images} (embedded {@code bufferView}, {@code data:} URI,
+	 *       or image URI), plus {@code samplers.magFilter} nearest-neighbor detection</li>
 	 *   <li>Scalar material properties per primitive: {@code pbrMetallicRoughness.baseColorFactor},
 	 *       {@code roughnessFactor} (mapped to shininess), {@code emissiveFactor} (mapped to
 	 *       {@code fullBright}), {@code alphaMode} ({@code BLEND}/{@code OPAQUE}), and
@@ -163,18 +218,13 @@ public class WWMesh extends WWObject {
 	 * <p>
 	 * <b>Missing / unsupported glTF 2.0 features:</b>
 	 * <ul>
-	 *   <li><b>Textures, images, and samplers:</b> Does not parse {@code textures},
-	 *       {@code images} (embedded {@code bufferView} or external {@code uri}), or
-	 *       {@code samplers}, nor material texture references such as
-	 *       {@code pbrMetallicRoughness.baseColorTexture}, {@code metallicRoughnessTexture},
-	 *       {@code normalTexture}, {@code occlusionTexture}, or {@code emissiveTexture}.</li>
-	 *   <li><b>UV coordinates ({@code TEXCOORD_0}, {@code TEXCOORD_1}):</b> Ignored during
-	 *       parsing; {@link WWMesh} has no UV storage or serialization and the renderer
-	 *       ({@code GLMesh}/{@code GLTriangleSurface}) assigns default per-triangle UVs.</li>
+	 *   <li><b>Additional texture maps &amp; sampler wrap modes:</b> {@code metallicRoughnessTexture},
+	 *       {@code normalTexture}, {@code occlusionTexture}, and {@code emissiveTexture} are
+	 *       ignored, and sampler {@code wrapS}/{@code wrapT} modes default to repeat.</li>
 	 *   <li><b>Other vertex attributes:</b> {@code NORMAL} (renderer computes flat face normals),
 	 *       {@code TANGENT}, {@code COLOR_0} (vertex colors), {@code JOINTS_0}, and
-	 *       {@code WEIGHTS_0} are ignored; {@code normalized} integer attribute scaling is not
-	 *       applied.</li>
+	 *       {@code WEIGHTS_0} are ignored; {@code normalized} integer scaling is not applied to
+	 *       {@code POSITION}.</li>
 	 *   <li><b>Additional material properties:</b> {@code pbrMetallicRoughness.metallicFactor},
 	 *       {@code alphaMode = "MASK"} ({@code alphaCutoff}), and {@code KHR_materials_*}
 	 *       extensions are ignored.</li>
@@ -330,6 +380,9 @@ public class WWMesh extends WWObject {
 			List<Map<String, Object>> accessors = getList(jsonRoot, "accessors");
 			List<Map<String, Object>> bufferViews = getList(jsonRoot, "bufferViews");
 			List<Map<String, Object>> materials = getList(jsonRoot, "materials");
+			List<Map<String, Object>> textures = getList(jsonRoot, "textures");
+			List<Map<String, Object>> images = getList(jsonRoot, "images");
+			List<Map<String, Object>> samplers = getList(jsonRoot, "samplers");
 			if (accessors == null || bufferViews == null) {
 				System.out.println("<WWMesh.loadMeshFromGLB: json doesnt have accessors or bufferViews");
 				return;
@@ -337,12 +390,15 @@ public class WWMesh extends WWObject {
 
 			ByteBuffer binBuffer = ByteBuffer.wrap(binBytes).order(ByteOrder.LITTLE_ENDIAN);
 			List<WWVector> allMeshPoints = new ArrayList<>();
+			List<Float> allMeshUVs = new ArrayList<>();
+			boolean anyMeshUVs = false;
 
 			float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
 			float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
 			float minZ = Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
 
 			sideMeshPoints = new WWVector[NSIDES][];
+			sideTextureCoords = new float[NSIDES][];
 			int validPrimCount = 0;
 
 			for (Map<String, Object> primitive : primitives) {
@@ -452,6 +508,11 @@ public class WWMesh extends WWObject {
 				int materialIndex = getInt(primitive, "material", -1);
 				Map<String, Object> material = (materials != null && materialIndex >= 0 && materialIndex < materials.size()) ? materials.get(materialIndex) : null;
 				boolean doubleSided = material != null && Boolean.TRUE.equals(material.get("doubleSided"));
+				Map<String, Object> pbr = (material != null) ? getMap(material, "pbrMetallicRoughness") : null;
+				Map<String, Object> baseColorTextureInfo = (pbr != null) ? getMap(pbr, "baseColorTexture") : null;
+				int texCoordSet = (baseColorTextureInfo != null) ? getInt(baseColorTextureInfo, "texCoord", 0) : 0;
+
+				float[] texCoords = readTexCoords(attributes, texCoordSet, count, accessors, bufferViews, binBuffer, binBytes.length);
 
 				int[] rawIndices;
 				int indicesAccessorIndex = getInt(primitive, "indices", -1);
@@ -503,11 +564,12 @@ public class WWMesh extends WWObject {
 				}
 
 				List<WWVector> singleSidedTris = new ArrayList<>();
+				List<Float> singleSidedUVs = (texCoords != null) ? new ArrayList<>() : null;
 				int trailingIndexStart = rawIndices.length;
 				if (mode == 4) { // TRIANGLES
 					int i = 0;
 					for (; i + 2 < rawIndices.length; i += 3) {
-						addTriangle(singleSidedTris, vertices, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
+						addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
 					}
 					trailingIndexStart = i;
 				} else if (mode == 5) { // TRIANGLE_STRIP
@@ -519,9 +581,9 @@ public class WWMesh extends WWObject {
 							continue;
 						}
 						if ((i & 1) == 0) {
-							addTriangle(singleSidedTris, vertices, a, b, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, a, b, c, flipWindingFromDet);
 						} else {
-							addTriangle(singleSidedTris, vertices, b, a, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, b, a, c, flipWindingFromDet);
 						}
 					}
 				} else { // mode == 6, TRIANGLE_FAN
@@ -533,14 +595,18 @@ public class WWMesh extends WWObject {
 							if (root == b || b == c || root == c) {
 								continue;
 							}
-							addTriangle(singleSidedTris, vertices, root, b, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, root, b, c, flipWindingFromDet);
 						}
 					}
 				}
 
 				List<WWVector> primMeshPoints;
+				List<Float> primUVs = null;
 				if (doubleSided) {
 					primMeshPoints = new ArrayList<>(singleSidedTris.size() * 2 + 2);
+					if (singleSidedUVs != null) {
+						primUVs = new ArrayList<>(singleSidedUVs.size() * 2 + 4);
+					}
 					for (int t = 0; t + 2 < singleSidedTris.size(); t += 3) {
 						WWVector p0 = singleSidedTris.get(t);
 						WWVector p1 = singleSidedTris.get(t + 1);
@@ -551,9 +617,25 @@ public class WWMesh extends WWObject {
 						primMeshPoints.add(p0);
 						primMeshPoints.add(p2);
 						primMeshPoints.add(p1);
+						if (primUVs != null) {
+							int uvBase = t * 2;
+							float u0 = singleSidedUVs.get(uvBase);
+							float v0 = singleSidedUVs.get(uvBase + 1);
+							float u1 = singleSidedUVs.get(uvBase + 2);
+							float v1 = singleSidedUVs.get(uvBase + 3);
+							float u2 = singleSidedUVs.get(uvBase + 4);
+							float v2 = singleSidedUVs.get(uvBase + 5);
+							primUVs.add(u0); primUVs.add(v0);
+							primUVs.add(u1); primUVs.add(v1);
+							primUVs.add(u2); primUVs.add(v2);
+							primUVs.add(u0); primUVs.add(v0);
+							primUVs.add(u2); primUVs.add(v2);
+							primUVs.add(u1); primUVs.add(v1);
+						}
 					}
 				} else {
 					primMeshPoints = singleSidedTris;
+					primUVs = singleSidedUVs;
 				}
 				if (mode == 4) {
 					for (int i = trailingIndexStart; i < rawIndices.length; i++) {
@@ -563,10 +645,20 @@ public class WWMesh extends WWObject {
 						} else {
 							primMeshPoints.add(new WWVector());
 						}
+						if (primUVs != null) {
+							if (idx >= 0 && idx * 2 + 1 < texCoords.length) {
+								primUVs.add(texCoords[idx * 2]);
+								primUVs.add(texCoords[idx * 2 + 1]);
+							} else {
+								primUVs.add(0.0f);
+								primUVs.add(0.0f);
+							}
+						}
 					}
 				}
 
 				int side = (validPrimCount < 14) ? (SIDE_TOP + validPrimCount) : SIDE_CUTOUT2;
+				int prevSidePointCount = (sideMeshPoints[side] != null) ? sideMeshPoints[side].length : 0;
 				if (validPrimCount < 14) {
 					sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
 				} else {
@@ -584,8 +676,39 @@ public class WWMesh extends WWObject {
 				}
 				allMeshPoints.addAll(primMeshPoints);
 
+				if (primUVs != null) {
+					anyMeshUVs = true;
+					float[] primUVArray = toFloatArray(primUVs);
+					if (validPrimCount < 14) {
+						sideTextureCoords[side] = primUVArray;
+					} else {
+						float[] existingUVs = sideTextureCoords[side];
+						int expectedPrevLen = prevSidePointCount * 2;
+						if (existingUVs != null || prevSidePointCount > 0) {
+							int prefixLen = (existingUVs != null) ? existingUVs.length : expectedPrevLen;
+							float[] mergedUVs = new float[prefixLen + primUVArray.length];
+							if (existingUVs != null) {
+								System.arraycopy(existingUVs, 0, mergedUVs, 0, existingUVs.length);
+							}
+							System.arraycopy(primUVArray, 0, mergedUVs, prefixLen, primUVArray.length);
+							sideTextureCoords[side] = mergedUVs;
+						} else {
+							sideTextureCoords[side] = primUVArray;
+						}
+					}
+					allMeshUVs.addAll(primUVs);
+				} else {
+					if (validPrimCount >= 14 && sideTextureCoords[side] != null) {
+						float[] existingUVs = sideTextureCoords[side];
+						sideTextureCoords[side] = new float[existingUVs.length + primMeshPoints.size() * 2];
+						System.arraycopy(existingUVs, 0, sideTextureCoords[side], 0, existingUVs.length);
+					}
+					for (int k = 0; k < primMeshPoints.size() * 2; k++) {
+						allMeshUVs.add(0.0f);
+					}
+				}
+
 				if (validPrimCount < 14 && material != null) {
-					Map<String, Object> pbr = getMap(material, "pbrMetallicRoughness");
 					List<Object> baseColorFactor = null;
 					if (pbr != null) {
 						baseColorFactor = getObjectList(pbr, "baseColorFactor");
@@ -609,6 +732,14 @@ public class WWMesh extends WWObject {
 						String alphaMode = getString(material, "alphaMode", null);
 						if ("OPAQUE".equalsIgnoreCase(alphaMode)) {
 							setTransparency(side, 0.0f);
+						}
+					}
+
+					if (baseColorTextureInfo != null) {
+						int textureIndex = getInt(baseColorTextureInfo, "index", -1);
+						WWTexture glbTexture = extractGLBTexture(fileUrl, textureIndex, textures, images, samplers, bufferViews, binBytes);
+						if (glbTexture != null) {
+							setTexture(side, glbTexture);
 						}
 					}
 
@@ -659,6 +790,7 @@ public class WWMesh extends WWObject {
 					setSize(maxX - minX, maxY - minY, maxZ - minZ);
 				}
 
+				meshTextureCoords = anyMeshUVs ? toFloatArray(allMeshUVs) : null;
 				setMeshPoints(allMeshPoints.toArray(new WWVector[0]));
 			}
 
@@ -716,20 +848,224 @@ public class WWMesh extends WWObject {
 	}
 
 	private static void addTriangle(List<WWVector> primMeshPoints, WWVector[] vertices,
+									List<Float> primUVs, float[] texCoords,
 									int i0, int i1, int i2, boolean flipWindingFromDet) {
+		if (flipWindingFromDet) {
+			int tmp = i1;
+			i1 = i2;
+			i2 = tmp;
+		}
+
 		WWVector p0 = (i0 >= 0 && i0 < vertices.length && vertices[i0] != null) ? vertices[i0] : new WWVector();
 		WWVector p1 = (i1 >= 0 && i1 < vertices.length && vertices[i1] != null) ? vertices[i1] : new WWVector();
 		WWVector p2 = (i2 >= 0 && i2 < vertices.length && vertices[i2] != null) ? vertices[i2] : new WWVector();
 
-		if (flipWindingFromDet) {
-			WWVector tmp = p1;
-			p1 = p2;
-			p2 = tmp;
-		}
-
 		primMeshPoints.add(p0);
 		primMeshPoints.add(p1);
 		primMeshPoints.add(p2);
+
+		if (primUVs != null && texCoords != null) {
+			addUV(primUVs, texCoords, i0);
+			addUV(primUVs, texCoords, i1);
+			addUV(primUVs, texCoords, i2);
+		}
+	}
+
+	private static void addUV(List<Float> primUVs, float[] texCoords, int index) {
+		if (index >= 0 && index * 2 + 1 < texCoords.length) {
+			primUVs.add(texCoords[index * 2]);
+			primUVs.add(texCoords[index * 2 + 1]);
+		} else {
+			primUVs.add(0.0f);
+			primUVs.add(0.0f);
+		}
+	}
+
+	private static float[] toFloatArray(List<Float> list) {
+		float[] arr = new float[list.size()];
+		for (int i = 0; i < list.size(); i++) {
+			arr[i] = list.get(i);
+		}
+		return arr;
+	}
+
+	private static float[] readTexCoords(Map<String, Object> attributes, int texCoordSet, int vertexCount,
+										 List<Map<String, Object>> accessors, List<Map<String, Object>> bufferViews,
+										 ByteBuffer binBuffer, int binLength) {
+		if (attributes == null || vertexCount <= 0) {
+			return null;
+		}
+		String attrName = "TEXCOORD_" + texCoordSet;
+		int accessorIndex = getInt(attributes, attrName, -1);
+		if (accessorIndex < 0 && texCoordSet != 0) {
+			accessorIndex = getInt(attributes, "TEXCOORD_0", -1);
+		}
+		if (accessorIndex < 0 || accessorIndex >= accessors.size()) {
+			return null;
+		}
+		Map<String, Object> accessor = accessors.get(accessorIndex);
+		int bufferViewIndex = getInt(accessor, "bufferView", -1);
+		int accessorByteOffset = getInt(accessor, "byteOffset", 0);
+		int componentType = getInt(accessor, "componentType", 5126);
+		int count = Math.min(vertexCount, getInt(accessor, "count", 0));
+		if (bufferViewIndex < 0 || bufferViewIndex >= bufferViews.size() || count <= 0) {
+			return null;
+		}
+		Map<String, Object> bufferView = bufferViews.get(bufferViewIndex);
+		int bufferViewByteOffset = getInt(bufferView, "byteOffset", 0);
+		int byteStride = getInt(bufferView, "byteStride", 0);
+
+		int componentSize = (componentType == 5120 || componentType == 5121) ? 1 : ((componentType == 5122 || componentType == 5123) ? 2 : 4);
+		int elementByteSize = 2 * componentSize;
+		int stride = (byteStride > 0) ? byteStride : elementByteSize;
+		int startOffset = bufferViewByteOffset + accessorByteOffset;
+
+		float[] uvs = new float[vertexCount * 2];
+		for (int i = 0; i < count; i++) {
+			int pos = startOffset + i * stride;
+			if (pos < 0 || pos + elementByteSize > binLength) {
+				break;
+			}
+			binBuffer.position(pos);
+			float u = 0.0f;
+			float v = 0.0f;
+			if (componentType == 5126) { // FLOAT
+				u = binBuffer.getFloat();
+				v = binBuffer.getFloat();
+			} else if (componentType == 5121) { // UNSIGNED_BYTE normalized
+				u = (binBuffer.get() & 0xFF) / 255.0f;
+				v = (binBuffer.get() & 0xFF) / 255.0f;
+			} else if (componentType == 5123) { // UNSIGNED_SHORT normalized
+				u = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+				v = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+			} else if (componentType == 5120) { // BYTE normalized
+				u = Math.max(binBuffer.get() / 127.0f, -1.0f);
+				v = Math.max(binBuffer.get() / 127.0f, -1.0f);
+			} else if (componentType == 5122) { // SHORT normalized
+				u = Math.max(binBuffer.getShort() / 32767.0f, -1.0f);
+				v = Math.max(binBuffer.getShort() / 32767.0f, -1.0f);
+			}
+			uvs[i * 2] = u;
+			uvs[i * 2 + 1] = v;
+		}
+		return uvs;
+	}
+
+	private static WWTexture extractGLBTexture(String fileUrl, int textureIndex,
+											   List<Map<String, Object>> textures,
+											   List<Map<String, Object>> images,
+											   List<Map<String, Object>> samplers,
+											   List<Map<String, Object>> bufferViews,
+											   byte[] binBytes) {
+		if (textures == null || images == null || textureIndex < 0 || textureIndex >= textures.size()) {
+			return null;
+		}
+		Map<String, Object> texObj = textures.get(textureIndex);
+		if (texObj == null) {
+			return null;
+		}
+		int imageIndex = getInt(texObj, "source", -1);
+		if (imageIndex < 0 || imageIndex >= images.size()) {
+			return null;
+		}
+		Map<String, Object> imgObj = images.get(imageIndex);
+		if (imgObj == null) {
+			return null;
+		}
+
+		boolean pixelated = false;
+		int samplerIndex = getInt(texObj, "sampler", -1);
+		if (samplers != null && samplerIndex >= 0 && samplerIndex < samplers.size()) {
+			Map<String, Object> samplerObj = samplers.get(samplerIndex);
+			if (getInt(samplerObj, "magFilter", -1) == 9728) {
+				pixelated = true;
+			}
+		}
+
+		String mimeType = getString(imgObj, "mimeType", null);
+		byte[] imgBytes = null;
+		int imgBufferViewIndex = getInt(imgObj, "bufferView", -1);
+		if (imgBufferViewIndex >= 0 && bufferViews != null && imgBufferViewIndex < bufferViews.size()) {
+			Map<String, Object> bv = bufferViews.get(imgBufferViewIndex);
+			int byteOffset = getInt(bv, "byteOffset", 0);
+			int byteLength = getInt(bv, "byteLength", 0);
+			if (byteOffset >= 0 && byteLength > 0 && byteOffset + byteLength <= binBytes.length) {
+				imgBytes = new byte[byteLength];
+				System.arraycopy(binBytes, byteOffset, imgBytes, 0, byteLength);
+			}
+		} else {
+			String uri = getString(imgObj, "uri", null);
+			if (uri != null && uri.startsWith("data:")) {
+				int commaIdx = uri.indexOf(',');
+				if (commaIdx > 0) {
+					String meta = uri.substring(5, commaIdx);
+					if (mimeType == null) {
+						int semiIdx = meta.indexOf(';');
+						mimeType = (semiIdx >= 0) ? meta.substring(0, semiIdx) : meta;
+					}
+					if (meta.contains(";base64")) {
+						imgBytes = Base64.getDecoder().decode(uri.substring(commaIdx + 1));
+					}
+				}
+			} else if (uri != null && !uri.isEmpty()) {
+				WWTexture texture = new WWTexture(uri);
+				texture.setOffsetX(-0.5f);
+				texture.setOffsetY(-0.5f);
+				texture.setScaleX(1.0f);
+				texture.setScaleY(1.0f);
+				texture.setAutoTile(false);
+				texture.setPixelated(pixelated);
+				return texture;
+			}
+		}
+
+		if (imgBytes == null || imgBytes.length == 0) {
+			return null;
+		}
+
+		String ext = ".png";
+		if ("image/jpeg".equalsIgnoreCase(mimeType) || "image/jpg".equalsIgnoreCase(mimeType)) {
+			ext = ".jpg";
+		} else if ("image/webp".equalsIgnoreCase(mimeType)) {
+			ext = ".webp";
+		}
+
+		File cacheDir = null;
+		if (ClientModel.getClientModel() != null && ClientModel.getClientModel().getContext() != null) {
+			cacheDir = ClientModel.getClientModel().getContext().getCacheDir();
+		}
+		if (cacheDir == null) {
+			cacheDir = new File(System.getProperty("java.io.tmpdir"));
+		}
+		if (!cacheDir.exists()) {
+			cacheDir.mkdirs();
+		}
+
+		CRC32 urlCrc = new CRC32();
+		if (fileUrl != null) {
+			urlCrc.update(fileUrl.getBytes(StandardCharsets.UTF_8));
+		}
+		CRC32 dataCrc = new CRC32();
+		dataCrc.update(imgBytes);
+		String cacheName = "glb_tex_" + Long.toHexString(urlCrc.getValue()) + "_" + imageIndex + "_" + Long.toHexString(dataCrc.getValue()) + ext;
+		File cacheFile = new File(cacheDir, cacheName);
+		if (!cacheFile.exists() || cacheFile.length() != imgBytes.length) {
+			try (FileOutputStream fos = new FileOutputStream(cacheFile)) {
+				fos.write(imgBytes);
+			} catch (IOException e) {
+				e.printStackTrace();
+				return null;
+			}
+		}
+
+		WWTexture texture = new WWTexture(cacheFile.getAbsolutePath());
+		texture.setOffsetX(-0.5f);
+		texture.setOffsetY(-0.5f);
+		texture.setScaleX(1.0f);
+		texture.setScaleY(1.0f);
+		texture.setAutoTile(false);
+		texture.setPixelated(pixelated);
+		return texture;
 	}
 
 	private static float getFloat(List<Object> list, int index, float defaultValue) {
@@ -1106,6 +1442,30 @@ public class WWMesh extends WWObject {
 		} else {
 			os.writeInt(0);
 		}
+		if (meshTextureCoords != null) {
+			os.writeInt(meshTextureCoords.length);
+			for (int i = 0; i < meshTextureCoords.length; i++) {
+				os.writeFloat(meshTextureCoords[i]);
+			}
+		} else {
+			os.writeInt(0);
+		}
+		if (sideTextureCoords != null) {
+			os.writeInt(sideTextureCoords.length);
+			for (int s = 0; s < sideTextureCoords.length; s++) {
+				float[] suvs = sideTextureCoords[s];
+				if (suvs != null) {
+					os.writeInt(suvs.length);
+					for (int i = 0; i < suvs.length; i++) {
+						os.writeFloat(suvs[i]);
+					}
+				} else {
+					os.writeInt(0);
+				}
+			}
+		} else {
+			os.writeInt(0);
+		}
 	}
 
 	@Override
@@ -1119,23 +1479,45 @@ public class WWMesh extends WWObject {
 			float pz = is.readFloat();
 			meshPoints[i] = new WWVector(px, py, pz);
 		}
-		if (is.available() > 0) {
-			int sideLen = is.readInt();
-			if (sideLen > 0) {
-				sideMeshPoints = new WWVector[sideLen][];
-				for (int s = 0; s < sideLen; s++) {
-					int slen = is.readInt();
-					if (slen > 0) {
-						sideMeshPoints[s] = new WWVector[slen];
-						for (int i = 0; i < slen; i++) {
-							float px = is.readFloat();
-							float py = is.readFloat();
-							float pz = is.readFloat();
-							sideMeshPoints[s][i] = new WWVector(px, py, pz);
-						}
+		int sideLen = is.readInt();
+		if (sideLen > 0) {
+			sideMeshPoints = new WWVector[sideLen][];
+			for (int s = 0; s < sideLen; s++) {
+				int slen = is.readInt();
+				if (slen > 0) {
+					sideMeshPoints[s] = new WWVector[slen];
+					for (int i = 0; i < slen; i++) {
+						float px = is.readFloat();
+						float py = is.readFloat();
+						float pz = is.readFloat();
+						sideMeshPoints[s][i] = new WWVector(px, py, pz);
 					}
 				}
 			}
+		}
+		int uvLength = is.readInt();
+		if (uvLength > 0) {
+			meshTextureCoords = new float[uvLength];
+			for (int i = 0; i < uvLength; i++) {
+				meshTextureCoords[i] = is.readFloat();
+			}
+		} else {
+			meshTextureCoords = null;
+		}
+		int sideUvLen = is.readInt();
+		if (sideUvLen > 0) {
+			sideTextureCoords = new float[sideUvLen][];
+			for (int s = 0; s < sideUvLen; s++) {
+				int slen = is.readInt();
+				if (slen > 0) {
+					sideTextureCoords[s] = new float[slen];
+					for (int i = 0; i < slen; i++) {
+						sideTextureCoords[s][i] = is.readFloat();
+					}
+				}
+			}
+		} else {
+			sideTextureCoords = null;
 		}
 	}
 

@@ -1179,4 +1179,286 @@ public class WWMeshTest {
 
 		return glb.array();
 	}
+
+	@Test
+	public void testLoadMeshFromGLBBaseColorTextureAndTexCoords() throws IOException {
+		float[][] verts = new float[][] {
+				{ 0, 0, 0 },
+				{ 1, 0, 0 },
+				{ 1, 1, 0 },
+				{ 0, 1, 0 }
+		};
+		float[][] uvs = new float[][] {
+				{ 0.1f, 0.2f },
+				{ 0.9f, 0.2f },
+				{ 0.9f, 0.8f },
+				{ 0.1f, 0.8f }
+		};
+		short[] indices = new short[] { 0, 1, 2, 0, 2, 3 };
+		byte[] fakePng = new byte[] { (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 };
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		ByteBuffer posBuf = ByteBuffer.allocate(verts.length * 12).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : verts) { posBuf.putFloat(v[0]); posBuf.putFloat(v[1]); posBuf.putFloat(v[2]); }
+		baosBin.write(posBuf.array());
+
+		ByteBuffer uvBuf = ByteBuffer.allocate(uvs.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] uv : uvs) { uvBuf.putFloat(uv[0]); uvBuf.putFloat(uv[1]); }
+		baosBin.write(uvBuf.array());
+
+		ByteBuffer indBuf = ByteBuffer.allocate(indices.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+		for (short idx : indices) { indBuf.putShort(idx); }
+		baosBin.write(indBuf.array());
+
+		int imgOffset = baosBin.size();
+		baosBin.write(fakePng);
+
+		byte[] binData = baosBin.toByteArray();
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"images\": [{\"name\": \"Lion_BaseColor\", \"mimeType\": \"image/png\", \"bufferView\": 3}],\n" +
+				"  \"samplers\": [{\"magFilter\": 9729, \"minFilter\": 9986, \"wrapS\": 10497, \"wrapT\": 10497}],\n" +
+				"  \"textures\": [{\"name\": \"Lion_BaseColor\", \"sampler\": 0, \"source\": 0}],\n" +
+				"  \"materials\": [{\n" +
+				"    \"pbrMetallicRoughness\": {\n" +
+				"      \"baseColorTexture\": {\"index\": 0},\n" +
+				"      \"baseColorFactor\": [1, 1, 1, 1]\n" +
+				"    }\n" +
+				"  }],\n" +
+				"  \"meshes\": [{\"name\": \"LionMesh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1}, \"indices\": 2, \"material\": 0, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC2\"},\n" +
+				"    {\"bufferView\": 2, \"byteOffset\": 0, \"componentType\": 5123, \"count\": 6, \"type\": \"SCALAR\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 48, \"byteLength\": 32},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 80, \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + imgOffset + ", \"byteLength\": " + fakePng.length + "}\n" +
+				"  ]\n" +
+				"}";
+
+		byte[] glbData = packageGLB(json, binData);
+		File tempFile = File.createTempFile("texturedLion", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "LionMesh");
+
+		Assert.assertFalse(mesh.monolithic);
+		WWTexture tex = mesh.getTextureTop();
+		Assert.assertNotNull(tex);
+		Assert.assertNotNull(tex.getName());
+		Assert.assertTrue(tex.getName().endsWith(".png"));
+		Assert.assertEquals(-0.5f, tex.getOffsetX(), 1e-4f);
+		Assert.assertEquals(-0.5f, tex.getOffsetY(), 1e-4f);
+		Assert.assertEquals(1.0f, tex.getScaleX(), 1e-4f);
+		Assert.assertEquals(1.0f, tex.getScaleY(), 1e-4f);
+		Assert.assertFalse(tex.isAutoTile());
+		Assert.assertFalse(tex.isPixelated());
+
+		File extractedFile = new File(tex.getName());
+		extractedFile.deleteOnExit();
+		Assert.assertTrue(extractedFile.exists());
+		Assert.assertEquals(fakePng.length, extractedFile.length());
+
+		float[] sideUVs = mesh.getSideTextureCoords(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(sideUVs);
+		Assert.assertEquals(12, sideUVs.length);
+		// Triangle 0: 0, 1, 2; Triangle 1: 0, 2, 3
+		float[] expectedUVs = new float[] {
+				0.1f, 0.2f, 0.9f, 0.2f, 0.9f, 0.8f,
+				0.1f, 0.2f, 0.9f, 0.8f, 0.1f, 0.8f
+		};
+		for (int i = 0; i < expectedUVs.length; i++) {
+			Assert.assertEquals(expectedUVs[i], sideUVs[i], 1e-4f);
+		}
+		Assert.assertArrayEquals(sideUVs, mesh.getMeshTextureCoords(), 1e-4f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBNearestSamplerAndNormalizedTexCoords() throws IOException {
+		float[][] verts = new float[][] {
+				{ 0, 0, 0 },
+				{ 1, 0, 0 },
+				{ 0, 1, 0 }
+		};
+		byte[] fakePng = new byte[] { (byte) 0x89, 0x50, 0x4E, 0x47, 5, 6, 7, 8 };
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		ByteBuffer posBuf = ByteBuffer.allocate(verts.length * 12).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : verts) { posBuf.putFloat(v[0]); posBuf.putFloat(v[1]); posBuf.putFloat(v[2]); }
+		baosBin.write(posBuf.array());
+
+		// UNSIGNED_SHORT normalized UVs: (0, 65535), (65535, 0), (32767, 65535)
+		ByteBuffer uvBuf = ByteBuffer.allocate(3 * 4).order(ByteOrder.LITTLE_ENDIAN);
+		uvBuf.putShort((short) 0); uvBuf.putShort((short) 65535);
+		uvBuf.putShort((short) 65535); uvBuf.putShort((short) 0);
+		uvBuf.putShort((short) 32767); uvBuf.putShort((short) 65535);
+		baosBin.write(uvBuf.array());
+
+		int imgOffset = baosBin.size();
+		baosBin.write(fakePng);
+
+		byte[] binData = baosBin.toByteArray();
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"images\": [{\"mimeType\": \"image/png\", \"bufferView\": 2}],\n" +
+				"  \"samplers\": [{\"magFilter\": 9728}],\n" +
+				"  \"textures\": [{\"sampler\": 0, \"source\": 0}],\n" +
+				"  \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}],\n" +
+				"  \"meshes\": [{\"name\": \"PixelMesh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1}, \"material\": 0, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5123, \"normalized\": true, \"count\": 3, \"type\": \"VEC2\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + imgOffset + ", \"byteLength\": " + fakePng.length + "}\n" +
+				"  ]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("pixelMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, binData));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "PixelMesh");
+
+		WWTexture tex = mesh.getTextureTop();
+		Assert.assertNotNull(tex);
+		Assert.assertTrue(tex.isPixelated());
+		new File(tex.getName()).deleteOnExit();
+
+		float[] uvs = mesh.getSideTextureCoords(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(uvs);
+		Assert.assertEquals(6, uvs.length);
+		Assert.assertEquals(0.0f, uvs[0], 1e-4f);
+		Assert.assertEquals(1.0f, uvs[1], 1e-4f);
+		Assert.assertEquals(1.0f, uvs[2], 1e-4f);
+		Assert.assertEquals(0.0f, uvs[3], 1e-4f);
+		Assert.assertEquals(32767.0f / 65535.0f, uvs[4], 1e-4f);
+		Assert.assertEquals(1.0f, uvs[5], 1e-4f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBTexCoordsDoubleSidedAndNegativeScale() throws IOException {
+		float[][] verts = new float[][] {
+				{ 0, 0, 0 },
+				{ 1, 0, 0 },
+				{ 0, 1, 0 }
+		};
+		float[][] uvs = new float[][] {
+				{ 0.0f, 0.0f },
+				{ 1.0f, 0.25f },
+				{ 0.5f, 1.0f }
+		};
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		ByteBuffer posBuf = ByteBuffer.allocate(verts.length * 12).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : verts) { posBuf.putFloat(v[0]); posBuf.putFloat(v[1]); posBuf.putFloat(v[2]); }
+		baosBin.write(posBuf.array());
+		ByteBuffer uvBuf = ByteBuffer.allocate(uvs.length * 8).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] uv : uvs) { uvBuf.putFloat(uv[0]); uvBuf.putFloat(uv[1]); }
+		baosBin.write(uvBuf.array());
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [{\"mesh\": 0, \"scale\": [-1, 1, 1]}],\n" +
+				"  \"materials\": [{\"doubleSided\": true}],\n" +
+				"  \"meshes\": [{\"name\": \"DoubleUVMesh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"TEXCOORD_0\": 1}, \"material\": 0, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC2\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 24}\n" +
+				"  ]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("doubleUvMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, baosBin.toByteArray()));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "DoubleUVMesh");
+
+		float[] sideUVs = mesh.getSideTextureCoords(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(sideUVs);
+		Assert.assertEquals(12, sideUVs.length);
+		// Negative determinant flips front tri to (0, 2, 1), and doubleSided adds back tri (0, 1, 2)
+		float[] expected = new float[] {
+				0.0f, 0.0f, 0.5f, 1.0f, 1.0f, 0.25f,
+				0.0f, 0.0f, 1.0f, 0.25f, 0.5f, 1.0f
+		};
+		Assert.assertArrayEquals(expected, sideUVs, 1e-4f);
+	}
+
+	@Test
+	public void testTexCoordsCloneAndSerialization() throws IOException {
+		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
+		mesh.setMeshPoints(new WWVector[] {
+				new WWVector(0, 0, 0),
+				new WWVector(1, 0, 0),
+				new WWVector(0, 1, 0)
+		});
+		mesh.setMeshTextureCoords(new float[] { 0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f });
+		mesh.setSideMeshPoints(WWConstant.SIDE_TOP, new WWVector[] {
+				new WWVector(0, 0, 0),
+				new WWVector(1, 0, 0),
+				new WWVector(0, 1, 0)
+		});
+		mesh.setSideTextureCoords(WWConstant.SIDE_TOP, new float[] { 0.2f, 0.3f, 0.8f, 0.3f, 0.5f, 0.9f });
+
+		WWMesh cloned = mesh.clone();
+		Assert.assertArrayEquals(mesh.getMeshTextureCoords(), cloned.getMeshTextureCoords(), 1e-4f);
+		Assert.assertArrayEquals(mesh.getSideTextureCoords(WWConstant.SIDE_TOP), cloned.getSideTextureCoords(WWConstant.SIDE_TOP), 1e-4f);
+		cloned.getMeshTextureCoords()[0] = 0.99f;
+		Assert.assertEquals(0.0f, mesh.getMeshTextureCoords()[0], 1e-4f);
+
+		ByteArrayOutputStream baos = new ByteArrayOutputStream();
+		DataOutputStreamX os = new DataOutputStreamX(baos);
+		mesh.send(os);
+		os.flush();
+
+		WWMesh restored = new WWMesh();
+		restored.receive(new DataInputStreamX(new ByteArrayInputStream(baos.toByteArray())));
+		Assert.assertArrayEquals(mesh.getMeshTextureCoords(), restored.getMeshTextureCoords(), 1e-4f);
+		Assert.assertArrayEquals(mesh.getSideTextureCoords(WWConstant.SIDE_TOP), restored.getSideTextureCoords(WWConstant.SIDE_TOP), 1e-4f);
+	}
+
+	private byte[] packageGLB(String json, byte[] binData) {
+		byte[] jsonRaw = json.getBytes(StandardCharsets.UTF_8);
+		int jsonPadding = (4 - (jsonRaw.length % 4)) % 4;
+		int jsonChunkLen = jsonRaw.length + jsonPadding;
+		int binPadding = (4 - (binData.length % 4)) % 4;
+		int binChunkLen = binData.length + binPadding;
+		int totalLength = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+		ByteBuffer glb = ByteBuffer.allocate(totalLength).order(ByteOrder.LITTLE_ENDIAN);
+		glb.putInt(0x46546C67);
+		glb.putInt(2);
+		glb.putInt(totalLength);
+		glb.putInt(jsonChunkLen);
+		glb.putInt(0x4E4F534A);
+		glb.put(jsonRaw);
+		for (int i = 0; i < jsonPadding; i++) {
+			glb.put((byte) 0x20);
+		}
+		glb.putInt(binChunkLen);
+		glb.putInt(0x004E4942);
+		glb.put(binData);
+		for (int i = 0; i < binPadding; i++) {
+			glb.put((byte) 0x00);
+		}
+		return glb.array();
+	}
 }

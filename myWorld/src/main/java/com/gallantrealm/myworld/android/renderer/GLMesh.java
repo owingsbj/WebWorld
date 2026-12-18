@@ -23,7 +23,7 @@ public class GLMesh extends GLObject {
 				WWVector[] sidePoints = mesh.getSideMeshPoints(s);
 				if (sidePoints != null && sidePoints.length > 0) {
 					hasSidePoints = true;
-					GLSurface surface = new GLTriangleSurface(sidePoints);
+					GLSurface surface = new GLTriangleSurface(sidePoints, mesh.getSideTextureCoords(s));
 					adjustTextureCoords(surface, s);
 					setSide(s, surface);
 				} else {
@@ -34,7 +34,7 @@ public class GLMesh extends GLObject {
 		if (!hasSidePoints) {
 			WWVector[] points = mesh.getMeshPoints();
 			if (points != null && points.length > 0) {
-				GLSurface surface = new GLTriangleSurface(points);
+				GLSurface surface = new GLTriangleSurface(points, mesh.getMeshTextureCoords());
 				adjustTextureCoords(surface, WWObject.SIDE_SIDE1);
 				setSide(WWObject.SIDE_SIDE1, surface);
 			}
