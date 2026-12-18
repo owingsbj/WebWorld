@@ -372,6 +372,250 @@ public class WWMeshTest {
 		Assert.assertEquals(0.6f, mesh.getTransparency(WWConstant.SIDE_TOP), 1e-3f);
 	}
 
+	@Test
+	public void testLoadMeshFromGLBWithNodeTransform() throws IOException {
+		float[][] p0Verts = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		short[] p0Indices = new short[] { 0, 1, 2 };
+
+		String nodesJson = "  \"nodes\": [\n" +
+				"    {\"name\": \"RootNode\", \"children\": [1]},\n" +
+				"    {\"name\": \"TransformedMeshNode\", \"mesh\": 0, \"translation\": [10.0, 0.0, 0.0], \"scale\": [2.0, 2.0, 2.0]}\n" +
+				"  ],\n";
+
+		byte[] glbData = createCustomGLBWithNodes("NodeMesh", new float[][][] { p0Verts }, new short[][] { p0Indices }, nodesJson);
+
+		File tempFile = File.createTempFile("nodeMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "NodeMesh");
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(3, mesh.getMeshPoints().length);
+		// Vertices after TRS scale 2.0 & translate 10.0 on X:
+		// Raw: v0=(0,0,0), v1=(1,0,0), v2=(0,1,0)
+		// Transformed glTF: v0=(10,0,0), v1=(12,0,0), v2=(10,2,0)
+		// MyWorld: v0=(10,0,0), v1=(12,0,0), v2=(10,0,2)
+		// Centered around center=(11,0,1):
+		// v0=(-1,0,-1), v1=(1,0,-1), v2=(-1,0,1)
+		Assert.assertEquals(-1.0f, mesh.getMeshPoint(0).x, 1e-3f);
+		Assert.assertEquals(0.0f, mesh.getMeshPoint(0).y, 1e-3f);
+		Assert.assertEquals(-1.0f, mesh.getMeshPoint(0).z, 1e-3f);
+
+		Assert.assertEquals(1.0f, mesh.getMeshPoint(1).x, 1e-3f);
+
+		Assert.assertEquals(-1.0f, mesh.getMeshPoint(2).x, 1e-3f);
+		Assert.assertEquals(1.0f, mesh.getMeshPoint(2).z, 1e-3f);
+
+		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(0.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(2.0f, mesh.size.z, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBWithNodeRotationAndScientificNotation() throws IOException {
+		float[][] p0Verts = new float[][] {
+				{ 0, 0, 0 }, { 100, 0, 0 }, { 0, 200, 0 },
+				{ 0, 0, 0 }, { 0, 200, 0 }, { 0, 0, 300 }
+		};
+		short[] p0Indices = new short[] { 0, 1, 2, 3, 4, 5 };
+
+		String nodesJson = "  \"nodes\": [\n" +
+				"    {\"name\": \"RootNode\", \"children\": [1], \"rotation\": [-0.7071067811865475, 6.123233995736766e-17, -6.123233995736766e-17, 0.7071067811865476], \"scale\": [1.0e-2, 1.0e-2, 1.0e-2]},\n" +
+				"    {\"name\": \"ChildMeshNode\", \"mesh\": 0, \"translation\": [1.5e-4, -2.5e-4, 3.5e-4]}\n" +
+				"  ],\n";
+
+		byte[] glbData = createCustomGLBWithNodes("SciNodeMesh", new float[][][] { p0Verts }, new short[][] { p0Indices }, nodesJson);
+
+		File tempFile = File.createTempFile("sciNodeMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "SciNodeMesh");
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(6, mesh.getMeshPoints().length);
+		Assert.assertEquals(1.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(2.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(3.0f, mesh.size.z, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBWithParentNonUniformScaleAndChildRotation() throws IOException {
+		float[][] p0Verts = new float[][] {
+				{ 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 },
+				{ 0, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }
+		};
+		short[] p0Indices = new short[] { 0, 1, 2, 3, 4, 5 };
+
+		String nodesJson = "  \"nodes\": [\n" +
+				"    {\"name\": \"ParentScale\", \"children\": [1], \"scale\": [2.0, 3.0, 4.0]},\n" +
+				"    {\"name\": \"ChildRotate\", \"mesh\": 0, \"rotation\": [0, 0, 0.7071068, 0.7071068]}\n" +
+				"  ],\n";
+
+		byte[] glbData = createCustomGLBWithNodes("HierarchyMesh", new float[][][] { p0Verts }, new short[][] { p0Indices }, nodesJson);
+
+		File tempFile = File.createTempFile("hierarchyMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "HierarchyMesh");
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(4.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(3.0f, mesh.size.z, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBWithNodeMatrix() throws IOException {
+		float[][] p0Verts = new float[][] {
+				{ 0, 0, 0 }, { 2, 0, 0 }, { 0, 3, 0 },
+				{ 0, 0, 0 }, { 0, 3, 0 }, { 0, 0, 4 }
+		};
+		short[] p0Indices = new short[] { 0, 1, 2, 3, 4, 5 };
+
+		String nodesJson = "  \"nodes\": [\n" +
+				"    {\"name\": \"MatrixNode\", \"mesh\": 0, \"matrix\": [1, 0, 0, 0, 0, 6.123234e-17, -1, 0, 0, 1, 6.123234e-17, 0, 5, 6, 7, 1]}\n" +
+				"  ],\n";
+
+		byte[] glbData = createCustomGLBWithNodes("MatrixMesh", new float[][][] { p0Verts }, new short[][] { p0Indices }, nodesJson);
+
+		File tempFile = File.createTempFile("matrixMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "MatrixMesh");
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(3.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(4.0f, mesh.size.z, 1e-3f);
+	}
+
+	private byte[] createCustomGLBWithNodes(String meshName, float[][][] primVerts, short[][] primIndices, String customNodesJson) {
+		int numPrims = primVerts.length;
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+
+		StringBuilder primsJson = new StringBuilder("[");
+		StringBuilder accessorsJson = new StringBuilder();
+		StringBuilder bufferViewsJson = new StringBuilder();
+
+		int accessorIndex = 0;
+		int bufferViewIndex = 0;
+		int byteOffset = 0;
+
+		for (int p = 0; p < numPrims; p++) {
+			float[][] verts = primVerts[p];
+			short[] indices = primIndices[p];
+
+			int posBinLen = verts.length * 3 * 4;
+			ByteBuffer posBuf = ByteBuffer.allocate(posBinLen).order(ByteOrder.LITTLE_ENDIAN);
+			for (float[] v : verts) {
+				posBuf.putFloat(v[0]);
+				posBuf.putFloat(v[1]);
+				posBuf.putFloat(v[2]);
+			}
+			try { baosBin.write(posBuf.array()); } catch (IOException e) {}
+
+			if (bufferViewIndex > 0) bufferViewsJson.append(",\n");
+			bufferViewsJson.append("    {\"buffer\": 0, \"byteOffset\": ").append(byteOffset).append(", \"byteLength\": ").append(posBinLen).append("}");
+			int posBufViewIndex = bufferViewIndex++;
+			byteOffset += posBinLen;
+
+			if (accessorIndex > 0) accessorsJson.append(",\n");
+			accessorsJson.append("    {\"bufferView\": ").append(posBufViewIndex).append(", \"byteOffset\": 0, \"componentType\": 5126, \"count\": ").append(verts.length).append(", \"type\": \"VEC3\"}");
+			int posAccessorIndex = accessorIndex++;
+
+			int indBinLen = indices.length * 2;
+			ByteBuffer indBuf = ByteBuffer.allocate(indBinLen).order(ByteOrder.LITTLE_ENDIAN);
+			for (short idx : indices) {
+				indBuf.putShort(idx);
+			}
+			try { baosBin.write(indBuf.array()); } catch (IOException e) {}
+
+			bufferViewsJson.append(",\n");
+			bufferViewsJson.append("    {\"buffer\": 0, \"byteOffset\": ").append(byteOffset).append(", \"byteLength\": ").append(indBinLen).append("}");
+			int indBufViewIndex = bufferViewIndex++;
+			byteOffset += indBinLen;
+
+			accessorsJson.append(",\n");
+			accessorsJson.append("    {\"bufferView\": ").append(indBufViewIndex).append(", \"byteOffset\": 0, \"componentType\": 5123, \"count\": ").append(indices.length).append(", \"type\": \"SCALAR\"}");
+			int indAccessorIndex = accessorIndex++;
+
+			if (p > 0) primsJson.append(",\n");
+			primsJson.append("        {\n")
+					.append("          \"attributes\": {\"POSITION\": ").append(posAccessorIndex).append("},\n")
+					.append("          \"indices\": ").append(indAccessorIndex).append(", \"material\": ").append(p).append(",\n")
+					.append("          \"mode\": 4\n")
+					.append("        }");
+		}
+		primsJson.append("]");
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				(customNodesJson != null ? customNodesJson : "") +
+				"  \"meshes\": [\n" +
+				"    {\n" +
+				"      \"name\": \"" + meshName + "\",\n" +
+				"      \"primitives\": " + primsJson + "\n" +
+				"    }\n" +
+				"  ],\n" +
+				"  \"accessors\": [\n" +
+				accessorsJson + "\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				bufferViewsJson + "\n" +
+				"  ]\n" +
+				"}";
+
+		byte[] jsonRaw = json.getBytes(StandardCharsets.UTF_8);
+		byte[] binData = baosBin.toByteArray();
+
+		int jsonLen = jsonRaw.length;
+		int jsonPadding = (4 - (jsonLen % 4)) % 4;
+		int jsonChunkLen = jsonLen + jsonPadding;
+
+		int binLen = binData.length;
+		int binPadding = (4 - (binLen % 4)) % 4;
+		int binChunkLen = binLen + binPadding;
+
+		int totalLength = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+
+		ByteBuffer glb = ByteBuffer.allocate(totalLength).order(ByteOrder.LITTLE_ENDIAN);
+		glb.putInt(0x46546C67);
+		glb.putInt(2);
+		glb.putInt(totalLength);
+
+		glb.putInt(jsonChunkLen);
+		glb.putInt(0x4E4F534A);
+		glb.put(jsonRaw);
+		for (int i = 0; i < jsonPadding; i++) {
+			glb.put((byte) 0x20);
+		}
+
+		glb.putInt(binChunkLen);
+		glb.putInt(0x004E4942);
+		glb.put(binData);
+		for (int i = 0; i < binPadding; i++) {
+			glb.put((byte) 0x00);
+		}
+
+		return glb.array();
+	}
+
 	private byte[] createCustomGLB(String meshName, float[][][] primVerts, short[][] primIndices, String customMaterialsJson) {
 		int numPrims = primVerts.length;
 		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();

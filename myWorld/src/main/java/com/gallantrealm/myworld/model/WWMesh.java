@@ -213,7 +213,7 @@ public class WWMesh extends WWObject {
 			}
 
 			String jsonString = new String(jsonBytes, StandardCharsets.UTF_8);
-			System.out.println(jsonString);
+			System.out.println(jsonString.replace("\n",""));
 			Object parsedJson = new SimpleJson(jsonString).parse();
 			if (!(parsedJson instanceof Map)) {
 				System.out.println("<WWMesh.loadMeshFromGLB: JSON parsing failed");
@@ -229,16 +229,20 @@ public class WWMesh extends WWObject {
 			}
 
 			Map<String, Object> targetMesh = null;
+			int targetMeshIndex = -1;
 			if (meshName != null && !meshName.trim().isEmpty()) {
-				for (Map<String, Object> m : meshes) {
+				for (int i = 0; i < meshes.size(); i++) {
+					Map<String, Object> m = meshes.get(i);
 					if (m != null && meshName.equals(getString(m, "name", null))) {
 						targetMesh = m;
+						targetMeshIndex = i;
 						System.out.println("Found the mesh named "+meshName+" in the file");
 						break;
 					}
 				}
 			} else {
 				targetMesh = meshes.get(0);
+				targetMeshIndex = 0;
 				System.out.println("Using the one and only mesh in the glb file");
 			}
 
@@ -246,6 +250,8 @@ public class WWMesh extends WWObject {
 				System.out.println("<WWMesh.loadMeshFromGLB: Named mesh does not exist in file");
 				return;
 			}
+
+			float[] nodeWorldMatrix = getNodeWorldMatrix(jsonRoot, targetMeshIndex);
 
 			List<Map<String, Object>> primitives = getList(targetMesh, "primitives");
 			if (primitives == null || primitives.isEmpty()) {
@@ -272,6 +278,7 @@ public class WWMesh extends WWObject {
 			int validPrimCount = 0;
 
 			for (Map<String, Object> primitive : primitives) {
+				System.out.println("Looking at primitive " + validPrimCount + ":");
 				if (primitive == null) {
 					continue;
 				}
@@ -282,19 +289,19 @@ public class WWMesh extends WWObject {
 
 				int mode = getInt(primitive, "mode", 4);
 				if (mode != 4) {
-					System.out.println("<WWMesh.loadMeshFromGLB: Primitive mode is not 4 (TRIANGLES)");
+					System.out.println("  mode is not 4 (TRIANGLES).  Skipping.");
 					continue;
 				}
 
 				Map<String, Object> attributes = getMap(primitive, "attributes");
 				if (attributes == null || !attributes.containsKey("POSITION")) {
-					System.out.println("<WWMesh.loadMeshFromGLB: Mesh does not have POSITION attribute");
+					System.out.println("  attributes not have POSITION attribute.  Skipping.");
 					continue;
 				}
 
 				int positionAccessorIndex = getInt(attributes, "POSITION", -1);
 				if (positionAccessorIndex < 0 || positionAccessorIndex >= accessors.size()) {
-					System.out.println("<WWMesh.loadMeshFromGLB: Invalid POSITION accessor index");
+					System.out.println("  invalid POSITION accessor index.  Skipping.");
 					continue;
 				}
 
@@ -306,7 +313,7 @@ public class WWMesh extends WWObject {
 				String type = getString(accessor, "type", "VEC3");
 
 				if (bufferViewIndex < 0 || bufferViewIndex >= bufferViews.size() || count <= 0) {
-					System.out.println("<WWMesh.loadMeshFromGLB: Invalid bufferViewIndex or count <= 0");
+					System.out.println("  invalid bufferViewIndex or vertex count <= 0.  Skipping.");
 					continue;
 				}
 
@@ -319,6 +326,8 @@ public class WWMesh extends WWObject {
 				int elementByteSize = numComponents * componentSize;
 				int stride = (byteStride > 0) ? byteStride : elementByteSize;
 				int startOffset = bufferViewByteOffset + accessorByteOffset;
+
+				System.out.println("  vertex count = "+count);
 
 				WWVector[] vertices = new WWVector[count];
 
@@ -348,9 +357,12 @@ public class WWMesh extends WWObject {
 							vz = binBuffer.getShort() & 0xFFFF;
 						}
 					}
-					float wx = vx;
-					float wy = -vz;
-					float wz = vy;
+					// Transform by node world matrix in glTF space, then convert to MyWorld space (+X right, +Y away, +Z up)
+					float[] tv = transformPoint(nodeWorldMatrix, vx, vy, vz);
+					float wx = tv[0];
+					float wy = -tv[2];
+					float wz = tv[1];
+
 					vertices[i] = new WWVector(wx, wy, wz);
 
 					if (wx < minX) minX = wx;
@@ -474,6 +486,7 @@ public class WWMesh extends WWObject {
 				validPrimCount++;
 			}
 
+			// Center all mesh points and then set the size of the WWMesh to extend around all points.
 			if (!allMeshPoints.isEmpty()) {
 				float centerX = (minX + maxX) / 2.0f;
 				float centerY = (minY + maxY) / 2.0f;
@@ -501,6 +514,187 @@ public class WWMesh extends WWObject {
 			e.printStackTrace();
 		}
 		System.out.println("<WWMesh.loadMeshFromGLB");
+	}
+
+	private static float[] createIdentityMatrix() {
+		float[] m = new float[16];
+		m[0] = 1.0f; m[5] = 1.0f; m[10] = 1.0f; m[15] = 1.0f;
+		return m;
+	}
+
+	private static float[] multiplyMatrix(float[] a, float[] b) {
+		float[] result = new float[16];
+		for (int col = 0; col < 4; col++) {
+			for (int row = 0; row < 4; row++) {
+				float sum = 0.0f;
+				for (int k = 0; k < 4; k++) {
+					sum += a[k * 4 + row] * b[col * 4 + k];
+				}
+				result[col * 4 + row] = sum;
+			}
+		}
+		return result;
+	}
+
+	private static float[] transformPoint(float[] m, float vx, float vy, float vz) {
+		float x = m[0] * vx + m[4] * vy + m[8] * vz + m[12];
+		float y = m[1] * vx + m[5] * vy + m[9] * vz + m[13];
+		float z = m[2] * vx + m[6] * vy + m[10] * vz + m[14];
+		float w = m[3] * vx + m[7] * vy + m[11] * vz + m[15];
+		if (w != 1.0f && w != 0.0f) {
+			x /= w;
+			y /= w;
+			z /= w;
+		}
+		return new float[] { x, y, z };
+	}
+
+	private static float getFloat(List<Object> list, int index, float defaultValue) {
+		if (list != null && index >= 0 && index < list.size()) {
+			Object val = list.get(index);
+			if (val instanceof Number) {
+				return ((Number) val).floatValue();
+			}
+		}
+		return defaultValue;
+	}
+
+	private static float[] getNodeLocalMatrix(Map<String, Object> node) {
+		if (node == null) {
+			return createIdentityMatrix();
+		}
+		List<Object> matrixList = getObjectList(node, "matrix");
+		if (matrixList != null && matrixList.size() >= 16) {
+			float[] m = new float[16];
+			for (int i = 0; i < 16; i++) {
+				m[i] = getFloat(matrixList, i, (i % 5 == 0) ? 1.0f : 0.0f);
+			}
+			return m;
+		}
+
+		float tx = 0, ty = 0, tz = 0;
+		List<Object> tList = getObjectList(node, "translation");
+		if (tList != null && tList.size() >= 3) {
+			tx = getFloat(tList, 0, 0.0f);
+			ty = getFloat(tList, 1, 0.0f);
+			tz = getFloat(tList, 2, 0.0f);
+		}
+
+		float qx = 0, qy = 0, qz = 0, qw = 1;
+		List<Object> rList = getObjectList(node, "rotation");
+		if (rList != null && rList.size() >= 4) {
+			qx = getFloat(rList, 0, 0.0f);
+			qy = getFloat(rList, 1, 0.0f);
+			qz = getFloat(rList, 2, 0.0f);
+			qw = getFloat(rList, 3, 1.0f);
+			float qLen = (float) Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+			if (qLen > 0.0f) {
+				qx /= qLen;
+				qy /= qLen;
+				qz /= qLen;
+				qw /= qLen;
+			}
+		}
+
+		float sx = 1, sy = 1, sz = 1;
+		List<Object> sList = getObjectList(node, "scale");
+		if (sList != null && sList.size() >= 3) {
+			sx = getFloat(sList, 0, 1.0f);
+			sy = getFloat(sList, 1, 1.0f);
+			sz = getFloat(sList, 2, 1.0f);
+		}
+
+		float r00 = 1.0f - 2.0f * (qy * qy + qz * qz);
+		float r01 = 2.0f * (qx * qy - qz * qw);
+		float r02 = 2.0f * (qx * qz + qy * qw);
+
+		float r10 = 2.0f * (qx * qy + qz * qw);
+		float r11 = 1.0f - 2.0f * (qx * qx + qz * qz);
+		float r12 = 2.0f * (qy * qz - qx * qw);
+
+		float r20 = 2.0f * (qx * qz - qy * qw);
+		float r21 = 2.0f * (qy * qz + qx * qw);
+		float r22 = 1.0f - 2.0f * (qx * qx + qy * qy);
+
+		// glTF local matrix M = T * R * S (column-major)
+		float[] m = new float[16];
+		m[0] = r00 * sx;
+		m[1] = r10 * sx;
+		m[2] = r20 * sx;
+		m[3] = 0.0f;
+
+		m[4] = r01 * sy;
+		m[5] = r11 * sy;
+		m[6] = r21 * sy;
+		m[7] = 0.0f;
+
+		m[8] = r02 * sz;
+		m[9] = r12 * sz;
+		m[10] = r22 * sz;
+		m[11] = 0.0f;
+
+		m[12] = tx;
+		m[13] = ty;
+		m[14] = tz;
+		m[15] = 1.0f;
+
+		return m;
+	}
+
+	private static float[] getNodeWorldMatrix(Map<String, Object> jsonRoot, int targetMeshIndex) {
+		List<Map<String, Object>> nodes = getList(jsonRoot, "nodes");
+		if (nodes == null || nodes.isEmpty() || targetMeshIndex < 0) {
+			return createIdentityMatrix();
+		}
+
+		int nodeCount = nodes.size();
+
+		int[] parentIndices = new int[nodeCount];
+		for (int i = 0; i < nodeCount; i++) {
+			parentIndices[i] = -1;
+		}
+		for (int i = 0; i < nodeCount; i++) {
+			Map<String, Object> node = nodes.get(i);
+			List<Object> children = getObjectList(node, "children");
+			if (children != null) {
+				for (Object childObj : children) {
+					if (childObj instanceof Number) {
+						int childIdx = ((Number) childObj).intValue();
+						if (childIdx >= 0 && childIdx < nodeCount) {
+							parentIndices[childIdx] = i;
+						}
+					}
+				}
+			}
+		}
+
+		int targetNodeIndex = -1;
+		for (int i = 0; i < nodeCount; i++) {
+			Map<String, Object> node = nodes.get(i);
+			if (node != null && getInt(node, "mesh", -1) == targetMeshIndex) {
+				targetNodeIndex = i;
+				break;
+			}
+		}
+
+		if (targetNodeIndex < 0) {
+			return createIdentityMatrix();
+		}
+
+		List<Integer> chain = new ArrayList<>();
+		int curr = targetNodeIndex;
+		while (curr >= 0 && curr < nodeCount && !chain.contains(curr)) {
+			chain.add(0, curr);
+			curr = parentIndices[curr];
+		}
+
+		float[] currentWorld = createIdentityMatrix();
+		for (int nodeIdx : chain) {
+			float[] localMat = getNodeLocalMatrix(nodes.get(nodeIdx));
+			currentWorld = multiplyMatrix(currentWorld, localMat);
+		}
+
+		return currentWorld;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -569,6 +763,8 @@ public class WWMesh extends WWObject {
 			if (pos < src.length() && src.charAt(pos) == '}') { pos++; return map; }
 			while (pos < src.length()) {
 				skipWhitespace();
+				if (pos < src.length() && src.charAt(pos) == '}') { pos++; break; }
+				int prevPos = pos;
 				String key = parseString();
 				skipWhitespace();
 				if (pos < src.length() && src.charAt(pos) == ':') pos++;
@@ -577,6 +773,7 @@ public class WWMesh extends WWObject {
 				skipWhitespace();
 				if (pos < src.length() && src.charAt(pos) == ',') { pos++; continue; }
 				if (pos < src.length() && src.charAt(pos) == '}') { pos++; break; }
+				if (pos == prevPos) { pos++; }
 			}
 			return map;
 		}
@@ -587,17 +784,21 @@ public class WWMesh extends WWObject {
 			skipWhitespace();
 			if (pos < src.length() && src.charAt(pos) == ']') { pos++; return list; }
 			while (pos < src.length()) {
+				skipWhitespace();
+				if (pos < src.length() && src.charAt(pos) == ']') { pos++; break; }
+				int prevPos = pos;
 				Object item = parse();
 				list.add(item);
 				skipWhitespace();
 				if (pos < src.length() && src.charAt(pos) == ',') { pos++; continue; }
 				if (pos < src.length() && src.charAt(pos) == ']') { pos++; break; }
+				if (pos == prevPos) { pos++; }
 			}
 			return list;
 		}
 
 		private String parseString() {
-			pos++; // skip opening '"'
+			if (pos < src.length() && src.charAt(pos) == '"') pos++; // skip opening '"'
 			StringBuilder sb = new StringBuilder();
 			while (pos < src.length()) {
 				char c = src.charAt(pos++);
@@ -606,7 +807,18 @@ public class WWMesh extends WWObject {
 					c = src.charAt(pos++);
 					if (c == 'n') sb.append('\n');
 					else if (c == 't') sb.append('\t');
-					else sb.append(c);
+					else if (c == 'r') sb.append('\r');
+					else if (c == 'b') sb.append('\b');
+					else if (c == 'f') sb.append('\f');
+					else if (c == 'u' && pos + 4 <= src.length()) {
+						String hex = src.substring(pos, pos + 4);
+						try {
+							sb.append((char) Integer.parseInt(hex, 16));
+							pos += 4;
+						} catch (NumberFormatException e) {
+							sb.append(c);
+						}
+					} else sb.append(c);
 				} else {
 					sb.append(c);
 				}
@@ -622,18 +834,42 @@ public class WWMesh extends WWObject {
 
 		private Number parseNumber() {
 			int start = pos;
-			if (pos < src.length() && (src.charAt(pos) == '-' || src.charAt(pos) == '+')) pos++;
-			while (pos < src.length() && (Character.isDigit(src.charAt(pos)) || src.charAt(pos) == '.' || src.charAt(pos) == 'e' || src.charAt(pos) == 'E')) {
+			if (pos < src.length() && (src.charAt(pos) == '-' || src.charAt(pos) == '+')) {
 				pos++;
 			}
+			while (pos < src.length() && Character.isDigit(src.charAt(pos))) {
+				pos++;
+			}
+			if (pos < src.length() && src.charAt(pos) == '.') {
+				pos++;
+				while (pos < src.length() && Character.isDigit(src.charAt(pos))) {
+					pos++;
+				}
+			}
+			if (pos < src.length() && (src.charAt(pos) == 'e' || src.charAt(pos) == 'E')) {
+				pos++;
+				if (pos < src.length() && (src.charAt(pos) == '-' || src.charAt(pos) == '+')) {
+					pos++;
+				}
+				while (pos < src.length() && Character.isDigit(src.charAt(pos))) {
+					pos++;
+				}
+			}
 			String numStr = src.substring(start, pos);
+			if (numStr.isEmpty()) {
+				return 0;
+			}
 			try {
 				if (numStr.contains(".") || numStr.contains("e") || numStr.contains("E")) {
 					return Double.parseDouble(numStr);
 				}
 				return Long.parseLong(numStr);
 			} catch (NumberFormatException e) {
-				return 0;
+				try {
+					return Double.parseDouble(numStr);
+				} catch (NumberFormatException e2) {
+					return 0;
+				}
 			}
 		}
 
