@@ -22,7 +22,14 @@ import com.gallantrealm.myworld.communication.DataInputStreamX;
 import com.gallantrealm.myworld.communication.DataOutputStreamX;
 
 /**
- * Represents a 3D mesh shape defined by a 1D array of vertex points forming triangles.
+ * Represents a 3D mesh shapes defined by a 1D arrays of vertex points forming triangles.
+ * One WWMesh can have up to 14 of these arrays, stored as "sides" of the mesh (although
+ * they may not actually map directly to the sides.
+ * <p>
+ * Supports loading geometry and basic scalar material attributes from binary glTF 2.0
+ * ({@code .glb}) files via {@link #loadMeshFromGLB(String, String)}. Currently only vertex
+ * positions and scalar material properties are stored; textures, UV coordinates, and other
+ * glTF features noted on {@link #loadMeshFromGLB(String, String)} are not yet supported.
  */
 public class WWMesh extends WWObject {
 	static final long serialVersionUID = 1L;
@@ -124,10 +131,69 @@ public class WWMesh extends WWObject {
 		}
 	}
 
+	/**
+	 * Loads the first mesh from a binary glTF 2.0 ({@code .glb}) file.
+	 *
+	 * @param fileUrl path or URL to the {@code .glb} file
+	 * @see #loadMeshFromGLB(String, String)
+	 */
 	public void loadMeshFromGLB(String fileUrl) {
 		loadMeshFromGLB(fileUrl, null);
 	}
 
+	/**
+	 * Loads a named mesh (or the first mesh if {@code meshName} is {@code null} or blank)
+	 * from a binary glTF 2.0 ({@code .glb}) file, converting coordinates from glTF space to
+	 * MyWorld space, centering the geometry, and mapping up to 14 primitives onto object sides.
+	 * <p>
+	 * <b>Currently supported:</b>
+	 * <ul>
+	 *   <li>GLB 2.0 container with embedded {@code JSON} and {@code BIN} chunks</li>
+	 *   <li>Single target mesh lookup by {@code name} (defaults to {@code meshes[0]})</li>
+	 *   <li>Node hierarchy world transform ({@code matrix} or {@code translation}/{@code rotation}/{@code scale})
+	 *       for the first node referencing the target mesh, with negative-determinant winding flip</li>
+	 *   <li>Triangle primitives ({@code mode} 4 = {@code TRIANGLES}, 5 = {@code TRIANGLE_STRIP},
+	 *       6 = {@code TRIANGLE_FAN})</li>
+	 *   <li>{@code POSITION} vertex attribute and optional {@code indices} accessor</li>
+	 *   <li>Scalar material properties per primitive: {@code pbrMetallicRoughness.baseColorFactor},
+	 *       {@code roughnessFactor} (mapped to shininess), {@code emissiveFactor} (mapped to
+	 *       {@code fullBright}), {@code alphaMode} ({@code BLEND}/{@code OPAQUE}), and
+	 *       {@code doubleSided}</li>
+	 * </ul>
+	 * <p>
+	 * <b>Missing / unsupported glTF 2.0 features:</b>
+	 * <ul>
+	 *   <li><b>Textures, images, and samplers:</b> Does not parse {@code textures},
+	 *       {@code images} (embedded {@code bufferView} or external {@code uri}), or
+	 *       {@code samplers}, nor material texture references such as
+	 *       {@code pbrMetallicRoughness.baseColorTexture}, {@code metallicRoughnessTexture},
+	 *       {@code normalTexture}, {@code occlusionTexture}, or {@code emissiveTexture}.</li>
+	 *   <li><b>UV coordinates ({@code TEXCOORD_0}, {@code TEXCOORD_1}):</b> Ignored during
+	 *       parsing; {@link WWMesh} has no UV storage or serialization and the renderer
+	 *       ({@code GLMesh}/{@code GLTriangleSurface}) assigns default per-triangle UVs.</li>
+	 *   <li><b>Other vertex attributes:</b> {@code NORMAL} (renderer computes flat face normals),
+	 *       {@code TANGENT}, {@code COLOR_0} (vertex colors), {@code JOINTS_0}, and
+	 *       {@code WEIGHTS_0} are ignored; {@code normalized} integer attribute scaling is not
+	 *       applied.</li>
+	 *   <li><b>Additional material properties:</b> {@code pbrMetallicRoughness.metallicFactor},
+	 *       {@code alphaMode = "MASK"} ({@code alphaCutoff}), and {@code KHR_materials_*}
+	 *       extensions are ignored.</li>
+	 *   <li><b>Multi-mesh scenes and instancing:</b> Multiple meshes in a scene are not combined,
+	 *       and if multiple nodes reference the same mesh, only the first node's transform is
+	 *       applied.</li>
+	 *   <li><b>Animations, skins, and morph targets:</b> {@code animations}, {@code skins},
+	 *       and primitive {@code targets}/{@code weights} are not supported.</li>
+	 *   <li><b>Non-triangle primitives &amp; extensions:</b> {@code POINTS}, {@code LINES},
+	 *       {@code LINE_LOOP}, {@code LINE_STRIP}, external {@code .gltf}/{@code .bin} URIs,
+	 *       and mesh compression ({@code KHR_draco_mesh_compression},
+	 *       {@code EXT_meshopt_compression}) are not supported.</li>
+	 *   <li><b>Side limit:</b> Primitives beyond the first 14 are merged into
+	 *       {@code SIDE_CUTOUT2} and do not receive separate per-primitive materials.</li>
+	 * </ul>
+	 *
+	 * @param fileUrl path or URL to the {@code .glb} file
+	 * @param meshName name of the mesh to load, or {@code null} to load the first mesh
+	 */
 	public void loadMeshFromGLB(String fileUrl, String meshName) {
 		System.out.println(">WWMesh.loadMeshFromGLB " + fileUrl + ", "+ meshName);
 		if (fileUrl == null || fileUrl.trim().isEmpty()) {
