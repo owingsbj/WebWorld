@@ -181,35 +181,11 @@ public class AndroidTextureRenderer implements ITextureRenderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
 
-        // Generate textures (original and mipmaps)
-        int width = bitmap.getWidth();
-        int height = bitmap.getHeight();
-        int level = 0;
+        // Upload base texture and generate mipmaps on the GPU when needed
         try {
-            while (height >= 1 || width >= 1) {
-
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, level, bitmap, 0);
-                // GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, level, GLES20.GL_RGB, bitmap, GLES20.GL_UNSIGNED_SHORT_5_6_5, 0);
-                // GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, level, GLES20.GL_RGBA, bitmap, GLES20.GL_UNSIGNED_BYTE, 0);
-
-                if (height <= 1 || width <= 1) {
-                    break;
-                }
-                if (textureName.equals("surface_select") || height > 1024 || width > 1024) { // avoid mipmapping large textures
-                    break;
-                }
-
-                // Increase the mipmap level
-                level++;
-
-                // gen a scaled mipmap
-                height /= 2;
-                width /= 2;
-                Bitmap bitmap2 = Bitmap.createScaledBitmap(bitmap, width, height, true);
-
-                // Clean up
-                bitmap.recycle();
-                bitmap = bitmap2;
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0);
+            if (!simpleRendering && !textureName.equals("surface_select")) {
+                GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
             }
         } finally {
             if (bitmap != null && !bitmap.isRecycled()) {
