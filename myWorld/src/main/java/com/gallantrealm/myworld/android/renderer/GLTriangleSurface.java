@@ -29,12 +29,21 @@ public class GLTriangleSurface extends GLSurface {
 	}
 
 	public GLTriangleSurface(WWVector[] triangles) {
+		this(triangles, null);
+	}
+
+	public GLTriangleSurface(WWVector[] triangles, float[] texCoords) {
 		this(triangles != null ? triangles.length / 3 : 0);
 		if (triangles != null) {
 			int count = Math.min(nvertices, triangles.length);
 			for (int i = 0; i < count; i++) {
 				if (triangles[i] != null) {
 					setVertex(i, triangles[i].x, triangles[i].y, triangles[i].z);
+				}
+			}
+			if (texCoords != null && texCoords.length >= count * 2) {
+				for (int i = 0; i < count; i++) {
+					setTextureCoordinate(i, texCoords[i * 2], texCoords[i * 2 + 1]);
 				}
 			}
 			generateNormals();
