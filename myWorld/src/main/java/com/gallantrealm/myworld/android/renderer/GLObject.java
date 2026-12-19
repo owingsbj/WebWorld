@@ -178,7 +178,7 @@ public abstract class GLObject extends GLRendering {
 	private static final WWMatrix scratchWWMatrix = new WWMatrix(null);  // used as a wrapper object in snap
 
 	public void snap(long worldTime) {
-		if (modelMatrix == null || !object.fixed) {
+		if (modelMatrix == null || !object.fixed || object.isAnimated()) {
 			// To snap the object we'll create the model matrix
 			object.getAnimatedPosition(position, worldTime);
 			object.getAnimatedRotation(rotation, worldTime);
