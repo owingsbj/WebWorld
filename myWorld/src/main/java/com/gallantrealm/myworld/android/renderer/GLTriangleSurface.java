@@ -11,6 +11,12 @@ import com.gallantrealm.myworld.model.WWVector;
 public class GLTriangleSurface extends GLSurface {
 
 	private final int numTriangles;
+	private final Point3f normalP0 = new Point3f();
+	private final Point3f normalP1 = new Point3f();
+	private final Point3f normalP2 = new Point3f();
+	private final Point3f normalV1 = new Point3f();
+	private final Point3f normalV2 = new Point3f();
+	private final Point3f normalOut = new Point3f();
 
 	public GLTriangleSurface(int numTriangles) {
 		super();
@@ -62,6 +68,21 @@ public class GLTriangleSurface extends GLSurface {
 		if (v3 != null) setVertex(base + 2, v3.x, v3.y, v3.z);
 	}
 
+	/**
+	 * Updates vertex positions in-place without allocating new VBO space and regenerates normals.
+	 */
+	public void updateVertices(WWVector[] triangles) {
+		if (baseVertex < 0 || triangles == null) return;
+		int count = Math.min(nvertices, triangles.length);
+		for (int i = 0; i < count; i++) {
+			WWVector pt = triangles[i];
+			if (pt != null) {
+				setVertex(i, pt.x, pt.y, pt.z);
+			}
+		}
+		generateNormals();
+	}
+
 	private void generateIndices() {
 		if (baseVertex < 0) return;
 		baseIndex = nextFreeIndex;
@@ -95,18 +116,19 @@ public class GLTriangleSurface extends GLSurface {
 			textureCoords.put((idx + 2) * 2, floatToHalf(0.5f * xScale));
 			textureCoords.put((idx + 2) * 2 + 1, floatToHalf(1.0f * yScale));
 		}
+		texCoordsNeedUpdating = true;
 		needsBufferUpdating = true;
 	}
 
 	@Override
 	public void generateNormals() {
 		if (baseVertex < 0) return;
-		Point3f p0 = new Point3f();
-		Point3f p1 = new Point3f();
-		Point3f p2 = new Point3f();
-		Point3f v1 = new Point3f();
-		Point3f v2 = new Point3f();
-		Point3f normal = new Point3f();
+		Point3f p0 = normalP0;
+		Point3f p1 = normalP1;
+		Point3f p2 = normalP2;
+		Point3f v1 = normalV1;
+		Point3f v2 = normalV2;
+		Point3f normal = normalOut;
 
 		for (int i = 0; i < numTriangles; i++) {
 			int base = i * 3;
