@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -183,7 +184,7 @@ public class WWMesh extends WWObject {
 	}
 
 	/**
-	 * Loads the first mesh from a binary glTF 2.0 ({@code .glb}) file.
+	 * Loads and combines all meshes from a binary glTF 2.0 ({@code .glb}) file.
 	 *
 	 * @param fileUrl path or URL to the {@code .glb} file
 	 * @see #loadMeshFromGLB(String, String)
@@ -193,16 +194,18 @@ public class WWMesh extends WWObject {
 	}
 
 	/**
-	 * Loads a named mesh (or the first mesh if {@code meshName} is {@code null} or blank)
-	 * from a binary glTF 2.0 ({@code .glb}) file, converting coordinates from glTF space to
-	 * MyWorld space, centering the geometry, and mapping up to 14 primitives onto object sides.
+	 * Loads a named mesh (or combines all meshes in the scene if {@code meshName} is
+	 * {@code null} or blank) from a binary glTF 2.0 ({@code .glb}) file, converting coordinates
+	 * from glTF space to MyWorld space, centering the geometry, and mapping up to 14 primitives
+	 * onto object sides.
 	 * <p>
 	 * <b>Currently supported:</b>
 	 * <ul>
 	 *   <li>GLB 2.0 container with embedded {@code JSON} and {@code BIN} chunks</li>
-	 *   <li>Single target mesh lookup by {@code name} (defaults to {@code meshes[0]})</li>
+	 *   <li>Single target mesh lookup by {@code name}, or combining all meshes in the active
+	 *       scene (including instanced nodes) when {@code meshName} is {@code null} or blank</li>
 	 *   <li>Node hierarchy world transform ({@code matrix} or {@code translation}/{@code rotation}/{@code scale})
-	 *       for the first node referencing the target mesh, with negative-determinant winding flip</li>
+	 *       for each mesh node, with negative-determinant winding flip</li>
 	 *   <li>Triangle primitives ({@code mode} 4 = {@code TRIANGLES}, 5 = {@code TRIANGLE_STRIP},
 	 *       6 = {@code TRIANGLE_FAN})</li>
 	 *   <li>{@code POSITION}, {@code TEXCOORD_0} (and {@code TEXCOORD_n} referenced by
@@ -228,9 +231,8 @@ public class WWMesh extends WWObject {
 	 *   <li><b>Additional material properties:</b> {@code pbrMetallicRoughness.metallicFactor},
 	 *       {@code alphaMode = "MASK"} ({@code alphaCutoff}), and {@code KHR_materials_*}
 	 *       extensions are ignored.</li>
-	 *   <li><b>Multi-mesh scenes and instancing:</b> Multiple meshes in a scene are not combined,
-	 *       and if multiple nodes reference the same mesh, only the first node's transform is
-	 *       applied.</li>
+	 *   <li><b>Named mesh instancing:</b> When a specific {@code meshName} is passed and multiple
+	 *       nodes reference that mesh, only the first node's transform is applied.</li>
 	 *   <li><b>Animations, skins, and morph targets:</b> {@code animations}, {@code skins},
 	 *       and primitive {@code targets}/{@code weights} are not supported.</li>
 	 *   <li><b>Non-triangle primitives &amp; extensions:</b> {@code POINTS}, {@code LINES},
@@ -242,7 +244,7 @@ public class WWMesh extends WWObject {
 	 * </ul>
 	 *
 	 * @param fileUrl path or URL to the {@code .glb} file
-	 * @param meshName name of the mesh to load, or {@code null} to load the first mesh
+	 * @param meshName name of the mesh to load, or {@code null} to combine all meshes
 	 */
 	public void loadMeshFromGLB(String fileUrl, String meshName) {
 		System.out.println(">WWMesh.loadMeshFromGLB " + fileUrl + ", "+ meshName);
@@ -335,6 +337,7 @@ public class WWMesh extends WWObject {
 				System.out.println("<WWMesh.loadMeshFromGLB: JSON parsing failed");
 				return;
 			}
+
 			@SuppressWarnings("unchecked")
 			Map<String, Object> jsonRoot = (Map<String, Object>) parsedJson;
 
@@ -344,36 +347,39 @@ public class WWMesh extends WWObject {
 				return;
 			}
 
-			Map<String, Object> targetMesh = null;
-			int targetMeshIndex = -1;
+			List<MeshInstance> meshInstances = new ArrayList<>();
 			if (meshName != null && !meshName.trim().isEmpty()) {
+				Map<String, Object> targetMesh = null;
+				int targetMeshIndex = -1;
 				for (int i = 0; i < meshes.size(); i++) {
 					Map<String, Object> m = meshes.get(i);
 					if (m != null && meshName.equals(getString(m, "name", null))) {
 						targetMesh = m;
 						targetMeshIndex = i;
-						System.out.println("Found the mesh named "+meshName+" in the file");
+						System.out.println("Found the mesh named " + meshName + " in the file");
 						break;
 					}
 				}
+				if (targetMesh == null) {
+					System.out.println("<WWMesh.loadMeshFromGLB: Named mesh does not exist in file");
+					return;
+				}
+				meshInstances.add(new MeshInstance(targetMesh, getNodeWorldMatrix(jsonRoot, targetMeshIndex)));
 			} else {
-				targetMesh = meshes.get(0);
-				targetMeshIndex = 0;
-				System.out.println("Using the one and only mesh in the glb file");
+				collectAllMeshInstances(jsonRoot, meshes, meshInstances);
+				System.out.println("Combining " + meshInstances.size() + " mesh instance(s) in the glb file");
 			}
 
-			if (targetMesh == null) {
-				System.out.println("<WWMesh.loadMeshFromGLB: Named mesh does not exist in file");
-				return;
+			boolean hasAnyPrimitives = false;
+			for (MeshInstance instance : meshInstances) {
+				List<Map<String, Object>> prims = getList(instance.mesh, "primitives");
+				if (prims != null && !prims.isEmpty()) {
+					hasAnyPrimitives = true;
+					break;
+				}
 			}
-
-			float[] nodeWorldMatrix = getNodeWorldMatrix(jsonRoot, targetMeshIndex);
-			float nodeDet = getDeterminant3x3(nodeWorldMatrix);
-			boolean flipWindingFromDet = nodeDet < 0.0f;
-
-			List<Map<String, Object>> primitives = getList(targetMesh, "primitives");
-			if (primitives == null || primitives.isEmpty()) {
-				System.out.println("<WWMesh.loadMeshFromGLB: Named mesh has no primitives");
+			if (!hasAnyPrimitives) {
+				System.out.println("<WWMesh.loadMeshFromGLB: Mesh has no primitives");
 				return;
 			}
 
@@ -401,8 +407,18 @@ public class WWMesh extends WWObject {
 			sideTextureCoords = new float[NSIDES][];
 			int validPrimCount = 0;
 
-			for (Map<String, Object> primitive : primitives) {
-				System.out.println("Looking at primitive " + validPrimCount + ":");
+			for (MeshInstance instance : meshInstances) {
+				float[] nodeWorldMatrix = instance.worldMatrix;
+				float nodeDet = getDeterminant3x3(nodeWorldMatrix);
+				boolean flipWindingFromDet = nodeDet < 0.0f;
+
+				List<Map<String, Object>> primitives = getList(instance.mesh, "primitives");
+				if (primitives == null || primitives.isEmpty()) {
+					continue;
+				}
+
+				for (Map<String, Object> primitive : primitives) {
+					System.out.println("Looking at primitive " + validPrimCount + ":");
 				if (primitive == null) {
 					continue;
 				}
@@ -717,9 +733,9 @@ public class WWMesh extends WWObject {
 						baseColorFactor = getObjectList(material, "baseColorFactor");
 					}
 					if (baseColorFactor != null && baseColorFactor.size() >= 3) {
-						float r = ((Number) baseColorFactor.get(0)).floatValue();
-						float g = ((Number) baseColorFactor.get(1)).floatValue();
-						float b = ((Number) baseColorFactor.get(2)).floatValue();
+						float r = linearToSrgb(((Number) baseColorFactor.get(0)).floatValue());
+						float g = linearToSrgb(((Number) baseColorFactor.get(1)).floatValue());
+						float b = linearToSrgb(((Number) baseColorFactor.get(2)).floatValue());
 						setColor(side, new WWColor(r, g, b));
 						String alphaMode = getString(material, "alphaMode", null);
 						if ("BLEND".equalsIgnoreCase(alphaMode) && baseColorFactor.size() >= 4) {
@@ -766,7 +782,8 @@ public class WWMesh extends WWObject {
 					}
 				}
 
-				validPrimCount++;
+					validPrimCount++;
+				}
 			}
 
 			// Center all mesh points and then set the size of the WWMesh to extend around all points.
@@ -798,6 +815,19 @@ public class WWMesh extends WWObject {
 			e.printStackTrace();
 		}
 		System.out.println("<WWMesh.loadMeshFromGLB");
+	}
+
+	private static float linearToSrgb(float c) {
+		if (c <= 0.0f) {
+			return 0.0f;
+		}
+		if (c >= 1.0f) {
+			return 1.0f;
+		}
+		if (c <= 0.0031308f) {
+			return c * 12.92f;
+		}
+		return (float) (1.055 * Math.pow(c, 1.0 / 2.4) - 0.055);
 	}
 
 	private static float[] createIdentityMatrix() {
@@ -1214,6 +1244,104 @@ public class WWMesh extends WWObject {
 		}
 
 		return currentWorld;
+	}
+
+	private static final class MeshInstance {
+		final Map<String, Object> mesh;
+		final float[] worldMatrix;
+
+		MeshInstance(Map<String, Object> mesh, float[] worldMatrix) {
+			this.mesh = mesh;
+			this.worldMatrix = worldMatrix;
+		}
+	}
+
+	private static void collectAllMeshInstances(Map<String, Object> jsonRoot, List<Map<String, Object>> meshes,
+												List<MeshInstance> outInstances) {
+		List<Map<String, Object>> nodes = getList(jsonRoot, "nodes");
+		if (nodes != null && !nodes.isEmpty()) {
+			int nodeCount = nodes.size();
+			Set<Integer> visiting = new HashSet<>();
+			boolean traversedScene = false;
+
+			List<Map<String, Object>> scenes = getList(jsonRoot, "scenes");
+			if (scenes != null && !scenes.isEmpty()) {
+				int sceneIndex = getInt(jsonRoot, "scene", 0);
+				if (sceneIndex >= 0 && sceneIndex < scenes.size()) {
+					List<Object> rootNodes = getObjectList(scenes.get(sceneIndex), "nodes");
+					if (rootNodes != null && !rootNodes.isEmpty()) {
+						traversedScene = true;
+						float[] identity = createIdentityMatrix();
+						for (Object rootObj : rootNodes) {
+							if (rootObj instanceof Number) {
+								collectNodeMeshInstances(((Number) rootObj).intValue(), nodes, meshes, identity, visiting, outInstances);
+							}
+						}
+					}
+				}
+			}
+
+			if (!traversedScene) {
+				boolean[] hasParent = new boolean[nodeCount];
+				for (int i = 0; i < nodeCount; i++) {
+					Map<String, Object> node = nodes.get(i);
+					List<Object> children = getObjectList(node, "children");
+					if (children != null) {
+						for (Object childObj : children) {
+							if (childObj instanceof Number) {
+								int childIdx = ((Number) childObj).intValue();
+								if (childIdx >= 0 && childIdx < nodeCount) {
+									hasParent[childIdx] = true;
+								}
+							}
+						}
+					}
+				}
+				float[] identity = createIdentityMatrix();
+				for (int i = 0; i < nodeCount; i++) {
+					if (!hasParent[i]) {
+						collectNodeMeshInstances(i, nodes, meshes, identity, visiting, outInstances);
+					}
+				}
+			}
+		}
+
+		if (outInstances.isEmpty()) {
+			for (Map<String, Object> m : meshes) {
+				if (m != null) {
+					outInstances.add(new MeshInstance(m, createIdentityMatrix()));
+				}
+			}
+		}
+	}
+
+	private static void collectNodeMeshInstances(int nodeIdx, List<Map<String, Object>> nodes,
+												 List<Map<String, Object>> meshes, float[] parentWorldMatrix,
+												 Set<Integer> visiting, List<MeshInstance> outInstances) {
+		if (nodeIdx < 0 || nodeIdx >= nodes.size() || !visiting.add(nodeIdx)) {
+			return;
+		}
+		Map<String, Object> node = nodes.get(nodeIdx);
+		if (node != null) {
+			float[] localMat = getNodeLocalMatrix(node);
+			float[] worldMat = multiplyMatrix(parentWorldMatrix, localMat);
+			int meshIndex = getInt(node, "mesh", -1);
+			if (meshIndex >= 0 && meshIndex < meshes.size()) {
+				Map<String, Object> mesh = meshes.get(meshIndex);
+				if (mesh != null) {
+					outInstances.add(new MeshInstance(mesh, worldMat));
+				}
+			}
+			List<Object> children = getObjectList(node, "children");
+			if (children != null) {
+				for (Object childObj : children) {
+					if (childObj instanceof Number) {
+						collectNodeMeshInstances(((Number) childObj).intValue(), nodes, meshes, worldMat, visiting, outInstances);
+					}
+				}
+			}
+		}
+		visiting.remove(nodeIdx);
 	}
 
 	@SuppressWarnings("unchecked")

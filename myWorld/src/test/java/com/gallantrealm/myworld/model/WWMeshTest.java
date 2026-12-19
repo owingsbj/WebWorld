@@ -340,6 +340,46 @@ public class WWMeshTest {
 	}
 
 	@Test
+	public void testLoadMeshFromGLBConvertsLinearBaseColorToSrgb() throws IOException {
+		float[][] p0Verts = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		short[] p0Indices = new short[] { 0, 1, 2 };
+
+		float[][] p1Verts = new float[][] { { 2, 0, 0 }, { 3, 0, 0 }, { 2, 1, 0 } };
+		short[] p1Indices = new short[] { 0, 1, 2 };
+
+		float[][] colors = new float[][] {
+				{ 0.15678811f, 0.07128383f, 0.02562251f, 1.0f }, // Linear brown -> sRGB ~(0.431, 0.294, 0.173)
+				{ 0.002f, -0.5f, 1.5f, 1.0f }                    // Linear toe segment + clamped out-of-range
+		};
+
+		byte[] glbData = createMultiPrimitiveGLB("LinearColorMesh",
+				new float[][][] { p0Verts, p1Verts },
+				new short[][] { p0Indices, p1Indices },
+				colors);
+
+		File tempFile = File.createTempFile("linearColorMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "LinearColorMesh");
+
+		WWColor brown = mesh.getColor(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(brown);
+		Assert.assertEquals(110 / 255.0f, brown.getRed(), 1e-3f);
+		Assert.assertEquals(75 / 255.0f, brown.getGreen(), 1e-3f);
+		Assert.assertEquals(44 / 255.0f, brown.getBlue(), 1e-3f);
+
+		WWColor edgeCases = mesh.getColor(WWConstant.SIDE_BOTTOM);
+		Assert.assertNotNull(edgeCases);
+		Assert.assertEquals(6 / 255.0f, edgeCases.getRed(), 1e-3f);
+		Assert.assertEquals(0.0f, edgeCases.getGreen(), 1e-3f);
+		Assert.assertEquals(1.0f, edgeCases.getBlue(), 1e-3f);
+	}
+
+	@Test
 	public void testLoadMeshFromGLBWithExtendedMaterialAttributes() throws IOException {
 		float[][] p0Verts = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
 		short[] p0Indices = new short[] { 0, 1, 2 };
@@ -1434,6 +1474,165 @@ public class WWMeshTest {
 		restored.receive(new DataInputStreamX(new ByteArrayInputStream(baos.toByteArray())));
 		Assert.assertArrayEquals(mesh.getMeshTextureCoords(), restored.getMeshTextureCoords(), 1e-4f);
 		Assert.assertArrayEquals(mesh.getSideTextureCoords(WWConstant.SIDE_TOP), restored.getSideTextureCoords(WWConstant.SIDE_TOP), 1e-4f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBCombinesAllMeshesWhenNull() throws IOException {
+		// Mesh 0: two primitives (prim 0 = red, prim 1 = green)
+		// Mesh 1: one primitive (prim 2 = blue), placed at translation [10, 0, 0] via parent/child nodes
+		float[][] tri0 = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		float[][] tri1 = new float[][] { { 0, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+		float[][] tri2 = new float[][] { { 0, 0, 0 }, { 2, 0, 0 }, { 0, 2, 0 } };
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		for (float[][] tri : new float[][][] { tri0, tri1, tri2 }) {
+			ByteBuffer buf = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+			for (float[] v : tri) {
+				buf.putFloat(v[0]); buf.putFloat(v[1]); buf.putFloat(v[2]);
+			}
+			baosBin.write(buf.array());
+		}
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"scene\": 0,\n" +
+				"  \"scenes\": [{\"nodes\": [0]}],\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"RootNode\", \"children\": [1, 2]},\n" +
+				"    {\"name\": \"PartA\", \"mesh\": 0},\n" +
+				"    {\"name\": \"Pivot\", \"translation\": [4, 0, 0], \"children\": [3]},\n" +
+				"    {\"name\": \"PartB\", \"translation\": [6, 0, 0], \"mesh\": 1}\n" +
+				"  ],\n" +
+				"  \"materials\": [\n" +
+				"    {\"pbrMetallicRoughness\": {\"baseColorFactor\": [1, 0, 0, 1]}},\n" +
+				"    {\"pbrMetallicRoughness\": {\"baseColorFactor\": [0, 1, 0, 1]}},\n" +
+				"    {\"pbrMetallicRoughness\": {\"baseColorFactor\": [0, 0, 1, 1]}}\n" +
+				"  ],\n" +
+				"  \"meshes\": [\n" +
+				"    {\"name\": \"MeshA\", \"primitives\": [\n" +
+				"      {\"attributes\": {\"POSITION\": 0}, \"material\": 0, \"mode\": 4},\n" +
+				"      {\"attributes\": {\"POSITION\": 1}, \"material\": 1, \"mode\": 4}\n" +
+				"    ]},\n" +
+				"    {\"name\": \"MeshB\", \"primitives\": [\n" +
+				"      {\"attributes\": {\"POSITION\": 2}, \"material\": 2, \"mode\": 4}\n" +
+				"    ]}\n" +
+				"  ],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 72, \"byteLength\": 36}\n" +
+				"  ]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("combinedMeshes", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, baosBin.toByteArray()));
+		}
+
+		// Passing null combines all meshes across the scene and preserves per-primitive sides
+		WWMesh combined = new WWMesh();
+		combined.loadMeshFromGLB(tempFile.getAbsolutePath());
+
+		Assert.assertNotNull(combined.getMeshPoints());
+		Assert.assertEquals(9, combined.getMeshPoints().length);
+
+		// Primitives from both meshes map to distinct consecutive sides with their own materials
+		Assert.assertNotNull(combined.getSideMeshPoints(WWConstant.SIDE_TOP));
+		Assert.assertEquals(3, combined.getSideMeshPoints(WWConstant.SIDE_TOP).length);
+		Assert.assertEquals(1.0f, combined.getColor(WWConstant.SIDE_TOP).getRed(), 1e-3f);
+		Assert.assertEquals(0.0f, combined.getColor(WWConstant.SIDE_TOP).getGreen(), 1e-3f);
+
+		Assert.assertNotNull(combined.getSideMeshPoints(WWConstant.SIDE_BOTTOM));
+		Assert.assertEquals(3, combined.getSideMeshPoints(WWConstant.SIDE_BOTTOM).length);
+		Assert.assertEquals(0.0f, combined.getColor(WWConstant.SIDE_BOTTOM).getRed(), 1e-3f);
+		Assert.assertEquals(1.0f, combined.getColor(WWConstant.SIDE_BOTTOM).getGreen(), 1e-3f);
+
+		Assert.assertNotNull(combined.getSideMeshPoints(WWConstant.SIDE_SIDE1));
+		Assert.assertEquals(3, combined.getSideMeshPoints(WWConstant.SIDE_SIDE1).length);
+		Assert.assertEquals(0.0f, combined.getColor(WWConstant.SIDE_SIDE1).getRed(), 1e-3f);
+		Assert.assertEquals(1.0f, combined.getColor(WWConstant.SIDE_SIDE1).getBlue(), 1e-3f);
+
+		// Combined X span: [0..12] (PartA [0..1], PartB [10..12]) -> size.x = 12, centered around 6
+		Assert.assertEquals(12.0f, combined.size.x, 1e-3f);
+		Assert.assertEquals(1.0f, combined.size.y, 1e-3f);
+		Assert.assertEquals(2.0f, combined.size.z, 1e-3f);
+		Assert.assertEquals(-6.0f, combined.getSideMeshPoints(WWConstant.SIDE_TOP)[0].x, 1e-3f);
+		Assert.assertEquals(4.0f, combined.getSideMeshPoints(WWConstant.SIDE_SIDE1)[0].x, 1e-3f);
+
+		// Passing a specific name still loads only that single mesh
+		WWMesh single = new WWMesh();
+		single.loadMeshFromGLB(tempFile.getAbsolutePath(), "MeshB");
+		Assert.assertEquals(3, single.getMeshPoints().length);
+		Assert.assertNotNull(single.getSideMeshPoints(WWConstant.SIDE_TOP));
+		Assert.assertNull(single.getSideMeshPoints(WWConstant.SIDE_BOTTOM));
+		Assert.assertEquals(2.0f, single.size.x, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBCombinesAllMeshesWithoutNodesAndCapsAt14Sides() throws IOException {
+		// 2 meshes with 8 primitives each (16 total) and no nodes array
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		StringBuilder accessorsJson = new StringBuilder();
+		StringBuilder bufferViewsJson = new StringBuilder();
+		StringBuilder primsA = new StringBuilder();
+		StringBuilder primsB = new StringBuilder();
+
+		for (int i = 0; i < 16; i++) {
+			ByteBuffer buf = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+			buf.putFloat(i); buf.putFloat(0); buf.putFloat(0);
+			buf.putFloat(i + 0.5f); buf.putFloat(0); buf.putFloat(0);
+			buf.putFloat(i); buf.putFloat(1); buf.putFloat(0);
+			baosBin.write(buf.array());
+
+			if (i > 0) {
+				accessorsJson.append(",");
+				bufferViewsJson.append(",");
+			}
+			accessorsJson.append("{\"bufferView\":").append(i)
+					.append(",\"byteOffset\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}");
+			bufferViewsJson.append("{\"buffer\":0,\"byteOffset\":").append(i * 36).append(",\"byteLength\":36}");
+
+			String prim = "{\"attributes\":{\"POSITION\":" + i + "},\"mode\":4}";
+			if (i < 8) {
+				if (primsA.length() > 0) primsA.append(",");
+				primsA.append(prim);
+			} else {
+				if (primsB.length() > 0) primsB.append(",");
+				primsB.append(prim);
+			}
+		}
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"meshes\": [\n" +
+				"    {\"name\": \"Mesh1\", \"primitives\": [" + primsA + "]},\n" +
+				"    {\"name\": \"Mesh2\", \"primitives\": [" + primsB + "]}\n" +
+				"  ],\n" +
+				"  \"accessors\": [" + accessorsJson + "],\n" +
+				"  \"bufferViews\": [" + bufferViewsJson + "]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("combined16Prims", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, baosBin.toByteArray()));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), null);
+
+		Assert.assertEquals(48, mesh.getMeshPoints().length);
+		for (int side = WWConstant.SIDE_TOP; side < WWConstant.SIDE_CUTOUT2; side++) {
+			Assert.assertEquals(3, mesh.getSideMeshPoints(side).length);
+		}
+		// Prims 13, 14, 15 merge into SIDE_CUTOUT2 (3 * 3 = 9 vertices)
+		Assert.assertEquals(9, mesh.getSideMeshPoints(WWConstant.SIDE_CUTOUT2).length);
 	}
 
 	private byte[] packageGLB(String json, byte[] binData) {
