@@ -646,6 +646,14 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 		}
 	}
 
+	/**
+	 * Returns true if this object has an active animation that requires per-frame updates
+	 * even if the object is marked {@code fixed}.
+	 */
+	public boolean isAnimated() {
+		return false;
+	}
+
 	public final boolean isPhysical() {
 		return physical;
 	}
@@ -1722,6 +1730,15 @@ public abstract class WWObject extends WWEntity implements IRenderable, Serializ
 			}
 		}
 
+		// WWEntity.clone() invokes clone.setWorld(null) while clone.behaviors still aliases this.behaviors,
+		// which overwrites the original object's behavior owners with clone; restore them before detaching.
+		if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				if (behaviors[i] != null && behaviors[i].behavior != null) {
+					behaviors[i].behavior.owner = this;
+				}
+			}
+		}
 		clone.behaviors = null;
 		return clone;
 	}
