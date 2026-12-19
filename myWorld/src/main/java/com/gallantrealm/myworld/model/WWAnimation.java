@@ -8,25 +8,6 @@ public abstract class WWAnimation extends WWBehavior {
 
 	static final long serialVersionUID = 1L;
 
-	transient WWObject owner;
-	transient int timer;
-
-	/**
-	 * Returns the object that this animation is associated with.
-	 */
-	@Override
-	public WWObject getOwner() {
-		return owner;
-	}
-
-	/**
-	 * Returns true if the animation is running client-side. Animations typically only occur on clients.
-	 */
-	@Override
-	public boolean isOnClient() {
-		return owner.world.isOnClient();
-	}
-
 	/**
 	 * Allows the model matrix of an object to be modified before rendering.  This version happens
 	 * before the model matrix has been used to position child objects child objects will also be impacted.
