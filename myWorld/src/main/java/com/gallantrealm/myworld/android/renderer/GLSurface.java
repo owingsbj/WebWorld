@@ -190,6 +190,7 @@ public abstract class GLSurface {
 	protected int baseIndexNano;
 	protected int nindicesNano;
 	protected boolean needsBufferUpdating;
+	protected boolean texCoordsNeedUpdating = true;
 
 	public GLSurface() {
 		if (!buffersAllocated) {
@@ -269,6 +270,7 @@ public abstract class GLSurface {
 		int idx = baseVertex + vertex;
 		textureCoords.put(idx * 2, floatToHalf(px));
 		textureCoords.put(idx * 2 + 1, floatToHalf(py));
+		texCoordsNeedUpdating = true;
 		needsBufferUpdating = true;
 	}
 
@@ -290,6 +292,8 @@ public abstract class GLSurface {
 			textureCoords.put(index * 2 + 1, floatToHalf(resultVec[1]));
 			index++;
 		}
+		texCoordsNeedUpdating = true;
+		needsBufferUpdating = true;
 	}
 
 	protected void updateBuffers() {
@@ -315,16 +319,19 @@ public abstract class GLSurface {
 		GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, baseVertex * 1 * 3, nvertices * 1 * 3, bitangents);
 		AndroidRenderer.checkGlError();
 
-		GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, textureCoordsBufferId);
-		textureCoords.position(baseVertex * 2);
-		GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, baseVertex * 2 * 2, nvertices * 2 * 2, textureCoords);
-		AndroidRenderer.checkGlError();
+		if (texCoordsNeedUpdating) {
+			GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, textureCoordsBufferId);
+			textureCoords.position(baseVertex * 2);
+			GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, baseVertex * 2 * 2, nvertices * 2 * 2, textureCoords);
+			AndroidRenderer.checkGlError();
+			textureCoords.position(0);
+			texCoordsNeedUpdating = false;
+		}
 
 		vertices.position(0);
 		normals.position(0);
 		tangents.position(0);
 		bitangents.position(0);
-		textureCoords.position(0);
 
 		needsBufferUpdating = false;
 	}

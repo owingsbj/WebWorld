@@ -191,6 +191,7 @@ public class GLGridSurface extends GLSurface {
 				}
 			}
 		}
+		texCoordsNeedUpdating = true;
 		needsBufferUpdating = true;
 	}
 
@@ -204,6 +205,8 @@ public class GLGridSurface extends GLSurface {
 				index++;
 			}
 		}
+		texCoordsNeedUpdating = true;
+		needsBufferUpdating = true;
 	}
 
 	public void generateTextureCoordsXZ(float xScale, float zScale) {
@@ -216,6 +219,8 @@ public class GLGridSurface extends GLSurface {
 				index++;
 			}
 		}
+		texCoordsNeedUpdating = true;
+		needsBufferUpdating = true;
 	}
 
 	public void generateTextureCoordsYZ(float yScale, float zScale) {
@@ -228,6 +233,8 @@ public class GLGridSurface extends GLSurface {
 				index++;
 			}
 		}
+		texCoordsNeedUpdating = true;
+		needsBufferUpdating = true;
 	}
 
 	public void setTextureCoordinate(int x, int y, float px, float py) {
