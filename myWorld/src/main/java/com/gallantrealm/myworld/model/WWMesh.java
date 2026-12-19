@@ -15,6 +15,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,10 +31,10 @@ import com.gallantrealm.myworld.communication.DataOutputStreamX;
  * One WWMesh can have up to 14 of these arrays, stored as "sides" of the mesh (although
  * they may not actually map directly to the sides.
  * <p>
- * Supports loading geometry, UV texture coordinates, base color textures, and scalar
- * material attributes from binary glTF 2.0 ({@code .glb}) files via
- * {@link #loadMeshFromGLB(String, String)}. Remaining glTF limitations are documented on
- * {@link #loadMeshFromGLB(String, String)}.
+ * Supports loading geometry, UV texture coordinates, base color textures, scalar material
+ * attributes, and rigid/skeletal keyframe animations from binary glTF 2.0 ({@code .glb})
+ * files via {@link #loadMeshFromGLB(String, String)}. Remaining glTF limitations are
+ * documented on {@link #loadMeshFromGLB(String, String)}.
  */
 public class WWMesh extends WWObject {
 	static final long serialVersionUID = 1L;
@@ -42,6 +43,8 @@ public class WWMesh extends WWObject {
 	private WWVector[][] sideMeshPoints;
 	private float[] meshTextureCoords;
 	private float[][] sideTextureCoords;
+	private WWMeshAnimationData animationData;
+	private transient WWMeshAnimation meshAnimation;
 
 	public WWMesh() {
 		super();
@@ -83,6 +86,16 @@ public class WWMesh extends WWObject {
 			for (int s = 0; s < sideTextureCoords.length; s++) {
 				if (sideTextureCoords[s] != null) {
 					clone.sideTextureCoords[s] = sideTextureCoords[s].clone();
+				}
+			}
+		}
+		clone.animationData = this.animationData;
+		clone.meshAnimation = null;
+		if (clone.behaviors != null) {
+			for (int i = 0; i < clone.behaviors.length; i++) {
+				if (clone.behaviors[i] != null && clone.behaviors[i].behavior instanceof WWMeshAnimation) {
+					clone.meshAnimation = (WWMeshAnimation) clone.behaviors[i].behavior;
+					break;
 				}
 			}
 		}
@@ -183,6 +196,196 @@ public class WWMesh extends WWObject {
 		}
 	}
 
+	public final WWMeshAnimationData getAnimationData() {
+		return animationData;
+	}
+
+	public final String[] getAnimationNames() {
+		return animationData != null ? animationData.getAnimationNames() : new String[0];
+	}
+
+	/**
+	 * Returns {@code true} if the loaded GLB file contains an animation whose name exactly matches {@code name}.
+	 */
+	public final boolean hasAnimation(String name) {
+		return animationData != null && animationData.hasAnimation(name);
+	}
+
+	public final float getAnimationDuration(String name) {
+		return animationData != null ? animationData.getAnimationDuration(name) : 0.0f;
+	}
+
+	private WWMeshAnimation getOrCreateMeshAnimation() {
+		if (meshAnimation == null) {
+			if (behaviors != null) {
+				for (int i = 0; i < behaviors.length; i++) {
+					if (behaviors[i] != null && behaviors[i].behavior instanceof WWMeshAnimation) {
+						meshAnimation = (WWMeshAnimation) behaviors[i].behavior;
+						break;
+					}
+				}
+			}
+			if (meshAnimation == null) {
+				meshAnimation = new WWMeshAnimation();
+				addBehavior(meshAnimation);
+			}
+		}
+		return meshAnimation;
+	}
+
+	/**
+	 * Starts a GLB animation on this mesh if {@code name} exactly matches an animation name
+	 * loaded from the GLB file.
+	 */
+	public void startAnimation(String name) {
+		startAnimation(name, 1.0f, 1.0f, true);
+	}
+
+	public void startAnimation(String name, float speed, float range) {
+		startAnimation(name, speed, range, true);
+	}
+
+	public void startAnimation(String name, float speed, float range, boolean loop) {
+		if (!hasAnimation(name)) {
+			stopAnimation();
+			return;
+		}
+		getOrCreateMeshAnimation().start(this, name, speed, range, loop);
+	}
+
+	public void stopAnimation() {
+		if (meshAnimation != null) {
+			meshAnimation.stop();
+		} else if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				if (behaviors[i] != null && behaviors[i].behavior instanceof WWMeshAnimation) {
+					((WWMeshAnimation) behaviors[i].behavior).stop();
+				}
+			}
+		}
+	}
+
+	public final boolean hasActiveMeshAnimation() {
+		if (meshAnimation != null && meshAnimation.isActiveOrPendingReset()) {
+			return true;
+		}
+		if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				if (behaviors[i] != null && behaviors[i].behavior instanceof WWMeshAnimation
+						&& ((WWMeshAnimation) behaviors[i].behavior).isActiveOrPendingReset()) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	@Override
+	public boolean isAnimated() {
+		return hasActiveMeshAnimation();
+	}
+
+	/**
+	 * Evaluates per-frame mesh-geometry animations (such as skeletal skinning and multi-part GLB
+	 * animations) into transient animation buffers without modifying this mesh's stored rest-pose
+	 * vertex arrays. Returns {@code true} if the renderer's vertex buffers need updating.
+	 */
+	public final boolean animateMesh(long worldTime) {
+		boolean modified = false;
+		if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				WWBehavior behavior = behaviors[i].behavior;
+				if (behavior instanceof WWMeshAnimation) {
+					if (((WWMeshAnimation) behavior).animateMesh(this, worldTime)) {
+						modified = true;
+					}
+				}
+			}
+		}
+		return modified;
+	}
+
+	/**
+	 * Returns the packed transient deformed unique-vertex positions ({@code [x0, y0, z0, ...]})
+	 * from the active {@link WWMeshAnimation}, or {@code null} if this mesh is currently at its
+	 * rest pose (or animated rigidly via the model matrix).
+	 */
+	public final float[] getAnimatedVertexPositions() {
+		if (meshAnimation != null) {
+			float[] deformed = meshAnimation.getDeformedPositions();
+			if (deformed != null) {
+				return deformed;
+			}
+		}
+		if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				if (behaviors[i] != null && behaviors[i].behavior instanceof WWMeshAnimation) {
+					float[] deformed = ((WWMeshAnimation) behaviors[i].behavior).getDeformedPositions();
+					if (deformed != null) {
+						return deformed;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Writes the current rendered position of vertex {@code index} on {@code side} into {@code out},
+	 * reflecting any active vertex deformation without modifying {@link #getSideMeshPoints(int)}.
+	 */
+	public final boolean getAnimatedSideMeshPoint(int side, int index, WWVector out) {
+		if (out == null) {
+			return false;
+		}
+		float[] deformed = getAnimatedVertexPositions();
+		if (deformed != null && animationData != null && animationData.sideVertexMap != null
+				&& side >= 0 && side < animationData.sideVertexMap.length) {
+			int[] map = animationData.sideVertexMap[side];
+			if (map != null && index >= 0 && index < map.length) {
+				int vi = map[index];
+				int off = vi * 3;
+				if (vi >= 0 && off + 2 < deformed.length) {
+					out.set(deformed[off], deformed[off + 1], deformed[off + 2]);
+					return true;
+				}
+			}
+		}
+		WWVector[] sidePts = getSideMeshPoints(side);
+		if (sidePts != null && index >= 0 && index < sidePts.length && sidePts[index] != null) {
+			WWVector pt = sidePts[index];
+			out.set(pt.x, pt.y, pt.z);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Writes the current rendered position of vertex {@code index} in {@link #getMeshPoints()}
+	 * into {@code out}, reflecting any active vertex deformation without modifying {@link #getMeshPoints()}.
+	 */
+	public final boolean getAnimatedMeshPoint(int index, WWVector out) {
+		if (out == null) {
+			return false;
+		}
+		float[] deformed = getAnimatedVertexPositions();
+		if (deformed != null && animationData != null && animationData.meshVertexMap != null
+				&& index >= 0 && index < animationData.meshVertexMap.length) {
+			int vi = animationData.meshVertexMap[index];
+			int off = vi * 3;
+			if (vi >= 0 && off + 2 < deformed.length) {
+				out.set(deformed[off], deformed[off + 1], deformed[off + 2]);
+				return true;
+			}
+		}
+		WWVector pt = getMeshPoint(index);
+		if (pt != null) {
+			out.set(pt.x, pt.y, pt.z);
+			return true;
+		}
+		return false;
+	}
+
 	/**
 	 * Loads and combines all meshes from a binary glTF 2.0 ({@code .glb}) file.
 	 *
@@ -206,6 +409,11 @@ public class WWMesh extends WWObject {
 	 *       scene (including instanced nodes) when {@code meshName} is {@code null} or blank</li>
 	 *   <li>Node hierarchy world transform ({@code matrix} or {@code translation}/{@code rotation}/{@code scale})
 	 *       for each mesh node, with negative-determinant winding flip</li>
+	 *   <li>Skeletal skinning via {@code skins} ({@code joints}, {@code inverseBindMatrices})
+	 *       and vertex {@code JOINTS_0}/{@code WEIGHTS_0} attributes</li>
+	 *   <li>Keyframe {@code animations} ({@code translation}, {@code rotation}, {@code scale}
+	 *       channels with {@code LINEAR}, {@code STEP}, and {@code CUBICSPLINE} interpolation)
+	 *       for both rigid node hierarchies and skinned skeletons via {@link WWMeshAnimation}</li>
 	 *   <li>Triangle primitives ({@code mode} 4 = {@code TRIANGLES}, 5 = {@code TRIANGLE_STRIP},
 	 *       6 = {@code TRIANGLE_FAN})</li>
 	 *   <li>{@code POSITION}, {@code TEXCOORD_0} (and {@code TEXCOORD_n} referenced by
@@ -225,16 +433,15 @@ public class WWMesh extends WWObject {
 	 *       {@code normalTexture}, {@code occlusionTexture}, and {@code emissiveTexture} are
 	 *       ignored, and sampler {@code wrapS}/{@code wrapT} modes default to repeat.</li>
 	 *   <li><b>Other vertex attributes:</b> {@code NORMAL} (renderer computes flat face normals),
-	 *       {@code TANGENT}, {@code COLOR_0} (vertex colors), {@code JOINTS_0}, and
-	 *       {@code WEIGHTS_0} are ignored; {@code normalized} integer scaling is not applied to
-	 *       {@code POSITION}.</li>
+	 *       {@code TANGENT}, and {@code COLOR_0} (vertex colors) are ignored; {@code normalized}
+	 *       integer scaling is not applied to {@code POSITION}.</li>
 	 *   <li><b>Additional material properties:</b> {@code pbrMetallicRoughness.metallicFactor},
 	 *       {@code alphaMode = "MASK"} ({@code alphaCutoff}), and {@code KHR_materials_*}
 	 *       extensions are ignored.</li>
 	 *   <li><b>Named mesh instancing:</b> When a specific {@code meshName} is passed and multiple
 	 *       nodes reference that mesh, only the first node's transform is applied.</li>
-	 *   <li><b>Animations, skins, and morph targets:</b> {@code animations}, {@code skins},
-	 *       and primitive {@code targets}/{@code weights} are not supported.</li>
+	 *   <li><b>Morph targets:</b> Primitive {@code targets}/{@code weights} and {@code weights}
+	 *       animation channels are not supported.</li>
 	 *   <li><b>Non-triangle primitives &amp; extensions:</b> {@code POINTS}, {@code LINES},
 	 *       {@code LINE_LOOP}, {@code LINE_STRIP}, external {@code .gltf}/{@code .bin} URIs,
 	 *       and mesh compression ({@code KHR_draco_mesh_compression},
@@ -347,6 +554,9 @@ public class WWMesh extends WWObject {
 				return;
 			}
 
+			List<Map<String, Object>> nodes = getList(jsonRoot, "nodes");
+			float[][] nodeWorldMatrices = computeAllNodeWorldMatrices(nodes);
+
 			List<MeshInstance> meshInstances = new ArrayList<>();
 			if (meshName != null && !meshName.trim().isEmpty()) {
 				Map<String, Object> targetMesh = null;
@@ -364,7 +574,21 @@ public class WWMesh extends WWObject {
 					System.out.println("<WWMesh.loadMeshFromGLB: Named mesh does not exist in file");
 					return;
 				}
-				meshInstances.add(new MeshInstance(targetMesh, getNodeWorldMatrix(jsonRoot, targetMeshIndex)));
+				float[] worldMat = createIdentityMatrix();
+				int skinIndex = -1;
+				int targetNodeIndex = -1;
+				if (nodes != null) {
+					for (int i = 0; i < nodes.size(); i++) {
+						Map<String, Object> node = nodes.get(i);
+						if (node != null && getInt(node, "mesh", -1) == targetMeshIndex) {
+							worldMat = nodeWorldMatrices[i];
+							skinIndex = getInt(node, "skin", -1);
+							targetNodeIndex = i;
+							break;
+						}
+					}
+				}
+				meshInstances.add(new MeshInstance(targetMesh, worldMat, skinIndex, targetNodeIndex));
 			} else {
 				collectAllMeshInstances(jsonRoot, meshes, meshInstances);
 				System.out.println("Combining " + meshInstances.size() + " mesh instance(s) in the glb file");
@@ -389,15 +613,44 @@ public class WWMesh extends WWObject {
 			List<Map<String, Object>> textures = getList(jsonRoot, "textures");
 			List<Map<String, Object>> images = getList(jsonRoot, "images");
 			List<Map<String, Object>> samplers = getList(jsonRoot, "samplers");
+			List<Map<String, Object>> skins = getList(jsonRoot, "skins");
+			List<Map<String, Object>> animations = getList(jsonRoot, "animations");
+			System.out.println("json parsed:");
+			System.out.println("  accessors="+accessors);
+			System.out.println("  bufferViews="+bufferViews);
+			System.out.println("  materials="+materials);
+			System.out.println("  textures="+textures);
+			System.out.println("  images="+images);
+			System.out.println("  samplers="+samplers);
+			System.out.println("  skins="+skins);
+			System.out.println("  animations="+animations);
+
 			if (accessors == null || bufferViews == null) {
-				System.out.println("<WWMesh.loadMeshFromGLB: json doesnt have accessors or bufferViews");
+				System.out.println("<WWMesh.loadMeshFromGLB: json doesnt have any accessors or bufferViews");
 				return;
 			}
 
 			ByteBuffer binBuffer = ByteBuffer.wrap(binBytes).order(ByteOrder.LITTLE_ENDIAN);
+
+			LinkedHashMap<String, WWMeshAnimationData.AnimationClip> parsedClips =
+					parseAnimations(animations, nodes != null ? nodes.size() : 0, accessors, bufferViews, binBuffer, binBytes.length);
+			boolean hasGlbAnimations = !parsedClips.isEmpty() && nodes != null && !nodes.isEmpty();
+
+			stopAnimation();
+			this.animationData = null;
+
 			List<WWVector> allMeshPoints = new ArrayList<>();
 			List<Float> allMeshUVs = new ArrayList<>();
 			boolean anyMeshUVs = false;
+
+			List<WWMeshAnimationData.SkinData> skinDataList = hasGlbAnimations ? new ArrayList<>() : null;
+			Map<Integer, Integer> skinIndexMap = hasGlbAnimations ? new HashMap<>() : null;
+			List<WWMeshAnimationData.PrimitiveBindData> primBindDataList = hasGlbAnimations ? new ArrayList<>() : null;
+			@SuppressWarnings("unchecked")
+			List<Integer>[] sideVertIndexLists = hasGlbAnimations ? new List[NSIDES] : null;
+			List<Integer> allMeshVertIndices = hasGlbAnimations ? new ArrayList<>() : null;
+			int totalUniqueVertices = 0;
+			boolean anySkinnedPrimitive = false;
 
 			float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
 			float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
@@ -412,13 +665,34 @@ public class WWMesh extends WWObject {
 				float nodeDet = getDeterminant3x3(nodeWorldMatrix);
 				boolean flipWindingFromDet = nodeDet < 0.0f;
 
+				float[][] jointWorldMatrices = null;
+				int skinDataIndex = -1;
+				if (instance.skinIndex >= 0 && skins != null && instance.skinIndex < skins.size()) {
+					Map<String, Object> skinMap = skins.get(instance.skinIndex);
+					jointWorldMatrices = buildSkinJointWorldMatrices(skinMap, nodeWorldMatrices, accessors, bufferViews, binBuffer, binBytes.length);
+					if (hasGlbAnimations && jointWorldMatrices != null) {
+						Integer mappedIdx = skinIndexMap.get(instance.skinIndex);
+						if (mappedIdx == null) {
+							WWMeshAnimationData.SkinData skinData = buildSkinData(skinMap, accessors, bufferViews, binBuffer, binBytes.length);
+							if (skinData != null) {
+								skinDataIndex = skinDataList.size();
+								skinDataList.add(skinData);
+								skinIndexMap.put(instance.skinIndex, skinDataIndex);
+							}
+						} else {
+							skinDataIndex = mappedIdx;
+						}
+					}
+				}
+
 				List<Map<String, Object>> primitives = getList(instance.mesh, "primitives");
 				if (primitives == null || primitives.isEmpty()) {
 					continue;
 				}
 
-				for (Map<String, Object> primitive : primitives) {
-					System.out.println("Looking at primitive " + validPrimCount + ":");
+				for (int primindex = 0; primindex < primitives.size(); primindex++) {
+					Map<String, Object> primitive = primitives.get(primindex);
+					System.out.println("Looking at primitive "+primindex + " of mesh "+instance.mesh.get("m")+":");
 				if (primitive == null) {
 					continue;
 				}
@@ -465,7 +739,21 @@ public class WWMesh extends WWObject {
 
 				System.out.println("  vertex count = " + count);
 
+				int[] jointIndices = null;
+				float[] jointWeights = null;
+				if (jointWorldMatrices != null && jointWorldMatrices.length > 0
+						&& attributes.containsKey("JOINTS_0") && attributes.containsKey("WEIGHTS_0")) {
+					jointIndices = readJointIndices(attributes, count, accessors, bufferViews, binBuffer, binBytes.length);
+					jointWeights = readJointWeights(attributes, count, accessors, bufferViews, binBuffer, binBytes.length);
+				}
+				boolean useSkinning = jointWorldMatrices != null && jointIndices != null && jointWeights != null;
+				if (useSkinning) {
+					anySkinnedPrimitive = true;
+				}
+
 				WWVector[] vertices = new WWVector[count];
+				float[] bindPositions = hasGlbAnimations ? new float[count * 3] : null;
+				int primVertexOffset = totalUniqueVertices;
 
 				for (int i = 0; i < count; i++) {
 					int pos = startOffset + i * stride;
@@ -505,11 +793,57 @@ public class WWMesh extends WWObject {
 							vz = binBuffer.get() & 0xFF;
 						}
 					}
-					// Transform by node world matrix in glTF space, then convert to MyWorld space (+X right, +Y away, +Z up)
-					float[] tv = transformPoint(nodeWorldMatrix, vx, vy, vz);
-					float wx = tv[0];
-					float wy = -tv[2];
-					float wz = tv[1];
+					if (bindPositions != null) {
+						bindPositions[i * 3] = vx;
+						bindPositions[i * 3 + 1] = vy;
+						bindPositions[i * 3 + 2] = vz;
+					}
+
+					// Transform by skin joints (if skinned) or node world matrix in glTF space,
+					// then convert to MyWorld space (+X right, +Y away, +Z up)
+					float gx, gy, gz;
+					if (useSkinning) {
+						float sx = 0.0f, sy = 0.0f, sz = 0.0f, totalW = 0.0f;
+						int base = i * 4;
+						for (int k = 0; k < 4; k++) {
+							float w = jointWeights[base + k];
+							int jIdx = jointIndices[base + k];
+							if (w > 0.0f && jIdx >= 0 && jIdx < jointWorldMatrices.length) {
+								float[] jm = jointWorldMatrices[jIdx];
+								float jx = jm[0] * vx + jm[4] * vy + jm[8] * vz + jm[12];
+								float jy = jm[1] * vx + jm[5] * vy + jm[9] * vz + jm[13];
+								float jz = jm[2] * vx + jm[6] * vy + jm[10] * vz + jm[14];
+								float jw = jm[3] * vx + jm[7] * vy + jm[11] * vz + jm[15];
+								if (jw != 1.0f && jw != 0.0f) {
+									jx /= jw;
+									jy /= jw;
+									jz /= jw;
+								}
+								sx += w * jx;
+								sy += w * jy;
+								sz += w * jz;
+								totalW += w;
+							}
+						}
+						if (totalW > 0.0f) {
+							gx = sx / totalW;
+							gy = sy / totalW;
+							gz = sz / totalW;
+						} else {
+							float[] tv = transformPoint(nodeWorldMatrix, vx, vy, vz);
+							gx = tv[0];
+							gy = tv[1];
+							gz = tv[2];
+						}
+					} else {
+						float[] tv = transformPoint(nodeWorldMatrix, vx, vy, vz);
+						gx = tv[0];
+						gy = tv[1];
+						gz = tv[2];
+					}
+					float wx = gx;
+					float wy = -gz;
+					float wz = gy;
 
 					vertices[i] = new WWVector(wx, wy, wz);
 
@@ -581,11 +915,12 @@ public class WWMesh extends WWObject {
 
 				List<WWVector> singleSidedTris = new ArrayList<>();
 				List<Float> singleSidedUVs = (texCoords != null) ? new ArrayList<>() : null;
+				List<Integer> singleSidedVertIndices = hasGlbAnimations ? new ArrayList<>() : null;
 				int trailingIndexStart = rawIndices.length;
 				if (mode == 4) { // TRIANGLES
 					int i = 0;
 					for (; i + 2 < rawIndices.length; i += 3) {
-						addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
+						addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
 					}
 					trailingIndexStart = i;
 				} else if (mode == 5) { // TRIANGLE_STRIP
@@ -597,9 +932,9 @@ public class WWMesh extends WWObject {
 							continue;
 						}
 						if ((i & 1) == 0) {
-							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, a, b, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, a, b, c, flipWindingFromDet);
 						} else {
-							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, b, a, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, b, a, c, flipWindingFromDet);
 						}
 					}
 				} else { // mode == 6, TRIANGLE_FAN
@@ -611,17 +946,21 @@ public class WWMesh extends WWObject {
 							if (root == b || b == c || root == c) {
 								continue;
 							}
-							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, root, b, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, root, b, c, flipWindingFromDet);
 						}
 					}
 				}
 
 				List<WWVector> primMeshPoints;
 				List<Float> primUVs = null;
+				List<Integer> primVertIndices = null;
 				if (doubleSided) {
 					primMeshPoints = new ArrayList<>(singleSidedTris.size() * 2 + 2);
 					if (singleSidedUVs != null) {
 						primUVs = new ArrayList<>(singleSidedUVs.size() * 2 + 4);
+					}
+					if (singleSidedVertIndices != null) {
+						primVertIndices = new ArrayList<>(singleSidedVertIndices.size() * 2 + 2);
 					}
 					for (int t = 0; t + 2 < singleSidedTris.size(); t += 3) {
 						WWVector p0 = singleSidedTris.get(t);
@@ -633,6 +972,17 @@ public class WWMesh extends WWObject {
 						primMeshPoints.add(p0);
 						primMeshPoints.add(p2);
 						primMeshPoints.add(p1);
+						if (primVertIndices != null) {
+							int vi0 = singleSidedVertIndices.get(t);
+							int vi1 = singleSidedVertIndices.get(t + 1);
+							int vi2 = singleSidedVertIndices.get(t + 2);
+							primVertIndices.add(vi0);
+							primVertIndices.add(vi1);
+							primVertIndices.add(vi2);
+							primVertIndices.add(vi0);
+							primVertIndices.add(vi2);
+							primVertIndices.add(vi1);
+						}
 						if (primUVs != null) {
 							int uvBase = t * 2;
 							float u0 = singleSidedUVs.get(uvBase);
@@ -652,14 +1002,21 @@ public class WWMesh extends WWObject {
 				} else {
 					primMeshPoints = singleSidedTris;
 					primUVs = singleSidedUVs;
+					primVertIndices = singleSidedVertIndices;
 				}
 				if (mode == 4) {
 					for (int i = trailingIndexStart; i < rawIndices.length; i++) {
 						int idx = rawIndices[i];
 						if (idx >= 0 && idx < vertices.length && vertices[idx] != null) {
 							primMeshPoints.add(vertices[idx]);
+							if (primVertIndices != null) {
+								primVertIndices.add(primVertexOffset + idx);
+							}
 						} else {
 							primMeshPoints.add(new WWVector());
+							if (primVertIndices != null) {
+								primVertIndices.add(-1);
+							}
 						}
 						if (primUVs != null) {
 							if (idx >= 0 && idx * 2 + 1 < texCoords.length) {
@@ -671,6 +1028,18 @@ public class WWMesh extends WWObject {
 							}
 						}
 					}
+				}
+
+				if (hasGlbAnimations) {
+					primBindDataList.add(new WWMeshAnimationData.PrimitiveBindData(
+							instance.nodeIndex,
+							useSkinning ? skinDataIndex : -1,
+							primVertexOffset,
+							count,
+							bindPositions,
+							useSkinning ? jointIndices : null,
+							useSkinning ? jointWeights : null));
+					totalUniqueVertices += count;
 				}
 
 				int side = (validPrimCount < 14) ? (SIDE_TOP + validPrimCount) : SIDE_CUTOUT2;
@@ -691,6 +1060,15 @@ public class WWMesh extends WWObject {
 					}
 				}
 				allMeshPoints.addAll(primMeshPoints);
+
+				if (hasGlbAnimations && primVertIndices != null) {
+					if (validPrimCount < 14 || sideVertIndexLists[side] == null) {
+						sideVertIndexLists[side] = new ArrayList<>(primVertIndices);
+					} else {
+						sideVertIndexLists[side].addAll(primVertIndices);
+					}
+					allMeshVertIndices.addAll(primVertIndices);
+				}
 
 				if (primUVs != null) {
 					anyMeshUVs = true;
@@ -807,6 +1185,34 @@ public class WWMesh extends WWObject {
 					setSize(maxX - minX, maxY - minY, maxZ - minZ);
 				}
 
+				if (hasGlbAnimations) {
+					WWMeshAnimationData.NodeData[] nodeDataArray = buildNodeDataArray(nodes);
+					int[] topoOrder = buildTopoOrder(nodeDataArray);
+					WWMeshAnimationData.SkinData[] skinDataArray = skinDataList.toArray(new WWMeshAnimationData.SkinData[0]);
+					WWMeshAnimationData.PrimitiveBindData[] primDataArray = primBindDataList.toArray(new WWMeshAnimationData.PrimitiveBindData[0]);
+					int[][] sideVertexMap = new int[NSIDES][];
+					for (int s = 0; s < NSIDES; s++) {
+						if (sideVertIndexLists[s] != null) {
+							sideVertexMap[s] = toIntArray(sideVertIndexLists[s]);
+						}
+					}
+					int[] meshVertexMap = toIntArray(allMeshVertIndices);
+
+					boolean canUseRigidFastPath = meshInstances.size() == 1
+							&& !anySkinnedPrimitive
+							&& meshInstances.get(0).nodeIndex >= 0
+							&& meshInstances.get(0).nodeIndex < nodeWorldMatrices.length;
+					int rigidNodeIndex = canUseRigidFastPath ? meshInstances.get(0).nodeIndex : -1;
+					float[] rigidRestWorld = canUseRigidFastPath ? nodeWorldMatrices[rigidNodeIndex] : null;
+
+					this.animationData = new WWMeshAnimationData(
+							nodeDataArray, topoOrder, skinDataArray, primDataArray, totalUniqueVertices,
+							sideVertexMap, meshVertexMap,
+							centerX, centerY, centerZ,
+							canUseRigidFastPath, rigidNodeIndex, rigidRestWorld,
+							parsedClips);
+				}
+
 				meshTextureCoords = anyMeshUVs ? toFloatArray(allMeshUVs) : null;
 				setMeshPoints(allMeshPoints.toArray(new WWVector[0]));
 			}
@@ -879,6 +1285,7 @@ public class WWMesh extends WWObject {
 
 	private static void addTriangle(List<WWVector> primMeshPoints, WWVector[] vertices,
 									List<Float> primUVs, float[] texCoords,
+									List<Integer> primVertIndices, int vertexOffset,
 									int i0, int i1, int i2, boolean flipWindingFromDet) {
 		if (flipWindingFromDet) {
 			int tmp = i1;
@@ -886,13 +1293,19 @@ public class WWMesh extends WWObject {
 			i2 = tmp;
 		}
 
-		WWVector p0 = (i0 >= 0 && i0 < vertices.length && vertices[i0] != null) ? vertices[i0] : new WWVector();
-		WWVector p1 = (i1 >= 0 && i1 < vertices.length && vertices[i1] != null) ? vertices[i1] : new WWVector();
-		WWVector p2 = (i2 >= 0 && i2 < vertices.length && vertices[i2] != null) ? vertices[i2] : new WWVector();
+		boolean valid0 = i0 >= 0 && i0 < vertices.length && vertices[i0] != null;
+		boolean valid1 = i1 >= 0 && i1 < vertices.length && vertices[i1] != null;
+		boolean valid2 = i2 >= 0 && i2 < vertices.length && vertices[i2] != null;
 
-		primMeshPoints.add(p0);
-		primMeshPoints.add(p1);
-		primMeshPoints.add(p2);
+		primMeshPoints.add(valid0 ? vertices[i0] : new WWVector());
+		primMeshPoints.add(valid1 ? vertices[i1] : new WWVector());
+		primMeshPoints.add(valid2 ? vertices[i2] : new WWVector());
+
+		if (primVertIndices != null) {
+			primVertIndices.add(valid0 ? (vertexOffset + i0) : -1);
+			primVertIndices.add(valid1 ? (vertexOffset + i1) : -1);
+			primVertIndices.add(valid2 ? (vertexOffset + i2) : -1);
+		}
 
 		if (primUVs != null && texCoords != null) {
 			addUV(primUVs, texCoords, i0);
@@ -913,6 +1326,14 @@ public class WWMesh extends WWObject {
 
 	private static float[] toFloatArray(List<Float> list) {
 		float[] arr = new float[list.size()];
+		for (int i = 0; i < list.size(); i++) {
+			arr[i] = list.get(i);
+		}
+		return arr;
+	}
+
+	private static int[] toIntArray(List<Integer> list) {
+		int[] arr = new int[list.size()];
 		for (int i = 0; i < list.size(); i++) {
 			arr[i] = list.get(i);
 		}
@@ -1190,14 +1611,11 @@ public class WWMesh extends WWObject {
 		return m;
 	}
 
-	private static float[] getNodeWorldMatrix(Map<String, Object> jsonRoot, int targetMeshIndex) {
-		List<Map<String, Object>> nodes = getList(jsonRoot, "nodes");
-		if (nodes == null || nodes.isEmpty() || targetMeshIndex < 0) {
-			return createIdentityMatrix();
+	private static float[][] computeAllNodeWorldMatrices(List<Map<String, Object>> nodes) {
+		if (nodes == null || nodes.isEmpty()) {
+			return new float[0][];
 		}
-
 		int nodeCount = nodes.size();
-
 		int[] parentIndices = new int[nodeCount];
 		for (int i = 0; i < nodeCount; i++) {
 			parentIndices[i] = -1;
@@ -1217,42 +1635,210 @@ public class WWMesh extends WWObject {
 			}
 		}
 
-		int targetNodeIndex = -1;
+		float[][] worldMatrices = new float[nodeCount][];
+		boolean[] visiting = new boolean[nodeCount];
 		for (int i = 0; i < nodeCount; i++) {
-			Map<String, Object> node = nodes.get(i);
-			if (node != null && getInt(node, "mesh", -1) == targetMeshIndex) {
-				targetNodeIndex = i;
-				break;
+			computeNodeWorldMatrixMemoized(i, nodes, parentIndices, worldMatrices, visiting);
+		}
+		return worldMatrices;
+	}
+
+	private static float[] computeNodeWorldMatrixMemoized(int nodeIdx, List<Map<String, Object>> nodes,
+														  int[] parentIndices, float[][] worldMatrices,
+														  boolean[] visiting) {
+		if (worldMatrices[nodeIdx] != null) {
+			return worldMatrices[nodeIdx];
+		}
+		if (visiting[nodeIdx]) {
+			return createIdentityMatrix();
+		}
+		visiting[nodeIdx] = true;
+		float[] localMat = getNodeLocalMatrix(nodes.get(nodeIdx));
+		int parentIdx = parentIndices[nodeIdx];
+		float[] worldMat;
+		if (parentIdx >= 0 && parentIdx < nodes.size()) {
+			float[] parentWorld = computeNodeWorldMatrixMemoized(parentIdx, nodes, parentIndices, worldMatrices, visiting);
+			worldMat = multiplyMatrix(parentWorld, localMat);
+		} else {
+			worldMat = localMat;
+		}
+		visiting[nodeIdx] = false;
+		worldMatrices[nodeIdx] = worldMat;
+		return worldMat;
+	}
+
+	private static float[][] buildSkinJointWorldMatrices(Map<String, Object> skin, float[][] nodeWorldMatrices,
+														 List<Map<String, Object>> accessors, List<Map<String, Object>> bufferViews,
+														 ByteBuffer binBuffer, int binLength) {
+		if (skin == null) {
+			return null;
+		}
+		List<Object> jointObjs = getObjectList(skin, "joints");
+		if (jointObjs == null || jointObjs.isEmpty()) {
+			return null;
+		}
+		int jointCount = jointObjs.size();
+
+		float[][] inverseBindMatrices = new float[jointCount][];
+		int ibmAccessorIdx = getInt(skin, "inverseBindMatrices", -1);
+		if (ibmAccessorIdx >= 0 && ibmAccessorIdx < accessors.size()) {
+			Map<String, Object> ibmAccessor = accessors.get(ibmAccessorIdx);
+			int bufferViewIdx = getInt(ibmAccessor, "bufferView", -1);
+			int accessorByteOffset = getInt(ibmAccessor, "byteOffset", 0);
+			int componentType = getInt(ibmAccessor, "componentType", 5126);
+			int count = Math.min(jointCount, getInt(ibmAccessor, "count", 0));
+			if (componentType == 5126 && bufferViewIdx >= 0 && bufferViewIdx < bufferViews.size() && count > 0) {
+				Map<String, Object> bv = bufferViews.get(bufferViewIdx);
+				int bvByteOffset = getInt(bv, "byteOffset", 0);
+				int byteStride = getInt(bv, "byteStride", 0);
+				int stride = (byteStride > 0) ? byteStride : 64;
+				int startOffset = bvByteOffset + accessorByteOffset;
+				for (int j = 0; j < count; j++) {
+					int pos = startOffset + j * stride;
+					if (pos < 0 || pos + 64 > binLength) {
+						break;
+					}
+					binBuffer.position(pos);
+					float[] ibm = new float[16];
+					for (int m = 0; m < 16; m++) {
+						ibm[m] = binBuffer.getFloat();
+					}
+					inverseBindMatrices[j] = ibm;
+				}
 			}
 		}
 
-		if (targetNodeIndex < 0) {
-			return createIdentityMatrix();
+		float[][] jointWorldMatrices = new float[jointCount][];
+		for (int j = 0; j < jointCount; j++) {
+			int jointNodeIdx = (jointObjs.get(j) instanceof Number) ? ((Number) jointObjs.get(j)).intValue() : -1;
+			float[] jointWorld = (nodeWorldMatrices != null && jointNodeIdx >= 0 && jointNodeIdx < nodeWorldMatrices.length)
+					? nodeWorldMatrices[jointNodeIdx]
+					: createIdentityMatrix();
+			float[] ibm = (inverseBindMatrices[j] != null) ? inverseBindMatrices[j] : createIdentityMatrix();
+			jointWorldMatrices[j] = multiplyMatrix(jointWorld, ibm);
 		}
+		return jointWorldMatrices;
+	}
 
-		List<Integer> chain = new ArrayList<>();
-		int curr = targetNodeIndex;
-		while (curr >= 0 && curr < nodeCount && !chain.contains(curr)) {
-			chain.add(0, curr);
-			curr = parentIndices[curr];
+	private static int[] readJointIndices(Map<String, Object> attributes, int vertexCount,
+										  List<Map<String, Object>> accessors, List<Map<String, Object>> bufferViews,
+										  ByteBuffer binBuffer, int binLength) {
+		if (attributes == null || vertexCount <= 0) {
+			return null;
 		}
-
-		float[] currentWorld = createIdentityMatrix();
-		for (int nodeIdx : chain) {
-			float[] localMat = getNodeLocalMatrix(nodes.get(nodeIdx));
-			currentWorld = multiplyMatrix(currentWorld, localMat);
+		int accessorIndex = getInt(attributes, "JOINTS_0", -1);
+		if (accessorIndex < 0 || accessorIndex >= accessors.size()) {
+			return null;
 		}
+		Map<String, Object> accessor = accessors.get(accessorIndex);
+		int bufferViewIndex = getInt(accessor, "bufferView", -1);
+		int accessorByteOffset = getInt(accessor, "byteOffset", 0);
+		int componentType = getInt(accessor, "componentType", 5121);
+		int count = Math.min(vertexCount, getInt(accessor, "count", 0));
+		if (bufferViewIndex < 0 || bufferViewIndex >= bufferViews.size() || count <= 0) {
+			return null;
+		}
+		Map<String, Object> bufferView = bufferViews.get(bufferViewIndex);
+		int bufferViewByteOffset = getInt(bufferView, "byteOffset", 0);
+		int byteStride = getInt(bufferView, "byteStride", 0);
 
-		return currentWorld;
+		int componentSize = (componentType == 5120 || componentType == 5121) ? 1 : ((componentType == 5122 || componentType == 5123) ? 2 : 4);
+		int elementByteSize = 4 * componentSize;
+		int stride = (byteStride > 0) ? byteStride : elementByteSize;
+		int startOffset = bufferViewByteOffset + accessorByteOffset;
+
+		int[] joints = new int[vertexCount * 4];
+		for (int i = 0; i < count; i++) {
+			int pos = startOffset + i * stride;
+			if (pos < 0 || pos + elementByteSize > binLength) {
+				break;
+			}
+			binBuffer.position(pos);
+			for (int k = 0; k < 4; k++) {
+				int val = 0;
+				if (componentType == 5121) { // UNSIGNED_BYTE
+					val = binBuffer.get() & 0xFF;
+				} else if (componentType == 5123) { // UNSIGNED_SHORT
+					val = binBuffer.getShort() & 0xFFFF;
+				} else if (componentType == 5120) { // BYTE
+					val = binBuffer.get();
+				} else if (componentType == 5122) { // SHORT
+					val = binBuffer.getShort();
+				} else if (componentType == 5125) { // UNSIGNED_INT
+					val = binBuffer.getInt();
+				} else if (componentType == 5126) { // FLOAT
+					val = (int) binBuffer.getFloat();
+				}
+				joints[i * 4 + k] = val;
+			}
+		}
+		return joints;
+	}
+
+	private static float[] readJointWeights(Map<String, Object> attributes, int vertexCount,
+											List<Map<String, Object>> accessors, List<Map<String, Object>> bufferViews,
+											ByteBuffer binBuffer, int binLength) {
+		if (attributes == null || vertexCount <= 0) {
+			return null;
+		}
+		int accessorIndex = getInt(attributes, "WEIGHTS_0", -1);
+		if (accessorIndex < 0 || accessorIndex >= accessors.size()) {
+			return null;
+		}
+		Map<String, Object> accessor = accessors.get(accessorIndex);
+		int bufferViewIndex = getInt(accessor, "bufferView", -1);
+		int accessorByteOffset = getInt(accessor, "byteOffset", 0);
+		int componentType = getInt(accessor, "componentType", 5126);
+		int count = Math.min(vertexCount, getInt(accessor, "count", 0));
+		if (bufferViewIndex < 0 || bufferViewIndex >= bufferViews.size() || count <= 0) {
+			return null;
+		}
+		Map<String, Object> bufferView = bufferViews.get(bufferViewIndex);
+		int bufferViewByteOffset = getInt(bufferView, "byteOffset", 0);
+		int byteStride = getInt(bufferView, "byteStride", 0);
+
+		int componentSize = (componentType == 5120 || componentType == 5121) ? 1 : ((componentType == 5122 || componentType == 5123) ? 2 : 4);
+		int elementByteSize = 4 * componentSize;
+		int stride = (byteStride > 0) ? byteStride : elementByteSize;
+		int startOffset = bufferViewByteOffset + accessorByteOffset;
+
+		float[] weights = new float[vertexCount * 4];
+		for (int i = 0; i < count; i++) {
+			int pos = startOffset + i * stride;
+			if (pos < 0 || pos + elementByteSize > binLength) {
+				break;
+			}
+			binBuffer.position(pos);
+			for (int k = 0; k < 4; k++) {
+				float w = 0.0f;
+				if (componentType == 5126) { // FLOAT
+					w = binBuffer.getFloat();
+				} else if (componentType == 5121) { // UNSIGNED_BYTE normalized
+					w = (binBuffer.get() & 0xFF) / 255.0f;
+				} else if (componentType == 5123) { // UNSIGNED_SHORT normalized
+					w = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+				} else if (componentType == 5120) { // BYTE normalized
+					w = Math.max(binBuffer.get() / 127.0f, 0.0f);
+				} else if (componentType == 5122) { // SHORT normalized
+					w = Math.max(binBuffer.getShort() / 32767.0f, 0.0f);
+				}
+				weights[i * 4 + k] = w;
+			}
+		}
+		return weights;
 	}
 
 	private static final class MeshInstance {
 		final Map<String, Object> mesh;
 		final float[] worldMatrix;
+		final int skinIndex;
+		final int nodeIndex;
 
-		MeshInstance(Map<String, Object> mesh, float[] worldMatrix) {
+		MeshInstance(Map<String, Object> mesh, float[] worldMatrix, int skinIndex, int nodeIndex) {
 			this.mesh = mesh;
 			this.worldMatrix = worldMatrix;
+			this.skinIndex = skinIndex;
+			this.nodeIndex = nodeIndex;
 		}
 	}
 
@@ -1309,7 +1895,7 @@ public class WWMesh extends WWObject {
 		if (outInstances.isEmpty()) {
 			for (Map<String, Object> m : meshes) {
 				if (m != null) {
-					outInstances.add(new MeshInstance(m, createIdentityMatrix()));
+					outInstances.add(new MeshInstance(m, createIdentityMatrix(), -1, -1));
 				}
 			}
 		}
@@ -1329,7 +1915,8 @@ public class WWMesh extends WWObject {
 			if (meshIndex >= 0 && meshIndex < meshes.size()) {
 				Map<String, Object> mesh = meshes.get(meshIndex);
 				if (mesh != null) {
-					outInstances.add(new MeshInstance(mesh, worldMat));
+					int skinIndex = getInt(node, "skin", -1);
+					outInstances.add(new MeshInstance(mesh, worldMat, skinIndex, nodeIdx));
 				}
 			}
 			List<Object> children = getObjectList(node, "children");
@@ -1342,6 +1929,327 @@ public class WWMesh extends WWObject {
 			}
 		}
 		visiting.remove(nodeIdx);
+	}
+
+	private static WWMeshAnimationData.NodeData[] buildNodeDataArray(List<Map<String, Object>> nodes) {
+		int nodeCount = nodes.size();
+		int[] parentIndices = new int[nodeCount];
+		for (int i = 0; i < nodeCount; i++) {
+			parentIndices[i] = -1;
+		}
+		for (int i = 0; i < nodeCount; i++) {
+			Map<String, Object> node = nodes.get(i);
+			List<Object> children = getObjectList(node, "children");
+			if (children != null) {
+				for (Object childObj : children) {
+					if (childObj instanceof Number) {
+						int childIdx = ((Number) childObj).intValue();
+						if (childIdx >= 0 && childIdx < nodeCount) {
+							parentIndices[childIdx] = i;
+						}
+					}
+				}
+			}
+		}
+
+		WWMeshAnimationData.NodeData[] result = new WWMeshAnimationData.NodeData[nodeCount];
+		for (int i = 0; i < nodeCount; i++) {
+			Map<String, Object> node = nodes.get(i);
+			float[] baseT = new float[] { 0.0f, 0.0f, 0.0f };
+			float[] baseR = new float[] { 0.0f, 0.0f, 0.0f, 1.0f };
+			float[] baseS = new float[] { 1.0f, 1.0f, 1.0f };
+			float[] baseMat = null;
+
+			List<Object> matrixList = getObjectList(node, "matrix");
+			if (matrixList != null && matrixList.size() >= 16) {
+				baseMat = new float[16];
+				for (int m = 0; m < 16; m++) {
+					baseMat[m] = getFloat(matrixList, m, (m % 5 == 0) ? 1.0f : 0.0f);
+				}
+				WWMeshAnimationData.decomposeMatrixToTrs(baseMat, baseT, baseR, baseS);
+			} else if (node != null) {
+				List<Object> tList = getObjectList(node, "translation");
+				if (tList != null && tList.size() >= 3) {
+					baseT[0] = getFloat(tList, 0, 0.0f);
+					baseT[1] = getFloat(tList, 1, 0.0f);
+					baseT[2] = getFloat(tList, 2, 0.0f);
+				}
+				List<Object> rList = getObjectList(node, "rotation");
+				if (rList != null && rList.size() >= 4) {
+					float qx = getFloat(rList, 0, 0.0f);
+					float qy = getFloat(rList, 1, 0.0f);
+					float qz = getFloat(rList, 2, 0.0f);
+					float qw = getFloat(rList, 3, 1.0f);
+					float qLen = (float) Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+					if (qLen > 1e-6f) {
+						baseR[0] = qx / qLen;
+						baseR[1] = qy / qLen;
+						baseR[2] = qz / qLen;
+						baseR[3] = qw / qLen;
+					}
+				}
+				List<Object> sList = getObjectList(node, "scale");
+				if (sList != null && sList.size() >= 3) {
+					baseS[0] = getFloat(sList, 0, 1.0f);
+					baseS[1] = getFloat(sList, 1, 1.0f);
+					baseS[2] = getFloat(sList, 2, 1.0f);
+				}
+			}
+			result[i] = new WWMeshAnimationData.NodeData(parentIndices[i], baseT, baseR, baseS, baseMat);
+		}
+		return result;
+	}
+
+	private static int[] buildTopoOrder(WWMeshAnimationData.NodeData[] nodes) {
+		int n = nodes.length;
+		int[] order = new int[n];
+		int[] state = new int[n]; // 0 = unvisited, 1 = visiting, 2 = emitted
+		int[] outPos = new int[] { 0 };
+		for (int i = 0; i < n; i++) {
+			if (state[i] == 0) {
+				emitNodeTopoOrder(i, nodes, state, order, outPos);
+			}
+		}
+		return order;
+	}
+
+	private static void emitNodeTopoOrder(int idx, WWMeshAnimationData.NodeData[] nodes,
+										  int[] state, int[] order, int[] outPos) {
+		if (state[idx] != 0) {
+			return;
+		}
+		state[idx] = 1;
+		int parent = nodes[idx].parentIndex;
+		if (parent >= 0 && parent < nodes.length && state[parent] == 0) {
+			emitNodeTopoOrder(parent, nodes, state, order, outPos);
+		}
+		state[idx] = 2;
+		order[outPos[0]++] = idx;
+	}
+
+	private static WWMeshAnimationData.SkinData buildSkinData(Map<String, Object> skin,
+															  List<Map<String, Object>> accessors,
+															  List<Map<String, Object>> bufferViews,
+															  ByteBuffer binBuffer, int binLength) {
+		if (skin == null) {
+			return null;
+		}
+		List<Object> jointObjs = getObjectList(skin, "joints");
+		if (jointObjs == null || jointObjs.isEmpty()) {
+			return null;
+		}
+		int jointCount = jointObjs.size();
+		int[] jointNodeIndices = new int[jointCount];
+		for (int j = 0; j < jointCount; j++) {
+			jointNodeIndices[j] = (jointObjs.get(j) instanceof Number) ? ((Number) jointObjs.get(j)).intValue() : -1;
+		}
+
+		float[] ibms = new float[jointCount * 16];
+		for (int j = 0; j < jointCount; j++) {
+			int off = j * 16;
+			ibms[off] = 1.0f;
+			ibms[off + 5] = 1.0f;
+			ibms[off + 10] = 1.0f;
+			ibms[off + 15] = 1.0f;
+		}
+
+		int ibmAccessorIdx = getInt(skin, "inverseBindMatrices", -1);
+		if (ibmAccessorIdx >= 0 && ibmAccessorIdx < accessors.size()) {
+			Map<String, Object> ibmAccessor = accessors.get(ibmAccessorIdx);
+			int bufferViewIdx = getInt(ibmAccessor, "bufferView", -1);
+			int accessorByteOffset = getInt(ibmAccessor, "byteOffset", 0);
+			int componentType = getInt(ibmAccessor, "componentType", 5126);
+			int count = Math.min(jointCount, getInt(ibmAccessor, "count", 0));
+			if (componentType == 5126 && bufferViewIdx >= 0 && bufferViewIdx < bufferViews.size() && count > 0) {
+				Map<String, Object> bv = bufferViews.get(bufferViewIdx);
+				int bvByteOffset = getInt(bv, "byteOffset", 0);
+				int byteStride = getInt(bv, "byteStride", 0);
+				int stride = (byteStride > 0) ? byteStride : 64;
+				int startOffset = bvByteOffset + accessorByteOffset;
+				for (int j = 0; j < count; j++) {
+					int pos = startOffset + j * stride;
+					if (pos < 0 || pos + 64 > binLength) {
+						break;
+					}
+					binBuffer.position(pos);
+					int off = j * 16;
+					for (int m = 0; m < 16; m++) {
+						ibms[off + m] = binBuffer.getFloat();
+					}
+				}
+			}
+		}
+
+		return new WWMeshAnimationData.SkinData(jointNodeIndices, ibms);
+	}
+
+	private static LinkedHashMap<String, WWMeshAnimationData.AnimationClip> parseAnimations(
+			List<Map<String, Object>> animations, int nodeCount,
+			List<Map<String, Object>> accessors, List<Map<String, Object>> bufferViews,
+			ByteBuffer binBuffer, int binLength) {
+		System.out.println(">WWMesh.parseAnimations");
+		LinkedHashMap<String, WWMeshAnimationData.AnimationClip> clips = new LinkedHashMap<>();
+		if (animations == null || animations.isEmpty() || nodeCount <= 0) {
+			return clips;
+		}
+
+		for (Map<String, Object> animObj : animations) {
+			if (animObj == null) {
+				continue;
+			}
+			String name = getString(animObj, "name", null);
+			if (name != null) {
+				int pipeIndex = name.lastIndexOf('|');
+				if (pipeIndex >= 0) {
+					name = name.substring(pipeIndex + 1);
+				}
+			}
+			System.out.println("  animation: "+name);
+			if (name == null || name.isEmpty() || clips.containsKey(name)) {
+				continue;
+			}
+			List<Map<String, Object>> samplers = getList(animObj, "samplers");
+			List<Map<String, Object>> channels = getList(animObj, "channels");
+			if (samplers == null || samplers.isEmpty() || channels == null || channels.isEmpty()) {
+				continue;
+			}
+
+			List<WWMeshAnimationData.Channel> parsedChannels = new ArrayList<>();
+			float maxDuration = 0.0f;
+
+			for (Map<String, Object> chObj : channels) {
+				if (chObj == null) {
+					continue;
+				}
+				int samplerIdx = getInt(chObj, "sampler", -1);
+				if (samplerIdx < 0 || samplerIdx >= samplers.size()) {
+					continue;
+				}
+				Map<String, Object> target = getMap(chObj, "target");
+				if (target == null) {
+					continue;
+				}
+				int targetNode = getInt(target, "node", -1);
+				if (targetNode < 0 || targetNode >= nodeCount) {
+					continue;
+				}
+				String pathStr = getString(target, "path", null);
+				int path;
+				int numComponents;
+				if ("translation".equals(pathStr)) {
+					path = WWMeshAnimationData.PATH_TRANSLATION;
+					numComponents = 3;
+				} else if ("rotation".equals(pathStr)) {
+					path = WWMeshAnimationData.PATH_ROTATION;
+					numComponents = 4;
+				} else if ("scale".equals(pathStr)) {
+					path = WWMeshAnimationData.PATH_SCALE;
+					numComponents = 3;
+				} else {
+					continue;
+				}
+
+				Map<String, Object> sampler = samplers.get(samplerIdx);
+				if (sampler == null) {
+					continue;
+				}
+				String interpStr = getString(sampler, "interpolation", "LINEAR");
+				int interpolation;
+				if ("STEP".equals(interpStr)) {
+					interpolation = WWMeshAnimationData.INTERP_STEP;
+				} else if ("CUBICSPLINE".equals(interpStr)) {
+					interpolation = WWMeshAnimationData.INTERP_CUBICSPLINE;
+				} else {
+					interpolation = WWMeshAnimationData.INTERP_LINEAR;
+				}
+
+				int inputAccessorIdx = getInt(sampler, "input", -1);
+				int outputAccessorIdx = getInt(sampler, "output", -1);
+				float[] inputTimes = readAnimationAccessorFloats(inputAccessorIdx, 1, false, accessors, bufferViews, binBuffer, binLength);
+				float[] outputValues = readAnimationAccessorFloats(outputAccessorIdx, numComponents, path == WWMeshAnimationData.PATH_ROTATION, accessors, bufferViews, binBuffer, binLength);
+				if (inputTimes == null || inputTimes.length == 0 || outputValues == null) {
+					continue;
+				}
+				int expectedFloats = inputTimes.length * numComponents * (interpolation == WWMeshAnimationData.INTERP_CUBICSPLINE ? 3 : 1);
+				if (outputValues.length < expectedFloats) {
+					continue;
+				}
+
+				float chEnd = inputTimes[inputTimes.length - 1];
+				if (chEnd > maxDuration) {
+					maxDuration = chEnd;
+				}
+				parsedChannels.add(new WWMeshAnimationData.Channel(targetNode, path, interpolation, inputTimes, outputValues));
+			}
+
+			if (!parsedChannels.isEmpty()) {
+				clips.put(name, new WWMeshAnimationData.AnimationClip(
+						name, maxDuration, parsedChannels.toArray(new WWMeshAnimationData.Channel[0])));
+			}
+		}
+
+		System.out.println("<WWMesh.parseAnimations");
+		return clips;
+	}
+
+	private static float[] readAnimationAccessorFloats(int accessorIndex, int expectedComponents,
+													   boolean allowNormalizedInt,
+													   List<Map<String, Object>> accessors,
+													   List<Map<String, Object>> bufferViews,
+													   ByteBuffer binBuffer, int binLength) {
+		if (accessorIndex < 0 || accessorIndex >= accessors.size()) {
+			return null;
+		}
+		Map<String, Object> accessor = accessors.get(accessorIndex);
+		if (accessor == null) {
+			return null;
+		}
+		int bufferViewIndex = getInt(accessor, "bufferView", -1);
+		int accessorByteOffset = getInt(accessor, "byteOffset", 0);
+		int componentType = getInt(accessor, "componentType", 5126);
+		int count = getInt(accessor, "count", 0);
+		if (bufferViewIndex < 0 || bufferViewIndex >= bufferViews.size() || count <= 0) {
+			return null;
+		}
+		if (componentType != 5126 && !allowNormalizedInt) {
+			return null;
+		}
+		Map<String, Object> bufferView = bufferViews.get(bufferViewIndex);
+		int bufferViewByteOffset = getInt(bufferView, "byteOffset", 0);
+		int byteStride = getInt(bufferView, "byteStride", 0);
+
+		int componentSize = (componentType == 5120 || componentType == 5121) ? 1 : ((componentType == 5122 || componentType == 5123) ? 2 : 4);
+		int elementByteSize = expectedComponents * componentSize;
+		int stride = (byteStride > 0) ? byteStride : elementByteSize;
+		int startOffset = bufferViewByteOffset + accessorByteOffset;
+
+		float[] out = new float[count * expectedComponents];
+		for (int i = 0; i < count; i++) {
+			int pos = startOffset + i * stride;
+			if (pos < 0 || pos + elementByteSize > binLength) {
+				return null;
+			}
+			binBuffer.position(pos);
+			int base = i * expectedComponents;
+			for (int c = 0; c < expectedComponents; c++) {
+				float v;
+				if (componentType == 5126) { // FLOAT
+					v = binBuffer.getFloat();
+				} else if (componentType == 5120) { // BYTE normalized
+					v = Math.max(binBuffer.get() / 127.0f, -1.0f);
+				} else if (componentType == 5121) { // UNSIGNED_BYTE normalized
+					v = (binBuffer.get() & 0xFF) / 255.0f;
+				} else if (componentType == 5122) { // SHORT normalized
+					v = Math.max(binBuffer.getShort() / 32767.0f, -1.0f);
+				} else if (componentType == 5123) { // UNSIGNED_SHORT normalized
+					v = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+				} else {
+					return null;
+				}
+				out[base + c] = v;
+			}
+		}
+		return out;
 	}
 
 	@SuppressWarnings("unchecked")

@@ -101,16 +101,54 @@ public class Mesh extends WWMesh {
 		return getEventBehavior().onTimer;
 	}
 
+	@Override
 	public void startAnimation(String type) {
-		getAnimationBehavior().start(type, 1.0f, 1.0f);
+		startAnimation(type, 1.0f, 1.0f);
 	}
 
+	@Override
 	public void startAnimation(String type, float speed, float range) {
-		getAnimationBehavior().start(type, speed, range);
+		System.out.println("Mesh.startAnimation "+type);
+		if (type == null) {
+			stopAnimation();
+			return;
+		}
+		if (hasAnimation(type)) {
+			System.out.println("Yep, running it");
+			if (animationBehavior != null) {
+				animationBehavior.stop();
+			}
+			super.startAnimation(type, speed, range);
+		} else {
+			System.out.println("Nope, no such animation");
+			super.stopAnimation();
+			getAnimationBehavior().start(type, speed, range);
+		}
 	}
 
+	@Override
+	public void startAnimation(String type, float speed, float range, boolean loop) {
+		if (type == null) {
+			stopAnimation();
+			return;
+		}
+		if (hasAnimation(type)) {
+			if (animationBehavior != null) {
+				animationBehavior.stop();
+			}
+			super.startAnimation(type, speed, range, loop);
+		} else {
+			super.stopAnimation();
+			getAnimationBehavior().start(type, speed, range);
+		}
+	}
+
+	@Override
 	public void stopAnimation() {
-		getAnimationBehavior().stop();
+		super.stopAnimation();
+		if (animationBehavior != null) {
+			animationBehavior.stop();
+		}
 	}
 
 	@Override

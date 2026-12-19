@@ -1635,6 +1635,174 @@ public class WWMeshTest {
 		Assert.assertEquals(9, mesh.getSideMeshPoints(WWConstant.SIDE_CUTOUT2).length);
 	}
 
+	@Test
+	public void testLoadMeshFromGLBWithSkinningAndAttachedMesh() throws IOException {
+		// Reproduces a skinned body (in T-pose) + a rigid weapon attached to a posed arm bone:
+		// nodes[0]: RootNode -> [1 (Armature, scale 10), 4 (Body, scale 10, skin 0)]
+		// nodes[2]: UpperArm (translation [0,1,0], rotation -90 deg Z)
+		// nodes[3]: Weapon (translation [0,2,0], mesh 0) -> vertex (0,0,0) lands at glTF world (20, 10, 0)
+		// Body vertex 0 at (0,3,0) bound 100% to UpperArm (joint 1, ibm = T(0,-1,0)) -> also lands at glTF world (20, 10, 0)!
+		// Body vertex 1 at (0,1,0) bound 100% to Armature (joint 0, ibm = I) -> lands at glTF world (0, 10, 0)
+		// Body vertex 2 at (0,2,0) bound 50% joint 0 + 50% joint 1:
+		//   joint 0 * (0,2,0) = (0, 20, 0)
+		//   joint 1 * (0,2,0) = 10 * (R(-90Z)*(0,1,0) + (0,1,0)) = (10, 10, 0)
+		//   50/50 blend = (5, 15, 0)
+		float[][] weaponVerts = new float[][] { { 0, 0, 0 }, { 0.2f, 0, 0 }, { 0, 0.2f, 0 } };
+		float[][] bodyVerts = new float[][] { { 0, 3, 0 }, { 0, 1, 0 }, { 0, 2, 0 } };
+		short[][] bodyJoints = new short[][] { { 1, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 1, 0, 0 } };
+		float[][] bodyWeights = new float[][] { { 1, 0, 0, 0 }, { 1, 0, 0, 0 }, { 0.5f, 0.5f, 0, 0 } };
+
+		float[] ibm0 = new float[] {
+				1, 0, 0, 0,
+				0, 1, 0, 0,
+				0, 0, 1, 0,
+				0, 0, 0, 1
+		};
+		float[] ibm1 = new float[] {
+				1, 0, 0, 0,
+				0, 1, 0, 0,
+				0, 0, 1, 0,
+				0, -1, 0, 1
+		};
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		int bv0Off = baosBin.size();
+		ByteBuffer wPosBuf = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : weaponVerts) { wPosBuf.putFloat(v[0]); wPosBuf.putFloat(v[1]); wPosBuf.putFloat(v[2]); }
+		baosBin.write(wPosBuf.array());
+
+		int bv1Off = baosBin.size();
+		ByteBuffer bPosBuf = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : bodyVerts) { bPosBuf.putFloat(v[0]); bPosBuf.putFloat(v[1]); bPosBuf.putFloat(v[2]); }
+		baosBin.write(bPosBuf.array());
+
+		int bv2Off = baosBin.size();
+		ByteBuffer bJntBuf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+		for (short[] j : bodyJoints) { bJntBuf.putShort(j[0]); bJntBuf.putShort(j[1]); bJntBuf.putShort(j[2]); bJntBuf.putShort(j[3]); }
+		baosBin.write(bJntBuf.array());
+
+		int bv3Off = baosBin.size();
+		ByteBuffer bWgtBuf = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] w : bodyWeights) { bWgtBuf.putFloat(w[0]); bWgtBuf.putFloat(w[1]); bWgtBuf.putFloat(w[2]); bWgtBuf.putFloat(w[3]); }
+		baosBin.write(bWgtBuf.array());
+
+		int bv4Off = baosBin.size();
+		ByteBuffer ibmBuf = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN);
+		for (float m : ibm0) ibmBuf.putFloat(m);
+		for (float m : ibm1) ibmBuf.putFloat(m);
+		baosBin.write(ibmBuf.array());
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"scene\": 0,\n" +
+				"  \"scenes\": [{\"nodes\": [0]}],\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"RootNode\", \"children\": [1, 4]},\n" +
+				"    {\"name\": \"Armature\", \"scale\": [10, 10, 10], \"children\": [2]},\n" +
+				"    {\"name\": \"UpperArm\", \"translation\": [0, 1, 0], \"rotation\": [0, 0, -0.7071068, 0.7071068], \"children\": [3]},\n" +
+				"    {\"name\": \"Weapon\", \"translation\": [0, 2, 0], \"mesh\": 0},\n" +
+				"    {\"name\": \"Body\", \"scale\": [10, 10, 10], \"mesh\": 1, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [1, 2], \"inverseBindMatrices\": 4}],\n" +
+				"  \"meshes\": [\n" +
+				"    {\"name\": \"Weapon\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"mode\": 4}]},\n" +
+				"    {\"name\": \"Body\", \"primitives\": [{\"attributes\": {\"POSITION\": 1, \"JOINTS_0\": 2, \"WEIGHTS_0\": 3}, \"mode\": 4}]}\n" +
+				"  ],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"byteOffset\": 0, \"componentType\": 5123, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 3, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 4, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 2, \"type\": \"MAT4\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + bv0Off + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + bv1Off + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + bv2Off + ", \"byteLength\": 24},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + bv3Off + ", \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + bv4Off + ", \"byteLength\": 128}\n" +
+				"  ]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("skinnedAvatar", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, baosBin.toByteArray()));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath());
+
+		WWVector[] weaponSide = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
+		WWVector[] bodySide = mesh.getSideMeshPoints(WWConstant.SIDE_BOTTOM);
+		Assert.assertNotNull(weaponSide);
+		Assert.assertNotNull(bodySide);
+		Assert.assertEquals(3, weaponSide.length);
+		Assert.assertEquals(3, bodySide.length);
+
+		// Skinned hand vertex (bodySide[0]) and attached weapon handle (weaponSide[0]) must meet at the exact same point
+		Assert.assertEquals(weaponSide[0].x, bodySide[0].x, 1e-3f);
+		Assert.assertEquals(weaponSide[0].y, bodySide[0].y, 1e-3f);
+		Assert.assertEquals(weaponSide[0].z, bodySide[0].z, 1e-3f);
+
+		// Check blended vertex bodySide[2] relative to bodySide[1]:
+		// glTF (5, 15, 0) - (0, 10, 0) = (5, 5, 0) -> MyWorld delta (5, 0, 5)
+		Assert.assertEquals(5.0f, bodySide[2].x - bodySide[1].x, 1e-3f);
+		Assert.assertEquals(0.0f, bodySide[2].y - bodySide[1].y, 1e-3f);
+		Assert.assertEquals(5.0f, bodySide[2].z - bodySide[1].z, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBWithNormalizedByteSkinAttributes() throws IOException {
+		// Tests UNSIGNED_BYTE JOINTS_0, normalized UNSIGNED_BYTE WEIGHTS_0, omitted inverseBindMatrices, and named mesh load
+		float[][] verts = new float[][] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+		byte[][] joints = new byte[][] { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } };
+		byte[][] weights = new byte[][] { { (byte) 255, 0, 0, 0 }, { (byte) 128, 0, 0, 0 }, { 0, 0, 0, 0 } };
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		ByteBuffer posBuf = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : verts) { posBuf.putFloat(v[0]); posBuf.putFloat(v[1]); posBuf.putFloat(v[2]); }
+		baosBin.write(posBuf.array());
+		for (byte[] j : joints) baosBin.write(j);
+		for (byte[] w : weights) baosBin.write(w);
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"Joint0\", \"translation\": [0, 10, 0]},\n" +
+				"    {\"name\": \"SkinnedByteMesh\", \"translation\": [0, 10, 0], \"mesh\": 0, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [0]}],\n" +
+				"  \"meshes\": [{\"name\": \"SkinnedByteMesh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"JOINTS_0\": 1, \"WEIGHTS_0\": 2}, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"byteOffset\": 0, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 2, \"byteOffset\": 0, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 48, \"byteLength\": 12}\n" +
+				"  ]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("byteSkinMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, baosBin.toByteArray()));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "SkinnedByteMesh");
+		Assert.assertEquals(3, mesh.getMeshPoints().length);
+		// Vertex 0: glTF (1, 10, 0) -> MyWorld (1, 0, 10)
+		// Vertex 1: normalized weight 128/255 -> 1.0 -> glTF (0, 11, 0) -> MyWorld (0, 0, 11)
+		// Vertex 2: totalW == 0 -> falls back to nodeWorldMatrix -> glTF (0, 10, 1) -> MyWorld (0, -1, 10)
+		Assert.assertEquals(1.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(1.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(1.0f, mesh.size.z, 1e-3f);
+	}
+
 	private byte[] packageGLB(String json, byte[] binData) {
 		byte[] jsonRaw = json.getBytes(StandardCharsets.UTF_8);
 		int jsonPadding = (4 - (jsonRaw.length % 4)) % 4;
