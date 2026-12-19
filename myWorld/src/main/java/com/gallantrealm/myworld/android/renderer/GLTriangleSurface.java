@@ -83,6 +83,26 @@ public class GLTriangleSurface extends GLSurface {
 		generateNormals();
 	}
 
+	/**
+	 * Updates vertex positions in-place from a packed unique-vertex position buffer
+	 * ({@code [x0, y0, z0, ...]}) indexed by {@code vertexMap}, without allocating new VBO space,
+	 * and regenerates normals.
+	 */
+	public void updateVertices(float[] positions, int[] vertexMap) {
+		if (baseVertex < 0 || positions == null || vertexMap == null) return;
+		int count = Math.min(nvertices, vertexMap.length);
+		for (int i = 0; i < count; i++) {
+			int vi = vertexMap[i];
+			if (vi >= 0) {
+				int off = vi * 3;
+				if (off + 2 < positions.length) {
+					setVertex(i, positions[off], positions[off + 1], positions[off + 2]);
+				}
+			}
+		}
+		generateNormals();
+	}
+
 	private void generateIndices() {
 		if (baseVertex < 0) return;
 		baseIndex = nextFreeIndex;
