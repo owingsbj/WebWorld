@@ -152,13 +152,13 @@ public class Mesh extends WWMesh {
 	}
 
 	@Override
-	public void loadMeshFromGLB(String fileUrl, String meshName) {
-		super.loadMeshFromGLB(World.worldPrefixUrl(fileUrl), meshName);
+	public void loadMeshFromFile(String fileUrl, String meshName) {
+		super.loadMeshFromFile(World.worldPrefixUrl(fileUrl), meshName);
 	}
 
 	@Override
-	public void loadMeshFromGLB(String fileUrl) {
-		loadMeshFromGLB(fileUrl, null);
+	public void loadMeshFromFile(String fileUrl) {
+		loadMeshFromFile(fileUrl, null);
 	}
 
 }

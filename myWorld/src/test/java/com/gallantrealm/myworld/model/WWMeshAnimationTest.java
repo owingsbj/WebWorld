@@ -714,7 +714,7 @@ public class WWMeshAnimationTest {
 			fos.write(packageGLB(json, binData));
 		}
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath());
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath());
 		return mesh;
 	}
 

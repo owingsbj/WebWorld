@@ -6,6 +6,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
@@ -33,8 +36,8 @@ import com.gallantrealm.myworld.communication.DataOutputStreamX;
  * <p>
  * Supports loading geometry, UV texture coordinates, base color textures, scalar material
  * attributes, and rigid/skeletal keyframe animations from binary glTF 2.0 ({@code .glb})
- * files via {@link #loadMeshFromGLB(String, String)}. Remaining glTF limitations are
- * documented on {@link #loadMeshFromGLB(String, String)}.
+ * and JSON glTF 2.0 ({@code .gltf}) files via {@link #loadMeshFromFile(String, String)}.
+ * Remaining glTF limitations are documented on {@link #loadMeshFromFile(String, String)}.
  */
 public class WWMesh extends WWObject {
 	static final long serialVersionUID = 1L;
@@ -387,24 +390,26 @@ public class WWMesh extends WWObject {
 	}
 
 	/**
-	 * Loads and combines all meshes from a binary glTF 2.0 ({@code .glb}) file.
+	 * Loads and combines all meshes from a glTF 2.0 ({@code .glb} or {@code .gltf}) file.
 	 *
-	 * @param fileUrl path or URL to the {@code .glb} file
-	 * @see #loadMeshFromGLB(String, String)
+	 * @param fileUrl path or URL to the {@code .glb} or {@code .gltf} file
+	 * @see #loadMeshFromFile(String, String)
 	 */
-	public void loadMeshFromGLB(String fileUrl) {
-		loadMeshFromGLB(fileUrl, null);
+	public void loadMeshFromFile(String fileUrl) {
+		loadMeshFromFile(fileUrl, null);
 	}
 
 	/**
 	 * Loads a named mesh (or combines all meshes in the scene if {@code meshName} is
-	 * {@code null} or blank) from a binary glTF 2.0 ({@code .glb}) file, converting coordinates
-	 * from glTF space to MyWorld space, centering the geometry, and mapping up to 14 primitives
-	 * onto object sides.
+	 * {@code null} or blank) from a glTF 2.0 ({@code .glb} or {@code .gltf}) file, converting
+	 * coordinates from glTF space to MyWorld space, centering the geometry, and mapping up to
+	 * 14 primitives onto object sides.
 	 * <p>
 	 * <b>Currently supported:</b>
 	 * <ul>
 	 *   <li>GLB 2.0 container with embedded {@code JSON} and {@code BIN} chunks</li>
+	 *   <li>glTF 2.0 JSON ({@code .gltf}) with {@code data:} URI buffers and/or external
+	 *       {@code .bin} buffer URIs (including multiple buffers)</li>
 	 *   <li>Single target mesh lookup by {@code name}, or combining all meshes in the active
 	 *       scene (including instanced nodes) when {@code meshName} is {@code null} or blank</li>
 	 *   <li>Node hierarchy world transform ({@code matrix} or {@code translation}/{@code rotation}/{@code scale})
@@ -420,7 +425,8 @@ public class WWMesh extends WWObject {
 	 *       {@code baseColorTexture.texCoord}), and optional {@code indices} accessors</li>
 	 *   <li>Material textures via {@code pbrMetallicRoughness.baseColorTexture} &rarr;
 	 *       {@code textures} &rarr; {@code images} (embedded {@code bufferView}, {@code data:} URI,
-	 *       or image URI), plus {@code samplers.magFilter} nearest-neighbor detection</li>
+	 *       or image URI resolved relative to the glTF file), plus {@code samplers.magFilter}
+	 *       nearest-neighbor detection</li>
 	 *   <li>Scalar material properties per primitive: {@code pbrMetallicRoughness.baseColorFactor},
 	 *       {@code roughnessFactor} (mapped to shininess), {@code emissiveFactor} (mapped to
 	 *       {@code fullBright}), {@code alphaMode} ({@code BLEND}/{@code OPAQUE}), and
@@ -443,105 +449,97 @@ public class WWMesh extends WWObject {
 	 *   <li><b>Morph targets:</b> Primitive {@code targets}/{@code weights} and {@code weights}
 	 *       animation channels are not supported.</li>
 	 *   <li><b>Non-triangle primitives &amp; extensions:</b> {@code POINTS}, {@code LINES},
-	 *       {@code LINE_LOOP}, {@code LINE_STRIP}, external {@code .gltf}/{@code .bin} URIs,
-	 *       and mesh compression ({@code KHR_draco_mesh_compression},
-	 *       {@code EXT_meshopt_compression}) are not supported.</li>
+	 *       {@code LINE_LOOP}, {@code LINE_STRIP}, and mesh compression
+	 *       ({@code KHR_draco_mesh_compression}, {@code EXT_meshopt_compression}) are not supported.</li>
 	 *   <li><b>Side limit:</b> Primitives beyond the first 14 are merged into
 	 *       {@code SIDE_CUTOUT2} and do not receive separate per-primitive materials.</li>
 	 * </ul>
 	 *
-	 * @param fileUrl path or URL to the {@code .glb} file
+	 * @param fileUrl path or URL to the {@code .glb} or {@code .gltf} file
 	 * @param meshName name of the mesh to load, or {@code null} to combine all meshes
 	 */
-	public void loadMeshFromGLB(String fileUrl, String meshName) {
-		System.out.println(">WWMesh.loadMeshFromGLB " + fileUrl + ", "+ meshName);
+	public void loadMeshFromFile(String fileUrl, String meshName) {
+		System.out.println(">WWMesh.loadMeshFromFile " + fileUrl + ", " + meshName);
 		if (fileUrl == null || fileUrl.trim().isEmpty()) {
 			return;
 		}
-		InputStream is = null;
-		try {
-			if (ClientModel.getClientModel() != null) {
-				if (!fileUrl.contains(".")) {
-					fileUrl += ".glb";
-				}
-				is = ClientModel.getClientModel().loadFile(fileUrl, false);
-			}
+		String resolvedFileUrl = fileUrl;
+		InputStream is;
+		if (!hasFileExtension(fileUrl)) {
+			resolvedFileUrl = fileUrl + ".glb";
+			is = openResourceStream(resolvedFileUrl);
 			if (is == null) {
-				String fname = fileUrl;
-				if (!fname.contains(".")) {
-					fname += ".glb";
-				}
-				File file = new File(fname);
-				if (file.exists()) {
-					is = new FileInputStream(file);
-				}
+				resolvedFileUrl = fileUrl + ".gltf";
+				is = openResourceStream(resolvedFileUrl);
 			}
-		} catch (Exception e) {
-			e.printStackTrace();
+		} else {
+			is = openResourceStream(fileUrl);
 		}
 		if (is == null) {
-			System.out.println("<WWMesh.loadMeshFromGLB: Failed to load " + fileUrl);
+			System.out.println("<WWMesh.loadMeshFromFile: Failed to load " + fileUrl);
 			return;
 		}
-		System.out.println("Loaded " + fileUrl + ".  Now parsing..");
+		System.out.println("Loaded " + resolvedFileUrl + ".  Now parsing..");
 
 		try {
-			ByteArrayOutputStream baos = new ByteArrayOutputStream();
-			byte[] buffer = new byte[8192];
-			int bytesRead;
-			while ((bytesRead = is.read(buffer)) != -1) {
-				baos.write(buffer, 0, bytesRead);
-			}
-			is.close();
-			byte[] glbData = baos.toByteArray();
-
-			if (glbData.length < 12) {
-				System.out.println("<WWMesh.loadMeshFromGLB: File length < 12");
-				return;
-			}
-
-			ByteBuffer bb = ByteBuffer.wrap(glbData).order(ByteOrder.LITTLE_ENDIAN);
-			int magic = bb.getInt();
-			if (magic != 0x46546C67) { // "glTF"
-				System.out.println("<WWMesh.loadMeshFromGLB: Magic not found");
-				return;
-			}
-			bb.getInt(); // version
-			bb.getInt(); // length
-
-			byte[] jsonBytes = null;
+			byte[] fileData = readAllBytes(is);
+			String jsonString;
 			byte[] binBytes = null;
 
-			while (bb.hasRemaining() && bb.remaining() >= 8) {
-				int chunkLength = bb.getInt();
-				int chunkType = bb.getInt();
-				if (chunkLength < 0 || chunkLength > bb.remaining()) {
-					break;
-				}
-				byte[] chunkData = new byte[chunkLength];
-				bb.get(chunkData);
-
-				if (chunkType == 0x4E4F534A) { // "JSON"
-					jsonBytes = chunkData;
-				} else if (chunkType == 0x004E4942) { // "BIN\0"
-					binBytes = chunkData;
+			boolean isGlb = false;
+			if (fileData.length >= 12) {
+				ByteBuffer header = ByteBuffer.wrap(fileData, 0, 12).order(ByteOrder.LITTLE_ENDIAN);
+				int magic = header.getInt();
+				if (magic == 0x46546C67) { // "glTF"
+					isGlb = true;
 				}
 			}
 
-			if (jsonBytes == null) {
-				System.out.println("<WWMesh.loadMeshFromGLB: No jsonBytes");
-				return;
-			}
-			if (binBytes == null) {
-				System.out.println("<WWMesh.loadMeshFromGLB: No binBytes");
-				return;
+			if (isGlb) {
+				ByteBuffer bb = ByteBuffer.wrap(fileData).order(ByteOrder.LITTLE_ENDIAN);
+				bb.getInt(); // magic
+				bb.getInt(); // version
+				bb.getInt(); // length
+
+				byte[] jsonBytes = null;
+				while (bb.hasRemaining() && bb.remaining() >= 8) {
+					int chunkLength = bb.getInt();
+					int chunkType = bb.getInt();
+					if (chunkLength < 0 || chunkLength > bb.remaining()) {
+						break;
+					}
+					byte[] chunkData = new byte[chunkLength];
+					bb.get(chunkData);
+
+					if (chunkType == 0x4E4F534A) { // "JSON"
+						jsonBytes = chunkData;
+					} else if (chunkType == 0x004E4942) { // "BIN\0"
+						binBytes = chunkData;
+					}
+				}
+
+				if (jsonBytes == null) {
+					System.out.println("<WWMesh.loadMeshFromFile: No jsonBytes");
+					return;
+				}
+				jsonString = new String(jsonBytes, StandardCharsets.UTF_8);
+			} else {
+				String text = new String(fileData, StandardCharsets.UTF_8);
+				if (text.startsWith("\uFEFF")) {
+					text = text.substring(1);
+				}
+				boolean isGltfExt = resolvedFileUrl.toLowerCase(Locale.ROOT).endsWith(".gltf");
+				if (!isGltfExt && !text.trim().startsWith("{")) {
+					System.out.println("<WWMesh.loadMeshFromFile: Magic not found and content is not glTF JSON");
+					return;
+				}
+				jsonString = text;
 			}
 
-			String jsonString = new String(jsonBytes, StandardCharsets.UTF_8);
-			System.out.println(jsonString.replace("\n",""));
+			System.out.println(jsonString.replace("\n", ""));
 			Object parsedJson = new SimpleJson(jsonString).parse();
 			if (!(parsedJson instanceof Map)) {
-				System.out.println("<WWMesh.loadMeshFromGLB: JSON parsing failed");
+				System.out.println("<WWMesh.loadMeshFromFile: JSON parsing failed");
 				return;
 			}
 
@@ -550,7 +548,7 @@ public class WWMesh extends WWObject {
 
 			List<Map<String, Object>> meshes = getList(jsonRoot, "meshes");
 			if (meshes == null || meshes.isEmpty()) {
-				System.out.println("<WWMesh.loadMeshFromGLB: No meshes found");
+				System.out.println("<WWMesh.loadMeshFromFile: No meshes found");
 				return;
 			}
 
@@ -571,7 +569,7 @@ public class WWMesh extends WWObject {
 					}
 				}
 				if (targetMesh == null) {
-					System.out.println("<WWMesh.loadMeshFromGLB: Named mesh does not exist in file");
+					System.out.println("<WWMesh.loadMeshFromFile: Named mesh does not exist in file");
 					return;
 				}
 				float[] worldMat = createIdentityMatrix();
@@ -603,7 +601,7 @@ public class WWMesh extends WWObject {
 				}
 			}
 			if (!hasAnyPrimitives) {
-				System.out.println("<WWMesh.loadMeshFromGLB: Mesh has no primitives");
+				System.out.println("<WWMesh.loadMeshFromFile: Mesh has no primitives");
 				return;
 			}
 
@@ -626,7 +624,15 @@ public class WWMesh extends WWObject {
 			System.out.println("  animations="+animations);
 
 			if (accessors == null || bufferViews == null) {
-				System.out.println("<WWMesh.loadMeshFromGLB: json doesnt have any accessors or bufferViews");
+				System.out.println("<WWMesh.loadMeshFromFile: json doesnt have any accessors or bufferViews");
+				return;
+			}
+
+			if (binBytes == null) {
+				binBytes = loadGltfBuffers(resolvedFileUrl, jsonRoot, bufferViews);
+			}
+			if (binBytes == null) {
+				System.out.println("<WWMesh.loadMeshFromFile: No binBytes");
 				return;
 			}
 
@@ -1131,7 +1137,7 @@ public class WWMesh extends WWObject {
 
 					if (baseColorTextureInfo != null) {
 						int textureIndex = getInt(baseColorTextureInfo, "index", -1);
-						WWTexture glbTexture = extractGLBTexture(fileUrl, textureIndex, textures, images, samplers, bufferViews, binBytes);
+						WWTexture glbTexture = extractGLBTexture(resolvedFileUrl, textureIndex, textures, images, samplers, bufferViews, binBytes);
 						if (glbTexture != null) {
 							setTexture(side, glbTexture);
 						}
@@ -1220,7 +1226,232 @@ public class WWMesh extends WWObject {
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
-		System.out.println("<WWMesh.loadMeshFromGLB");
+		System.out.println("<WWMesh.loadMeshFromFile");
+	}
+
+	private static boolean hasFileExtension(String path) {
+		if (path == null) {
+			return false;
+		}
+		String clean = path;
+		int queryIdx = clean.indexOf('?');
+		if (queryIdx >= 0) {
+			clean = clean.substring(0, queryIdx);
+		}
+		int hashIdx = clean.indexOf('#');
+		if (hashIdx >= 0) {
+			clean = clean.substring(0, hashIdx);
+		}
+		int lastSep = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+		return clean.lastIndexOf('.') > lastSep;
+	}
+
+	private static InputStream openResourceStream(String path) {
+		if (path == null || path.trim().isEmpty()) {
+			return null;
+		}
+		InputStream is = null;
+		try {
+			if (ClientModel.getClientModel() != null) {
+				is = ClientModel.getClientModel().loadFile(path, false);
+			}
+			if (is == null) {
+				File file = new File(path);
+				if (file.exists()) {
+					is = new FileInputStream(file);
+				}
+			}
+		} catch (Exception e) {
+			e.printStackTrace();
+		}
+		return is;
+	}
+
+	private static byte[] readAllBytes(InputStream is) throws IOException {
+		try (InputStream in = is; ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+			byte[] buffer = new byte[8192];
+			int bytesRead;
+			while ((bytesRead = in.read(buffer)) != -1) {
+				baos.write(buffer, 0, bytesRead);
+			}
+			return baos.toByteArray();
+		}
+	}
+
+	private static String decodeUriPath(String uri) {
+		if (uri == null || uri.indexOf('%') < 0) {
+			return uri;
+		}
+		try {
+			return URLDecoder.decode(uri.replace("+", "%2B"), StandardCharsets.UTF_8.name());
+		} catch (Exception e) {
+			return uri;
+		}
+	}
+
+	private static String resolveRelativeUri(String baseUrl, String uri) {
+		if (uri == null || uri.isEmpty()) {
+			return uri;
+		}
+		String lowerUri = uri.toLowerCase(Locale.ROOT);
+		if (lowerUri.startsWith("data:") || lowerUri.startsWith("http://") || lowerUri.startsWith("https://")
+				|| lowerUri.startsWith("file://") || uri.startsWith("/") || uri.startsWith("\\")
+				|| (uri.length() >= 3 && Character.isLetter(uri.charAt(0)) && uri.charAt(1) == ':'
+				&& (uri.charAt(2) == '/' || uri.charAt(2) == '\\'))) {
+			return uri;
+		}
+		if (baseUrl == null || baseUrl.isEmpty()) {
+			return decodeUriPath(uri);
+		}
+		String lowerBase = baseUrl.toLowerCase(Locale.ROOT);
+		if (lowerBase.startsWith("http://") || lowerBase.startsWith("https://")) {
+			try {
+				return URI.create(baseUrl).resolve(uri).toString();
+			} catch (Exception e) {
+				// Fall through to simple parent-prefix resolution
+			}
+		}
+
+		boolean hasFilePrefix = lowerBase.startsWith("file://");
+		String cleanBase = hasFilePrefix ? baseUrl.substring(7) : baseUrl;
+		int queryIdx = cleanBase.indexOf('?');
+		if (queryIdx >= 0) {
+			cleanBase = cleanBase.substring(0, queryIdx);
+		}
+		int hashIdx = cleanBase.indexOf('#');
+		if (hashIdx >= 0) {
+			cleanBase = cleanBase.substring(0, hashIdx);
+		}
+		int lastSep = Math.max(cleanBase.lastIndexOf('/'), cleanBase.lastIndexOf('\\'));
+		String sep = (lastSep >= 0) ? String.valueOf(cleanBase.charAt(lastSep)) : "/";
+		String parent = (lastSep >= 0) ? cleanBase.substring(0, lastSep + 1) : "";
+		String combined = parent + decodeUriPath(uri);
+
+		if (lowerBase.startsWith("http://") || lowerBase.startsWith("https://")) {
+			return combined;
+		}
+
+		// Normalize "." and ".." segments without touching filesystem/assets
+		boolean absolute = combined.startsWith("/") || combined.startsWith("\\");
+		String normalizedSlashes = combined.replace('\\', '/');
+		String[] parts = normalizedSlashes.split("/");
+		List<String> resolved = new ArrayList<>();
+		for (String part : parts) {
+			if (part.isEmpty() || ".".equals(part)) {
+				continue;
+			}
+			if ("..".equals(part)) {
+				if (!resolved.isEmpty() && !"..".equals(resolved.get(resolved.size() - 1))) {
+					resolved.remove(resolved.size() - 1);
+				} else if (!absolute) {
+					resolved.add(part);
+				}
+			} else {
+				resolved.add(part);
+			}
+		}
+		StringBuilder sb = new StringBuilder();
+		if (hasFilePrefix) {
+			sb.append("file://");
+		}
+		if (absolute) {
+			sb.append(sep);
+		}
+		for (int i = 0; i < resolved.size(); i++) {
+			if (i > 0) {
+				sb.append(sep);
+			}
+			sb.append(resolved.get(i));
+		}
+		return sb.toString();
+	}
+
+	private static byte[] decodeDataUri(String uri) {
+		if (uri == null || !uri.startsWith("data:")) {
+			return null;
+		}
+		int commaIdx = uri.indexOf(',');
+		if (commaIdx <= 0) {
+			return null;
+		}
+		String meta = uri.substring(5, commaIdx);
+		if (meta.contains(";base64")) {
+			return Base64.getMimeDecoder().decode(uri.substring(commaIdx + 1));
+		}
+		return null;
+	}
+
+	private static byte[] loadGltfBuffers(String fileUrl, Map<String, Object> jsonRoot,
+										  List<Map<String, Object>> bufferViews) {
+		List<Map<String, Object>> buffers = getList(jsonRoot, "buffers");
+		if (buffers == null || buffers.isEmpty()) {
+			return null;
+		}
+		List<byte[]> loadedBuffers = new ArrayList<>(buffers.size());
+		int totalLength = 0;
+		for (int i = 0; i < buffers.size(); i++) {
+			Map<String, Object> bufObj = buffers.get(i);
+			String uri = (bufObj != null) ? getString(bufObj, "uri", null) : null;
+			if (uri == null || uri.isEmpty()) {
+				System.out.println("  buffer[" + i + "] has no URI");
+				return null;
+			}
+			byte[] data;
+			if (uri.startsWith("data:")) {
+				try {
+					data = decodeDataUri(uri);
+				} catch (IllegalArgumentException e) {
+					System.out.println("  buffer[" + i + "] invalid base64 data URI: " + e.getMessage());
+					return null;
+				}
+			} else {
+				String resolvedUri = resolveRelativeUri(fileUrl, uri);
+				InputStream bufIs = openResourceStream(resolvedUri);
+				if (bufIs != null) {
+					try {
+						data = readAllBytes(bufIs);
+					} catch (IOException e) {
+						e.printStackTrace();
+						return null;
+					}
+				} else {
+					System.out.println("  buffer[" + i + "] failed to load: " + resolvedUri);
+					return null;
+				}
+			}
+			if (data == null) {
+				System.out.println("  buffer[" + i + "] could not be decoded");
+				return null;
+			}
+			loadedBuffers.add(data);
+			totalLength += data.length;
+		}
+
+		if (loadedBuffers.size() == 1) {
+			return loadedBuffers.get(0);
+		}
+
+		byte[] combined = new byte[totalLength];
+		int[] bufferOffsets = new int[loadedBuffers.size()];
+		int offset = 0;
+		for (int i = 0; i < loadedBuffers.size(); i++) {
+			byte[] data = loadedBuffers.get(i);
+			bufferOffsets[i] = offset;
+			System.arraycopy(data, 0, combined, offset, data.length);
+			offset += data.length;
+		}
+
+		for (Map<String, Object> bv : bufferViews) {
+			if (bv == null) {
+				continue;
+			}
+			int bufferIndex = getInt(bv, "buffer", 0);
+			if (bufferIndex >= 0 && bufferIndex < bufferOffsets.length) {
+				int existingOffset = getInt(bv, "byteOffset", 0);
+				bv.put("byteOffset", existingOffset + bufferOffsets[bufferIndex]);
+			}
+		}
+		return combined;
 	}
 
 	private static float linearToSrgb(float c) {
@@ -1454,12 +1685,11 @@ public class WWMesh extends WWObject {
 						int semiIdx = meta.indexOf(';');
 						mimeType = (semiIdx >= 0) ? meta.substring(0, semiIdx) : meta;
 					}
-					if (meta.contains(";base64")) {
-						imgBytes = Base64.getDecoder().decode(uri.substring(commaIdx + 1));
-					}
+					imgBytes = decodeDataUri(uri);
 				}
 			} else if (uri != null && !uri.isEmpty()) {
-				WWTexture texture = new WWTexture(uri);
+				String resolvedUri = resolveRelativeUri(fileUrl, uri);
+				WWTexture texture = new WWTexture(resolvedUri);
 				texture.setOffsetX(-0.5f);
 				texture.setOffsetY(-0.5f);
 				texture.setScaleX(1.0f);

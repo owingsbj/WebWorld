@@ -47,10 +47,10 @@ public class MeshTest {
 	}
 
 	@Test
-	public void testLoadMeshFromGLB() {
+	public void testLoadMeshFromFile() {
 		Mesh mesh = new Mesh();
-		mesh.loadMeshFromGLB("test.glb");
-		mesh.loadMeshFromGLB("test.glb", "MyMesh");
+		mesh.loadMeshFromFile("test.glb");
+		mesh.loadMeshFromFile("test.glb", "MyMesh");
 	}
 
 	@Test
@@ -103,12 +103,12 @@ public class MeshTest {
 		}
 
 		// Strip ".glb" so World.worldPrefixUrl passes the absolute path through untouched;
-		// WWMesh.loadMeshFromGLB appends ".glb" when loading from disk.
+		// WWMesh.loadMeshFromFile appends ".glb" (or ".gltf") when loading from disk.
 		String absPath = glbFile.getAbsolutePath();
 		String pathWithoutExt = absPath.substring(0, absPath.length() - 4);
 
 		Mesh mesh = new Mesh();
-		mesh.loadMeshFromGLB(pathWithoutExt);
+		mesh.loadMeshFromFile(pathWithoutExt);
 
 		Assert.assertTrue(mesh.hasAnimation("Jump"));
 		Assert.assertFalse(mesh.hasAnimation("jump"));

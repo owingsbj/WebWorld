@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 import com.gallantrealm.myworld.communication.DataInputStreamX;
 import com.gallantrealm.myworld.communication.DataOutputStreamX;
@@ -112,7 +113,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "TestMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "TestMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(4, mesh.getMeshPoints().length);
@@ -148,7 +149,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "NonExistentMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "NonExistentMesh");
 
 		Assert.assertNull(mesh.getMeshPoints());
 	}
@@ -169,7 +170,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "TestMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "TestMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(3, mesh.getMeshPoints().length);
@@ -191,7 +192,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "TestMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "TestMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(3, mesh.getMeshPoints().length);
@@ -213,7 +214,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "TestMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "TestMesh");
 
 		Assert.assertNull(mesh.getMeshPoints());
 	}
@@ -236,7 +237,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "TestMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "TestMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(6, mesh.getMeshPoints().length);
@@ -274,7 +275,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "Goldfish_01_Cube.058_1");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "Goldfish_01_Cube.058_1");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(9, mesh.getMeshPoints().length);
@@ -324,7 +325,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "MatMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "MatMesh");
 
 		WWColor colorTop = mesh.getColor(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(colorTop);
@@ -364,7 +365,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "LinearColorMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "LinearColorMesh");
 
 		WWColor brown = mesh.getColor(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(brown);
@@ -405,7 +406,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "ExtMatMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "ExtMatMesh");
 
 		Assert.assertEquals(0.9f, mesh.getShininess(WWConstant.SIDE_TOP), 1e-3f);
 		Assert.assertTrue(mesh.isFullBright(WWConstant.SIDE_TOP));
@@ -431,7 +432,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "NodeMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "NodeMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(3, mesh.getMeshPoints().length);
@@ -477,7 +478,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "SciNodeMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "SciNodeMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(6, mesh.getMeshPoints().length);
@@ -508,7 +509,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "HierarchyMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "HierarchyMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
@@ -537,7 +538,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "MatrixMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "MatrixMesh");
 
 		Assert.assertNotNull(mesh.getMeshPoints());
 		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
@@ -561,7 +562,7 @@ public class WWMeshTest {
 			fos.write(stripGlb);
 		}
 		WWMesh stripMesh = new WWMesh();
-		stripMesh.loadMeshFromGLB(stripFile.getAbsolutePath(), "StripMesh");
+		stripMesh.loadMeshFromFile(stripFile.getAbsolutePath(), "StripMesh");
 		WWVector[] stripPts = stripMesh.getSideMeshPoints(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(stripPts);
 		Assert.assertEquals(6, stripPts.length);
@@ -582,7 +583,7 @@ public class WWMeshTest {
 			fos.write(fanGlb);
 		}
 		WWMesh fanMesh = new WWMesh();
-		fanMesh.loadMeshFromGLB(fanFile.getAbsolutePath(), "FanMesh");
+		fanMesh.loadMeshFromFile(fanFile.getAbsolutePath(), "FanMesh");
 		WWVector[] fanPts = fanMesh.getSideMeshPoints(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(fanPts);
 		Assert.assertEquals(6, fanPts.length);
@@ -612,7 +613,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "MirroredMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "MirroredMesh");
 
 		WWVector[] pts = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(pts);
@@ -643,7 +644,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "DoubleSidedMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "DoubleSidedMesh");
 
 		WWVector[] pts = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(pts);
@@ -719,7 +720,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "NormalWindingMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "NormalWindingMesh");
 
 		WWVector[] pts = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(pts);
@@ -968,7 +969,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh(1.0f, 1.0f, 1.0f);
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "16PrimMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "16PrimMesh");
 
 		for (int side = WWConstant.SIDE_TOP; side <= WWConstant.SIDE_CUTOUT2; side++) {
 			Assert.assertNotNull("Side " + side + " should be populated", mesh.getSideMeshPoints(side));
@@ -1287,7 +1288,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "LionMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "LionMesh");
 
 		Assert.assertFalse(mesh.monolithic);
 		WWTexture tex = mesh.getTextureTop();
@@ -1370,7 +1371,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "PixelMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "PixelMesh");
 
 		WWTexture tex = mesh.getTextureTop();
 		Assert.assertNotNull(tex);
@@ -1430,7 +1431,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "DoubleUVMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "DoubleUVMesh");
 
 		float[] sideUVs = mesh.getSideTextureCoords(WWConstant.SIDE_TOP);
 		Assert.assertNotNull(sideUVs);
@@ -1537,7 +1538,7 @@ public class WWMeshTest {
 
 		// Passing null combines all meshes across the scene and preserves per-primitive sides
 		WWMesh combined = new WWMesh();
-		combined.loadMeshFromGLB(tempFile.getAbsolutePath());
+		combined.loadMeshFromFile(tempFile.getAbsolutePath());
 
 		Assert.assertNotNull(combined.getMeshPoints());
 		Assert.assertEquals(9, combined.getMeshPoints().length);
@@ -1567,7 +1568,7 @@ public class WWMeshTest {
 
 		// Passing a specific name still loads only that single mesh
 		WWMesh single = new WWMesh();
-		single.loadMeshFromGLB(tempFile.getAbsolutePath(), "MeshB");
+		single.loadMeshFromFile(tempFile.getAbsolutePath(), "MeshB");
 		Assert.assertEquals(3, single.getMeshPoints().length);
 		Assert.assertNotNull(single.getSideMeshPoints(WWConstant.SIDE_TOP));
 		Assert.assertNull(single.getSideMeshPoints(WWConstant.SIDE_BOTTOM));
@@ -1625,7 +1626,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), null);
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), null);
 
 		Assert.assertEquals(48, mesh.getMeshPoints().length);
 		for (int side = WWConstant.SIDE_TOP; side < WWConstant.SIDE_CUTOUT2; side++) {
@@ -1731,7 +1732,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath());
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath());
 
 		WWVector[] weaponSide = mesh.getSideMeshPoints(WWConstant.SIDE_TOP);
 		WWVector[] bodySide = mesh.getSideMeshPoints(WWConstant.SIDE_BOTTOM);
@@ -1793,7 +1794,7 @@ public class WWMeshTest {
 		}
 
 		WWMesh mesh = new WWMesh();
-		mesh.loadMeshFromGLB(tempFile.getAbsolutePath(), "SkinnedByteMesh");
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath(), "SkinnedByteMesh");
 		Assert.assertEquals(3, mesh.getMeshPoints().length);
 		// Vertex 0: glTF (1, 10, 0) -> MyWorld (1, 0, 10)
 		// Vertex 1: normalized weight 128/255 -> 1.0 -> glTF (0, 11, 0) -> MyWorld (0, 0, 11)
@@ -1801,6 +1802,197 @@ public class WWMeshTest {
 		Assert.assertEquals(1.0f, mesh.size.x, 1e-3f);
 		Assert.assertEquals(1.0f, mesh.size.y, 1e-3f);
 		Assert.assertEquals(1.0f, mesh.size.z, 1e-3f);
+	}
+
+	@Test
+	public void testLoadMeshFromFileGltfEmbeddedDataUriWithBom() throws IOException {
+		float[][] verts = new float[][] {
+				{ 0, 0, 0 },
+				{ 2, 0, 0 },
+				{ 2, 3, 0 },
+				{ 0, 3, 0 }
+		};
+		short[] indices = new short[] { 0, 1, 2, 0, 2, 3 };
+		byte[] fakePng = new byte[] { (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 5, 6, 7, 8 };
+
+		ByteArrayOutputStream baosBin = new ByteArrayOutputStream();
+		ByteBuffer posBuf = ByteBuffer.allocate(verts.length * 12).order(ByteOrder.LITTLE_ENDIAN);
+		for (float[] v : verts) {
+			posBuf.putFloat(v[0]);
+			posBuf.putFloat(v[1]);
+			posBuf.putFloat(v[2]);
+		}
+		baosBin.write(posBuf.array());
+		int indOffset = baosBin.size();
+		ByteBuffer indBuf = ByteBuffer.allocate(indices.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+		for (short idx : indices) {
+			indBuf.putShort(idx);
+		}
+		baosBin.write(indBuf.array());
+
+		String binB64 = Base64.getEncoder().encodeToString(baosBin.toByteArray());
+		String pngB64 = Base64.getEncoder().encodeToString(fakePng);
+
+		String json = "\uFEFF{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"buffers\": [{\"byteLength\": " + baosBin.size() + ", \"uri\": \"data:application/octet-stream;base64," + binB64 + "\"}],\n" +
+				"  \"images\": [{\"mimeType\": \"image/png\", \"uri\": \"data:image/png;base64," + pngB64 + "\"}],\n" +
+				"  \"textures\": [{\"source\": 0}],\n" +
+				"  \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}],\n" +
+				"  \"meshes\": [{\"name\": \"EmbeddedGltf\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"indices\": 1, \"material\": 0, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5123, \"count\": 6, \"type\": \"SCALAR\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + indOffset + ", \"byteLength\": 12}\n" +
+				"  ]\n" +
+				"}";
+
+		File tempFile = File.createTempFile("embeddedMesh", ".gltf");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(json.getBytes(StandardCharsets.UTF_8));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath());
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(6, mesh.getMeshPoints().length);
+		Assert.assertEquals(2.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(0.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(3.0f, mesh.size.z, 1e-3f);
+		WWTexture tex = mesh.getTextureTop();
+		Assert.assertNotNull(tex);
+		Assert.assertTrue(tex.getName().endsWith(".png"));
+		File extracted = new File(tex.getName());
+		extracted.deleteOnExit();
+		Assert.assertTrue(extracted.exists());
+		Assert.assertEquals(fakePng.length, extracted.length());
+	}
+
+	@Test
+	public void testLoadMeshFromFileGltfExternalBinAndTexture() throws IOException {
+		File tempDir = createTempDirectory("gltfExtTest");
+		File texDir = new File(tempDir, "textures");
+		Assert.assertTrue(texDir.mkdirs());
+		File binFile = new File(tempDir, "mesh data.bin");
+		File texFile = new File(texDir, "my albedo.png");
+		File gltfFile = new File(tempDir, "model.gltf");
+		texFile.deleteOnExit();
+		binFile.deleteOnExit();
+		gltfFile.deleteOnExit();
+		texDir.deleteOnExit();
+		tempDir.deleteOnExit();
+
+		ByteBuffer posBuf = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+		posBuf.putFloat(0).putFloat(0).putFloat(0);
+		posBuf.putFloat(4).putFloat(0).putFloat(0);
+		posBuf.putFloat(0).putFloat(5).putFloat(0);
+		try (FileOutputStream fos = new FileOutputStream(binFile)) {
+			fos.write(posBuf.array());
+		}
+		try (FileOutputStream fos = new FileOutputStream(texFile)) {
+			fos.write(new byte[] { (byte) 0x89, 0x50, 0x4E, 0x47 });
+		}
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"buffers\": [{\"byteLength\": 36, \"uri\": \"mesh%20data.bin\"}],\n" +
+				"  \"images\": [{\"uri\": \"textures/my%20albedo.png\"}],\n" +
+				"  \"textures\": [{\"source\": 0}],\n" +
+				"  \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}],\n" +
+				"  \"meshes\": [{\"name\": \"ExternalGltf\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"material\": 0, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}],\n" +
+				"  \"bufferViews\": [{\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36}]\n" +
+				"}";
+		try (FileOutputStream fos = new FileOutputStream(gltfFile)) {
+			fos.write(json.getBytes(StandardCharsets.UTF_8));
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromFile(gltfFile.getAbsolutePath(), "ExternalGltf");
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(3, mesh.getMeshPoints().length);
+		Assert.assertEquals(4.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(5.0f, mesh.size.z, 1e-3f);
+		WWTexture tex = mesh.getTextureTop();
+		Assert.assertNotNull(tex);
+		Assert.assertEquals(texFile.getAbsolutePath(), tex.getName());
+	}
+
+	@Test
+	public void testLoadMeshFromFileGltfMultipleBuffersAndFallbackExt() throws IOException {
+		File tempDir = createTempDirectory("gltfMultiBufTest");
+		File subDir = new File(tempDir, "models");
+		Assert.assertTrue(subDir.mkdirs());
+		File posFile = new File(tempDir, "positions.bin");
+		File idxFile = new File(subDir, "indices.bin");
+		File gltfFile = new File(subDir, "multi.gltf");
+		posFile.deleteOnExit();
+		idxFile.deleteOnExit();
+		gltfFile.deleteOnExit();
+		subDir.deleteOnExit();
+		tempDir.deleteOnExit();
+
+		ByteBuffer posBuf = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN);
+		posBuf.putFloat(0).putFloat(0).putFloat(0);
+		posBuf.putFloat(6).putFloat(0).putFloat(0);
+		posBuf.putFloat(6).putFloat(0).putFloat(2);
+		posBuf.putFloat(0).putFloat(0).putFloat(2);
+		try (FileOutputStream fos = new FileOutputStream(posFile)) {
+			fos.write(posBuf.array());
+		}
+
+		ByteBuffer idxBuf = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+		idxBuf.putShort((short) 0).putShort((short) 1).putShort((short) 2);
+		idxBuf.putShort((short) 0).putShort((short) 2).putShort((short) 3);
+		try (FileOutputStream fos = new FileOutputStream(idxFile)) {
+			fos.write(idxBuf.array());
+		}
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"buffers\": [\n" +
+				"    {\"byteLength\": 48, \"uri\": \"../positions.bin\"},\n" +
+				"    {\"byteLength\": 12, \"uri\": \"./indices.bin\"}\n" +
+				"  ],\n" +
+				"  \"meshes\": [{\"name\": \"MultiBuf\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"indices\": 1, \"mode\": 4}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5123, \"count\": 6, \"type\": \"SCALAR\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48},\n" +
+				"    {\"buffer\": 1, \"byteOffset\": 0, \"byteLength\": 12}\n" +
+				"  ]\n" +
+				"}";
+		try (FileOutputStream fos = new FileOutputStream(gltfFile)) {
+			fos.write(json.getBytes(StandardCharsets.UTF_8));
+		}
+
+		String absPath = gltfFile.getAbsolutePath();
+		String pathWithoutExt = absPath.substring(0, absPath.length() - 5);
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromFile(pathWithoutExt);
+
+		Assert.assertNotNull(mesh.getMeshPoints());
+		Assert.assertEquals(6, mesh.getMeshPoints().length);
+		Assert.assertEquals(6.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(2.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(0.0f, mesh.size.z, 1e-3f);
+	}
+
+	private static File createTempDirectory(String prefix) throws IOException {
+		File temp = File.createTempFile(prefix, "");
+		if (!temp.delete() || !temp.mkdirs()) {
+			throw new IOException("Failed to create temp directory: " + temp);
+		}
+		return temp;
 	}
 
 	private byte[] packageGLB(String json, byte[] binData) {
