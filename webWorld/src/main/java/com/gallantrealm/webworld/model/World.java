@@ -86,9 +86,6 @@ public class World extends WWWorld {
 		// TODO make this work in BlockWorld.js clientModel.cameraInitiallyFacingAvatar = true;
 		clientModel.calibrateSensors();
 		clientModel.cameraDampRate = 5.0f;
-		clientModel.behindDistance = 3;
-		clientModel.behindTilt = 10;
-		clientModel.minCameraDistance = 0.01f;
 
 		runScripts();
 

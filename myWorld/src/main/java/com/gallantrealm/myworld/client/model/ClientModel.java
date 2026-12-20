@@ -133,7 +133,7 @@ public class ClientModel {
 
 	// General settings for camera perspectives
 	public float initiallyFacingDistance = 6;
-	public float behindDistance = 3;
+	public float behindDistance = 2;
 	public float behindTilt = 5;
 	public float birdsEyeHeight = 10;
 	public float wayBehindDistance = 10;
@@ -893,7 +893,7 @@ public class ClientModel {
 		if (customizeMode) { // use viewpoint looking at avatar
 			if (viewpoint == 0) {  // directly in front
 				setCameraObject(avatar);
-				setCameraDistance(behindDistance);
+				setCameraDistance(behindDistance * avatar.size.z);
 				setCameraTilt(behindTilt);
 				setCameraPan(180.0f);
 			} else if (viewpoint == 1) {  // focus on face
@@ -915,7 +915,7 @@ public class ClientModel {
 		} else {
 			if (viewpoint == 0) { // behind avatar
 				setCameraObject(avatar);
-				setCameraDistance(behindDistance);
+				setCameraDistance(behindDistance * avatar.size.z);
 				setCameraTilt(behindTilt);
 				setCameraPan(0.0f);
 			} else if (viewpoint == 1) { // focus object or inside of avatar
@@ -940,7 +940,7 @@ public class ClientModel {
 				setCameraPan(0.0f);
 			} else { // behind as default
 				setCameraObject(avatar);
-				setCameraDistance(behindDistance);
+				setCameraDistance(behindDistance * avatar.size.z);
 				setCameraTilt(behindTilt);
 				setCameraPan(0.0f);
 				viewpoint = 0;
