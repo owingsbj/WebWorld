@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.gallantrealm.android.HttpFileCache;
 import com.gallantrealm.myworld.FastMath;
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.android.R;
+import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.renderer.ISoundGenerator;
 import com.gallantrealm.myworld.model.WWObject;
 import com.gallantrealm.myworld.model.WWVector;
@@ -150,16 +150,16 @@ public final class AndroidSoundGenerator implements ISoundGenerator {
 		if (paused) {
 			return;
 		}
-		if (AndroidClientModel.getClientModel().world == null) {
+		if (ClientModel.getClientModel().world == null) {
 			return;
 		}
-		if (!AndroidClientModel.getClientModel().isPlaySoundEffects()) {
+		if (!ClientModel.getClientModel().isPlaySoundEffects()) {
 			return;
 		}
 		float distanceFrom;
 		if (position != null) {
-			WWObject avatar = AndroidClientModel.getClientModel().getAvatar();
-			long time = AndroidClientModel.getClientModel().world.getWorldTime();
+			WWObject avatar = ClientModel.getClientModel().getAvatar();
+			long time = ClientModel.getClientModel().world.getWorldTime();
 			distanceFrom = (float) Math.max(1.0, avatar.getPosition().distanceFrom(position));
 		} else {
 			distanceFrom = 1;
@@ -174,7 +174,7 @@ public final class AndroidSoundGenerator implements ISoundGenerator {
 				AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
 				float currentVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC) / 15.0f;
 				float level = FastMath.min(1.0f, volume * currentVolume / distanceFrom);
-				if (AndroidClientModel.getClientModel().isPlaySoundEffects()) {
+				if (ClientModel.getClientModel().isPlaySoundEffects()) {
 					if (loadingCount.intValue() <= 0) {
 						soundPool.play(soundId, level, level, priority, 0, pitch);
 						//System.out.println("AndroidSoundGenerator.playSound " + sound + " playing");
@@ -189,14 +189,14 @@ public final class AndroidSoundGenerator implements ISoundGenerator {
 		if (paused) {
 			return 0;
 		}
-		if (AndroidClientModel.getClientModel().world == null) {
+		if (ClientModel.getClientModel().world == null) {
 			return 0;
 		}
-		if (!AndroidClientModel.getClientModel().isPlaySoundEffects()) {
+		if (!ClientModel.getClientModel().isPlaySoundEffects()) {
 			return 0;
 		}
-		WWObject avatar = AndroidClientModel.getClientModel().getAvatar();
-		long time = AndroidClientModel.getClientModel().world.getWorldTime();
+		WWObject avatar = ClientModel.getClientModel().getAvatar();
+		long time = ClientModel.getClientModel().world.getWorldTime();
 		float distanceFrom = 1;
 		if (position != null) {
 			distanceFrom = FastMath.max(1.0f, avatar.getPosition().distanceFrom(position));
@@ -226,16 +226,16 @@ public final class AndroidSoundGenerator implements ISoundGenerator {
 		if (paused) {
 			return 0;
 		}
-		if (AndroidClientModel.getClientModel().world == null) {
+		if (ClientModel.getClientModel().world == null) {
 			stopPlayingSound(streamId);
 			return 0;
 		}
-		if (!AndroidClientModel.getClientModel().isPlaySoundEffects()) {
+		if (!ClientModel.getClientModel().isPlaySoundEffects()) {
 			stopPlayingSound(streamId);
 			return 0;
 		}
-		WWObject avatar = AndroidClientModel.getClientModel().getAvatar();
-		long time = AndroidClientModel.getClientModel().world.getWorldTime();
+		WWObject avatar = ClientModel.getClientModel().getAvatar();
+		long time = ClientModel.getClientModel().world.getWorldTime();
 		float distanceFrom = 1;
 		if (position != null) {
 			distanceFrom = FastMath.max(1.0f, avatar.getPosition().distanceFrom(position));
@@ -371,7 +371,7 @@ public final class AndroidSoundGenerator implements ISoundGenerator {
 	public void playSong(String songname, float volume) {
 		System.out.println("AndroidSoundGenerator.playSong "+ songname + " " + volume);
 		stopPlayingSong();
-		if (AndroidClientModel.getClientModel().isPlayMusic()) {
+		if (ClientModel.getClientModel().isPlayMusic()) {
 			try {
 				if (songname.startsWith("file") || songname.startsWith("http")) { // an URL most likely
 					song = new MediaPlayer();

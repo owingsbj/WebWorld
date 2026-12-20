@@ -18,10 +18,10 @@ import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.ScriptableObject;
 import org.mozilla.javascript.TopLevel;
 import com.gallantrealm.android.HttpFileCache;
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.android.MessageDialog;
 import com.gallantrealm.myworld.android.PauseAction;
 import com.gallantrealm.myworld.android.QuitAction;
+import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.model.ClientModelChangedEvent;
 import com.gallantrealm.myworld.model.WWAction;
 import com.gallantrealm.myworld.model.WWBehavior;
@@ -44,7 +44,7 @@ public class World extends WWWorld {
 	private boolean allowCameraPositioning = true;
 	private boolean allowObjectMoving = false;
 
-	transient AndroidClientModel clientModel;
+	transient ClientModel clientModel;
 	
 	public class ChangeViewAction extends WWAction implements Serializable {
 		private static final long serialVersionUID = 1L;
@@ -73,7 +73,7 @@ public class World extends WWWorld {
 
 	private void initializeWorld() throws Exception {
 		System.out.println(">World.initializeWorld");
-		clientModel = AndroidClientModel.getClientModel();
+		clientModel = ClientModel.getClientModel();
 		avatarProperties = getAvatarProperties(clientModel.getAvatarName());
 		worldProperties = getWorldProperties(clientModel.getWorldName());
 		setName(worldProperties.getProperty("name"));
@@ -506,7 +506,7 @@ public class World extends WWWorld {
 	@Override
 	public void restored() throws Exception {
 
-		clientModel = AndroidClientModel.getClientModel();
+		clientModel = ClientModel.getClientModel();
 
 		// TODO add a test to skip if avatar hasn't changed
 
@@ -591,7 +591,7 @@ public class World extends WWWorld {
 	public static String worldPrefixUrl(String url) {
 		if (url != null) {
 			if (!url.contains(":") && url.contains(".")) { // a file in the world or avatar
-				AndroidClientModel clientModel = AndroidClientModel.getClientModel();
+				ClientModel clientModel = ClientModel.getClientModel();
 				if (World.runningAvatarScript) {
 					String avatarName = clientModel.getAvatarName();
 					if (World.runningLocalAvatarScript) {

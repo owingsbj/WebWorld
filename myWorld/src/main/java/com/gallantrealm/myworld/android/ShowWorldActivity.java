@@ -56,7 +56,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 	Sensor accelerometerSensor;
 	Sensor magneticFieldSensor;
 
-	private final ClientModel clientModel = AndroidClientModel.getClientModel();
+	private final ClientModel clientModel = ClientModel.getClientModel();
 
 	private TextView titleText;
 	private TextView statusText;
@@ -1189,11 +1189,11 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 			public void run() {
 				TextView logText = (TextView) findViewById(R.id.logText);
 				StringBuffer text = new StringBuffer();
-				for (int i = 0; i < AndroidClientModel.MAX_LOG_LINES; i++) {
+				for (int i = 0; i < ClientModel.MAX_LOG_LINES; i++) {
 					if (clientModel.logMessages[i] != null) {
 						text.append(clientModel.logMessages[i]);
 					}
-					if (i < AndroidClientModel.MAX_LOG_LINES - 1) {
+					if (i < ClientModel.MAX_LOG_LINES - 1) {
 						text.append("\n");
 					}
 				}
@@ -1403,7 +1403,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 					public void onCancel(AmbilWarnaDialog dialog) {
 					}
 				};
-				AmbilWarnaDialog colorPickerDialog = new AmbilWarnaDialog(AndroidClientModel.getClientModel().getContext(), initialColor, listener);
+				AmbilWarnaDialog colorPickerDialog = new AmbilWarnaDialog(ClientModel.getClientModel().getContext(), initialColor, listener);
 				// currentDialog = colorPickerDialog;
 				// colorPickerDialog.setTitle(title);
 				colorPickerDialog.show();

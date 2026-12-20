@@ -21,7 +21,7 @@ import com.amazon.device.ads.AdTargetingOptions;
 import com.gallantrealm.myworld.client.model.ClientModel;
 
 public class AdDialog extends GallantDialog {
-	ClientModel clientModel = AndroidClientModel.getClientModel();
+	ClientModel clientModel = ClientModel.getClientModel();
 
 	TextView titleText;
 	FrameLayout adFrame;

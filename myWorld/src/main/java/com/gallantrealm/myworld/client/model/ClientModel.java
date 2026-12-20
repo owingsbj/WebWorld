@@ -34,7 +34,6 @@ import com.gallantrealm.android.HttpFileCache;
 import com.gallantrealm.android.MessageDialog;
 import com.gallantrealm.myworld.FastMath;
 import com.gallantrealm.myworld.android.AdDialog;
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.android.BuildConfig;
 import com.gallantrealm.myworld.android.GallantActivity;
 import com.gallantrealm.myworld.android.PauseAction;
@@ -94,16 +93,16 @@ import uk.co.labbookpages.WavFile;
  * actions will listen on events from this model and update their state accordingly.
  * This provides a clean separation of model from view, implementing the Document-View design pattern.
  */
-public abstract class ClientModel {
+public class ClientModel {
 
-	public static AndroidClientModel getClientModel() {
+	public static ClientModel getClientModel() {
 		if (clientModel == null) {
-			clientModel = new AndroidClientModel();
+			clientModel = new ClientModel();
 		}
 		return clientModel;
 	}
 
-	public static AndroidClientModel clientModel;
+	public static ClientModel clientModel;
 
 	public static final int FULLVERSION = 0;
 	public static final int GOOGLE = 1;

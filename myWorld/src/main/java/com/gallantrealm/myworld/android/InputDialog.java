@@ -18,7 +18,7 @@ import com.gallantrealm.android.Translator;
 import com.gallantrealm.myworld.client.model.ClientModel;
 
 public class InputDialog extends Dialog {
-	ClientModel clientModel = AndroidClientModel.getClientModel();
+	ClientModel clientModel = ClientModel.getClientModel();
 
 	TextView titleText;
 	TextView messageText;

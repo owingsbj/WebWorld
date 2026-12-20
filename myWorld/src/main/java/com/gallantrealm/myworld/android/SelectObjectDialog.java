@@ -28,7 +28,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 public class SelectObjectDialog extends Dialog {
-	ClientModel clientModel = AndroidClientModel.getClientModel();
+	ClientModel clientModel = ClientModel.getClientModel();
 
 	TextView messageText;
 	GridView itemsView;

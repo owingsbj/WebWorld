@@ -23,7 +23,7 @@ import android.widget.TextView;
 
 public class StartWorldActivity extends GallantActivity {
 
-	private final ClientModel clientModel = AndroidClientModel.getClientModel();
+	private final ClientModel clientModel = ClientModel.getClientModel();
 	private TextView startMessage;
 	private TextView startupHintText;
 

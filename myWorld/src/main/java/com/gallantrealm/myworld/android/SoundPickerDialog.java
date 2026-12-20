@@ -42,7 +42,7 @@ public class SoundPickerDialog extends Dialog {
 		Button cancelButton = (Button) findViewById(R.id.cancelButton);
 		final ListView assemblyListView = (ListView) findViewById(R.id.soundListView);
 		assemblyListView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
-		ClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		adapter = new ArrayAdapter<String>(context, R.layout.sound_list_item, R.id.name) {
 			@Override
 			public View getView(int position, View convertView, ViewGroup parent) {
@@ -77,7 +77,7 @@ public class SoundPickerDialog extends Dialog {
 
 			@Override
 			public void onClick(View v) {
-				ClientModel clientModel = AndroidClientModel.getClientModel();
+				ClientModel clientModel = ClientModel.getClientModel();
 				WWObject selectedObject = clientModel.getSelectedObject();
 				WWVector selectedPosition;
 				if (selectedObject != null) {
@@ -154,7 +154,7 @@ public class SoundPickerDialog extends Dialog {
 
 	@Override
 	public void show() {
-		ClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		adapter.clear();
 		File filesDir = clientModel.getContext().getFilesDir();
 		File[] files = filesDir.listFiles();

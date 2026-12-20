@@ -77,7 +77,7 @@ public class ConnectToWorldActivity extends GallantActivity {
 			}
 		});
 
-		clientModel = AndroidClientModel.getClientModel();
+		clientModel = ClientModel.getClientModel();
 		clientModel.setLocalPhysicsThread(false); // TODO set to true when no local server
 		clientModel.addClientModelChangedListener(new ClientModelChangedListener() {
 			public void clientModelChanged(ClientModelChangedEvent event) {

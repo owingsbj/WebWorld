@@ -2,7 +2,6 @@ package com.gallantrealm.webworld.model;
 
 import static com.gallantrealm.webworld.model.World.worldPrefixUrl;
 
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.model.WWTexture;
 
 public class Texture extends WWTexture {

@@ -1,17 +1,18 @@
 package com.gallantrealm.webworld.model;
 
+import com.gallantrealm.myworld.client.model.ClientModel;
+
 import java.io.Serializable;
-import com.gallantrealm.myworld.android.AndroidClientModel;
 
 public class Console implements Serializable {
 	private static final long serialVersionUID = 1L;
 	
 	public static void log(String message) {
-		AndroidClientModel.getClientModel().log(message);
+		ClientModel.getClientModel().log(message);
 	}
 	
 	public static void debug(String message) {
-		if (AndroidClientModel.getClientModel().isShowDebugLogging()) {
+		if (ClientModel.getClientModel().isShowDebugLogging()) {
 			log("DEBUG: "+message);
 		}
 	}
@@ -30,7 +31,7 @@ public class Console implements Serializable {
 	
 	public static void assertt(boolean condition, String message) {
 		if (condition) {
-			if (AndroidClientModel.getClientModel().isShowDebugLogging()) {
+			if (ClientModel.getClientModel().isShowDebugLogging()) {
 				log("ASSERT: "+message);
 			}
 		}

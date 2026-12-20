@@ -17,7 +17,7 @@ import android.widget.RadioButton;
  */
 public class GallantActivity extends Activity {
 
-	public ClientModel clientModel = AndroidClientModel.getClientModel();
+	public ClientModel clientModel = ClientModel.getClientModel();
 	public int songId = 0;
 
 	@Override

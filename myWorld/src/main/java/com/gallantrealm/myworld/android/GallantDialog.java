@@ -11,7 +11,7 @@ import android.widget.CheckBox;
 import android.widget.RadioButton;
 
 public class GallantDialog extends Dialog {
-	ClientModel clientModel = AndroidClientModel.getClientModel();
+	ClientModel clientModel = ClientModel.getClientModel();
 
 	public GallantDialog(Context context) {
 		super(context);

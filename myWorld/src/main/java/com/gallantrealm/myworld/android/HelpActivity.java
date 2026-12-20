@@ -14,7 +14,7 @@ import android.widget.TextView;
 
 public class HelpActivity extends GallantActivity {
 
-	ClientModel clientModel = AndroidClientModel.getClientModel();
+	ClientModel clientModel = ClientModel.getClientModel();
 
 	View mainLayout;
 	TextView titleText;

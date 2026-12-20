@@ -18,7 +18,7 @@ public class QuitAction extends WWAction implements Serializable {
 
 	@Override
 	public void start() {
-		final ClientModel clientModel = AndroidClientModel.getClientModel();
+		final ClientModel clientModel = ClientModel.getClientModel();
 		clientModel.getContext().runOnUiThread(new Runnable() {
 			public void run() {
 				((ShowWorldActivity)clientModel.getContext()).doQuit();

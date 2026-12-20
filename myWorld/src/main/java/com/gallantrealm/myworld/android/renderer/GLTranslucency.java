@@ -1,6 +1,5 @@
 package com.gallantrealm.myworld.android.renderer;
 
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.renderer.IRenderer;
 import com.gallantrealm.myworld.model.SideAttributes;
@@ -190,7 +189,7 @@ public class GLTranslucency extends GLObject  {
 			// can't pick or shadow translucencies
 			return;
 		}
-		ClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		WWVector cameraPosition = clientModel.getAdjustedCameraPosition();
 		float cameraPan = clientModel.getDampedCameraPan();
 		float cameraTilt = clientModel.getDampedCameraTilt();

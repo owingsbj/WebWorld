@@ -16,7 +16,6 @@ import javax.microedition.khronos.opengles.GL10;
 
 import com.gallantrealm.android.HttpFileCache;
 import com.gallantrealm.myworld.FastMath;
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.android.BuildConfig;
 import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.renderer.IRenderer;
@@ -79,7 +78,7 @@ public class AndroidRenderer implements IRenderer, GLSurfaceView.Renderer {
 
 	public float stereoAmount = 1.0f; // 0.5 - 2.0 are good range
 
-	public final ClientModel clientModel = AndroidClientModel.getClientModel();
+	public final ClientModel clientModel = ClientModel.getClientModel();
 	public static AndroidRenderer androidRenderer;
 
 	public static AndroidRenderer createAndroidRenderer(Context context, GLSurfaceView view, boolean simpleRendering) {

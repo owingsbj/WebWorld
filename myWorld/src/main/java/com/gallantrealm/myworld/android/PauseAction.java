@@ -20,7 +20,7 @@ public class PauseAction extends WWAction implements Serializable {
 
 	@Override
 	public String getName() {
-		if (AndroidClientModel.getClientModel().paused) {
+		if (ClientModel.getClientModel().paused) {
 			return "Resume";
 		} else {
 			return "Pause";
@@ -29,7 +29,7 @@ public class PauseAction extends WWAction implements Serializable {
 
 	@Override
 	public void start() {
-		ClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		if (clientModel.paused) {
 			clientModel.resumeWorld();
 		} else {

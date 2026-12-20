@@ -1,7 +1,8 @@
 package com.gallantrealm.webworld.model;
 
 import org.mozilla.javascript.Function;
-import com.gallantrealm.myworld.android.AndroidClientModel;
+
+import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.model.WWAction;
 
 public class Action extends WWAction {
@@ -66,33 +67,33 @@ public class Action extends WWAction {
 	@Override
 	public void start(float x, float y) {
 		if (onStart != null) {
-			Object object = AndroidClientModel.getClientModel().getSelectedObject();
+			Object object = ClientModel.getClientModel().getSelectedObject();
 			if (object == null) {
-				object = AndroidClientModel.getClientModel().getAvatar();
+				object = ClientModel.getClientModel().getAvatar();
 			}
-			((World) AndroidClientModel.getClientModel().world).callFunction(onStart, object, new Object[] { x, y });
+			((World) ClientModel.getClientModel().world).callFunction(onStart, object, new Object[] { x, y });
 		}
 	}
 
 	@Override
 	public void repeat(float x, float y) {
 		if (onRepeat != null) {
-			Object object = AndroidClientModel.getClientModel().getSelectedObject();
+			Object object = ClientModel.getClientModel().getSelectedObject();
 			if (object == null) {
-				object = AndroidClientModel.getClientModel().getAvatar();
+				object = ClientModel.getClientModel().getAvatar();
 			}
-			((World) AndroidClientModel.getClientModel().world).callFunction(onRepeat,  object, new Object[] {x, y});
+			((World) ClientModel.getClientModel().world).callFunction(onRepeat,  object, new Object[] {x, y});
 		}
 	}
 
 	@Override
 	public void stop() {
 		if (onStop != null) {
-			Object object = AndroidClientModel.getClientModel().getSelectedObject();
+			Object object = ClientModel.getClientModel().getSelectedObject();
 			if (object == null) {
-				object = AndroidClientModel.getClientModel().getAvatar();
+				object = ClientModel.getClientModel().getAvatar();
 			}
-			((World) AndroidClientModel.getClientModel().world).callFunction(onStop,  object, new Object[] {});
+			((World) ClientModel.getClientModel().world).callFunction(onStop,  object, new Object[] {});
 		}
 	}
 

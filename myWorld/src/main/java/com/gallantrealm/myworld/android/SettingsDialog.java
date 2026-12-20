@@ -16,7 +16,7 @@ import android.widget.TextView;
 import com.gallantrealm.myworld.client.model.ClientModel;
 
 public class SettingsDialog extends Dialog {
-	ClientModel clientModel = AndroidClientModel.getClientModel();
+	ClientModel clientModel = ClientModel.getClientModel();
 
 	TextView titleText;
 	TextView messageText;

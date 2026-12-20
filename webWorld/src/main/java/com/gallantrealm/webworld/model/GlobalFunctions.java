@@ -2,7 +2,8 @@ package com.gallantrealm.webworld.model;
 
 import java.io.Serializable;
 import org.mozilla.javascript.NativeArray;
-import com.gallantrealm.myworld.android.AndroidClientModel;
+
+import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.model.InputResponseHandler;
 import com.gallantrealm.myworld.client.model.SelectResponseHandler;
 
@@ -10,12 +11,12 @@ public class GlobalFunctions implements Serializable {
 	private static final long serialVersionUID = 1L;
 
 	public static void alert(String message) {
-		AndroidClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		clientModel.alert(message, null);
 	}
 
 	public static boolean confirm(String message) {
-		AndroidClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		int rc = clientModel.alert(message, new String[] { "OK", "Cancel" });
 		return rc == 0;
 	}
@@ -24,7 +25,7 @@ public class GlobalFunctions implements Serializable {
 	static Integer returnedIndex = null;
 
 	public static String prompt(String message, String defaultText) {
-		AndroidClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		returnedValue = null;
 		final Thread thisThread = Thread.currentThread();
 		clientModel.inputAlert("", message, defaultText, new String[] { "OK", "Cancel" }, new InputResponseHandler() {
@@ -66,7 +67,7 @@ public class GlobalFunctions implements Serializable {
 	}
 
 	public static Integer select(String message, NativeArray jsSelections, NativeArray jsImageFileNames) {
-		AndroidClientModel clientModel = AndroidClientModel.getClientModel();
+		ClientModel clientModel = ClientModel.getClientModel();
 		selections = new Selection[jsSelections.size()];
 		for (int i = 0; i < selections.length; i++) {
 			if (jsImageFileNames == null) {

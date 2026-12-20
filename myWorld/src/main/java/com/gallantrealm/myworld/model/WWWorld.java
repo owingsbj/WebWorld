@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import com.gallantrealm.myworld.FastMath;
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.android.renderer.AndroidRenderer;
 import com.gallantrealm.myworld.client.model.ClientModel;
 import com.gallantrealm.myworld.client.model.ClientModelChangedEvent;
@@ -1019,7 +1018,7 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 			params.i = i;
 			params.x = x;
 			params.y = y;
-			WWUser user = getUsers()[AndroidClientModel.getClientModel().getUserId()];
+			WWUser user = getUsers()[ClientModel.getClientModel().getUserId()];
 			behaviorThread.queue("startWorldAction", null, user, params);
 		}
 	}
@@ -1028,7 +1027,7 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 		if (behaviorThread != null) {
 			ActionParams params = new ActionParams();
 			params.i = i;
-			WWUser user = getUsers()[AndroidClientModel.getClientModel().getUserId()];
+			WWUser user = getUsers()[ClientModel.getClientModel().getUserId()];
 			behaviorThread.queue("stopWorldAction", null, user, params);
 		}
 	}
@@ -1037,13 +1036,13 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 	 * @deprecated Use WWObject.getActions
 	 */
 	public WWAction[] getAvatarActions() {
-		if (AndroidClientModel.getClientModel().getSelectedObject() != null) {
-			if (AndroidClientModel.getClientModel().getSelectedObject().getActions() != null) {
-				return AndroidClientModel.getClientModel().getSelectedObject().getActions();
+		if (ClientModel.getClientModel().getSelectedObject() != null) {
+			if (ClientModel.getClientModel().getSelectedObject().getActions() != null) {
+				return ClientModel.getClientModel().getSelectedObject().getActions();
 			}
 		}
-		if (AndroidClientModel.getClientModel().getAvatar() != null) {
-			return AndroidClientModel.getClientModel().getAvatar().getActions();
+		if (ClientModel.getClientModel().getAvatar() != null) {
+			return ClientModel.getClientModel().getAvatar().getActions();
 		}
 		return new WWAction[0];
 	}
@@ -1054,11 +1053,11 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 			params.i = i;
 			params.x = x;
 			params.y = y;
-			WWObject object = AndroidClientModel.getClientModel().getSelectedObject();
+			WWObject object = ClientModel.getClientModel().getSelectedObject();
 			if (object == null) {
-				object = AndroidClientModel.getClientModel().getAvatar();
+				object = ClientModel.getClientModel().getAvatar();
 			}
-			WWUser user = getUsers()[AndroidClientModel.getClientModel().getUserId()];
+			WWUser user = getUsers()[ClientModel.getClientModel().getUserId()];
 			behaviorThread.queue("startAvatarAction", null /* object */, user, params);
 			// Note: currently behavior thread expects null for object of action
 		}
@@ -1068,11 +1067,11 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 		if (behaviorThread != null) {
 			ActionParams params = new ActionParams();
 			params.i = i;
-			WWObject object = AndroidClientModel.getClientModel().getSelectedObject();
+			WWObject object = ClientModel.getClientModel().getSelectedObject();
 			if (object == null) {
-				object = AndroidClientModel.getClientModel().getAvatar();
+				object = ClientModel.getClientModel().getAvatar();
 			}
-			WWUser user = getUsers()[AndroidClientModel.getClientModel().getUserId()];
+			WWUser user = getUsers()[ClientModel.getClientModel().getUserId()];
 			behaviorThread.queue("stopAvatarAction", null /* object */, user, params);
 			// Note: currently behavior thread expects null for object of action
 		}
@@ -1410,11 +1409,11 @@ public class WWWorld extends WWEntity implements IRenderable, ClientModelChanged
 	}
 
 	public void showBannerAds() {
-		AndroidClientModel.getClientModel().showBannerAds();
+		ClientModel.getClientModel().showBannerAds();
 	}
 
 	public void hideBannerAds() {
-		AndroidClientModel.getClientModel().hideBannerAds();
+		ClientModel.getClientModel().hideBannerAds();
 	}
 
 	private boolean determinedShadowSupport;

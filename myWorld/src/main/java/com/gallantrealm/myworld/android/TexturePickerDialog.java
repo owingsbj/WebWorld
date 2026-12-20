@@ -116,7 +116,7 @@ public class TexturePickerDialog extends Dialog {
 				intent.setAction(Intent.ACTION_GET_CONTENT);
 				context.startActivityForResult(Intent.createChooser(intent, "Complete action using"), 0);
 
-				ClientModel clientModel = AndroidClientModel.getClientModel();
+				ClientModel clientModel = ClientModel.getClientModel();
 				clientModel.lastTexturePickerDialog = TexturePickerDialog.this;
 			}
 		});
