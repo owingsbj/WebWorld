@@ -1,46 +1,16 @@
 package com.gallantrealm.myworld.client.model;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.prefs.Preferences;
-import com.amazon.device.ads.AdRegistration;
-import com.android.billingclient.api.AcknowledgePurchaseParams;
-import com.android.billingclient.api.AcknowledgePurchaseResponseListener;
-import com.android.billingclient.api.BillingClient;
-import com.android.billingclient.api.BillingClient.BillingResponseCode;
-import com.android.billingclient.api.BillingClient.SkuType;
-import com.android.billingclient.api.BillingClientStateListener;
-import com.android.billingclient.api.BillingFlowParams;
-import com.android.billingclient.api.BillingResult;
-import com.android.billingclient.api.Purchase;
-import com.android.billingclient.api.PurchasesUpdatedListener;
-import com.android.billingclient.api.SkuDetails;
-import com.android.billingclient.api.SkuDetailsParams;
-import com.android.billingclient.api.SkuDetailsResponseListener;
-import com.gallantrealm.android.HttpFileCache;
-import com.gallantrealm.android.MessageDialog;
 import com.gallantrealm.myworld.FastMath;
-import com.gallantrealm.myworld.android.AdDialog;
-import com.gallantrealm.myworld.android.BuildConfig;
-import com.gallantrealm.myworld.android.GallantActivity;
-import com.gallantrealm.myworld.android.PauseAction;
-import com.gallantrealm.myworld.android.R;
-import com.gallantrealm.myworld.android.ShowWorldActivity;
+import com.gallantrealm.myworld.android.AndroidPlatformFunctions;
 import com.gallantrealm.myworld.android.TexturePickerDialog;
-import com.gallantrealm.myworld.android.themes.DefaultTheme;
 import com.gallantrealm.myworld.android.themes.Theme;
 import com.gallantrealm.myworld.communication.ClientRequest;
 import com.gallantrealm.myworld.communication.Communications;
@@ -70,23 +40,8 @@ import com.gallantrealm.myworld.model.WWWorld;
 import com.gallantrealm.myworld.server.MyWorldServer;
 import android.app.Activity;
 import android.content.Context;
-import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
-import android.graphics.Bitmap.CompressFormat;
-import android.graphics.Bitmap.Config;
-import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
-import android.hardware.Sensor;
-import android.hardware.SensorManager;
-import android.media.MediaPlayer;
-import android.os.Environment;
-import android.os.PowerManager;
-import android.os.Vibrator;
-import android.preference.PreferenceManager;
-import android.util.Log;
-import android.view.InputDevice;
-import uk.co.labbookpages.WavFile;
 
 /**
  * This class maintains information shared within the client. Controls and actions in the client act upon the data in this model. Other views, control panels,
@@ -112,7 +67,6 @@ public class ClientModel {
 
 	private static final int NSCORES = 24;
 	private static final int NAVATARS = 24;
-	static final String SKU_FULL_VERSION = "fullversion";
 	public static final int MAX_LOG_LINES = 5;
 
 	// Preferences variables. These are kept in statics just in case they cannot be saved to preferences.
@@ -218,10 +172,8 @@ public class ClientModel {
 
 	private RepeatAvatarActionThread repeatAvatarActionThread;
 
+	private final IPlatformFunctions platformFunctions;
 	private MyWorldServer localServer;
-	private int nSongPlayers;
-	private MediaPlayer dialogSong;
-	private int nDialogSongPlayers;
 	private String categoryName;
 	private String worldName;
 	private String worldClassName;
@@ -243,7 +195,6 @@ public class ClientModel {
 	private final String[] avatarDisplayNames = new String[NAVATARS];
 	private String flashMessage;
 	private boolean blink;
-	private Activity context;
 	private boolean alwaysStartAsNew;
 	private boolean alwaysStartAsOld;
 	private boolean simpleRendering;
@@ -259,15 +210,6 @@ public class ClientModel {
 	private String sharedServer;
 	private boolean showDebugLogging;
 	boolean testedOpenGL;
-	int songId;
-	MediaPlayer songPlayer;
-
-	private String themeName = "com.gallantrealm.myworld.android.themes.DefaultTheme";
-	private Theme theme = new DefaultTheme();
-	Typeface typeface;
-
-	BillingClient billingClient;
-	boolean billingClientConnected;
 
 	public TexturePickerDialog lastTexturePickerDialog;
 
@@ -275,6 +217,7 @@ public class ClientModel {
 
 	// Constructor
 	public ClientModel() {
+		platformFunctions = new AndroidPlatformFunctions();
 		listeners = new ArrayList<ClientModelChangedListener>();
 		try {
 			preferences = Preferences.userNodeForPackage(this.getClass());
@@ -1176,7 +1119,7 @@ public class ClientModel {
 		if (world == null || world.getAvatarActions() == null || actionId >= world.getAvatarActions().length) {
 			return;
 		}
-		if (world.getAvatarActions()[actionId] instanceof PauseAction) {
+		if (platformFunctions.isPauseAction(world.getAvatarActions()[actionId])) {
 			world.getAvatarActions()[actionId].start();
 		} else {
 			if (world.getAvatarActions()[actionId] == null) {
@@ -1207,7 +1150,7 @@ public class ClientModel {
 	}
 
 	public void startWorldAction(int action) {
-		if (world != null && action < world.getWorldActions().length && world.getWorldActions()[action] instanceof PauseAction) {
+		if (world != null && action < world.getWorldActions().length && platformFunctions.isPauseAction(world.getWorldActions()[action])) {
 			world.getWorldActions()[action].start();
 		} else {
 			if (world == null || action >= world.getWorldActions().length) {
@@ -1261,97 +1204,96 @@ public class ClientModel {
 	}
 
 	public void loadPreferences(Activity context) {
-		this.context = context;
+		platformFunctions.setContext(context);
 
-		SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-		preferencesVersion = preferences.getInt("preferencesVersion", 1);
-		avatarName = preferences.getString("avatarName", context.getString(R.string.defaultAvatarName));
-		worldName = preferences.getString("worldName", context.getString(R.string.defaultWorldName));
-		worldClassName = preferences.getString("worldClassName", context.getString(R.string.defaultWorldClassName));
+		platformFunctions.beginReadPreferences(context);
+		preferencesVersion = platformFunctions.getPreferenceInt("preferencesVersion", 1);
+		avatarName = platformFunctions.getPreferenceString("avatarName", platformFunctions.getDefaultAvatarName(context));
+		worldName = platformFunctions.getPreferenceString("worldName", platformFunctions.getDefaultWorldName(context));
+		worldClassName = platformFunctions.getPreferenceString("worldClassName", platformFunctions.getDefaultWorldClassName(context));
 		if (worldClassName.equals("")) {
 			worldClassName = worldName;
 		}
-		playMusic = preferences.getBoolean("playMusic", true);
-		playSoundEffects = preferences.getBoolean("playSoundEffects", true);
-		vibration = preferences.getBoolean("vibration", true);
-		useSensors = preferences.getBoolean("useSensors", false);
-		useScreenControl = preferences.getBoolean("showScreenControls", true);
-		controlOnLeft = preferences.getBoolean("controlOnLeft", true);
-		controlSensitivity = preferences.getFloat("controlSensitivity", 0.5f);
-		stereoscopic = preferences.getBoolean("stereoscopic", false);
+		playMusic = platformFunctions.getPreferenceBoolean("playMusic", true);
+		playSoundEffects = platformFunctions.getPreferenceBoolean("playSoundEffects", true);
+		vibration = platformFunctions.getPreferenceBoolean("vibration", true);
+		useSensors = platformFunctions.getPreferenceBoolean("useSensors", false);
+		useScreenControl = platformFunctions.getPreferenceBoolean("showScreenControls", true);
+		controlOnLeft = platformFunctions.getPreferenceBoolean("controlOnLeft", true);
+		controlSensitivity = platformFunctions.getPreferenceFloat("controlSensitivity", 0.5f);
+		stereoscopic = platformFunctions.getPreferenceBoolean("stereoscopic", false);
 		if (preferencesVersion == 0) {
 			simpleRendering = false;
 		} else {
-			simpleRendering = preferences.getBoolean("simpleRendering", false);
+			simpleRendering = platformFunctions.getPreferenceBoolean("simpleRendering", false);
 		}
-		fullVersion = preferences.getBoolean("fullVersion", "true".equals(context.getString(R.string.fullVersion)));
-		powerSaver = preferences.getBoolean("powerSaver", false);
-		playCount = preferences.getInt("playCount", 0);
-		lastPlayTime = preferences.getLong("lastPlayTime", 0);
+		fullVersion = platformFunctions.getPreferenceBoolean("fullVersion", platformFunctions.isDefaultFullVersion(context));
+		powerSaver = platformFunctions.getPreferenceBoolean("powerSaver", false);
+		playCount = platformFunctions.getPreferenceInt("playCount", 0);
+		lastPlayTime = platformFunctions.getPreferenceLong("lastPlayTime", 0);
 		for (int i = 0; i < NSCORES; i++) {
-			scores[i] = preferences.getInt("score" + i, 0);
-			levels[i] = preferences.getInt("level" + i, 0);
-			times[i] = preferences.getInt("time" + i, 0);
-			unlocked[i] = preferences.getBoolean("unlocked" + i, false);
+			scores[i] = platformFunctions.getPreferenceInt("score" + i, 0);
+			levels[i] = platformFunctions.getPreferenceInt("level" + i, 0);
+			times[i] = platformFunctions.getPreferenceInt("time" + i, 0);
+			unlocked[i] = platformFunctions.getPreferenceBoolean("unlocked" + i, false);
 		}
 		for (int i = 0; i < NAVATARS; i++) {
-			avatarDisplayNames[i] = preferences.getString("avatarDisplayName" + i, null);
+			avatarDisplayNames[i] = platformFunctions.getPreferenceString("avatarDisplayName" + i, null);
 		}
-		localFolder = preferences.getString("localFolder", Environment.getExternalStorageDirectory().toString() + "/webworlds");
-		sharedServer = preferences.getString("sharedServer", "");
+		localFolder = platformFunctions.getPreferenceString("localFolder", platformFunctions.getDefaultLocalFolder());
+		sharedServer = platformFunctions.getPreferenceString("sharedServer", "");
 		if (sharedServer == null || sharedServer.length() == 0) {
 			sharedServer = "https://owingsbj.github.io/webworlds";
 		}
-		showDebugLogging = preferences.getBoolean("showDebugLogging", false);
-		frameRate = preferences.getInt("frameRate", 30);
-		displayActualFrameRate = preferences.getBoolean("displayActualFrameRate", false);
+		showDebugLogging = platformFunctions.getPreferenceBoolean("showDebugLogging", false);
+		frameRate = platformFunctions.getPreferenceInt("frameRate", 30);
+		displayActualFrameRate = platformFunctions.getPreferenceBoolean("displayActualFrameRate", false);
 	}
 
 	public void setContext(Activity context) {
-		this.context = context;
+		platformFunctions.setContext(context);
 	}
 
 	public Activity getContext() {
-		return context;
+		return (Activity) platformFunctions.getContext();
 	}
 
 	public void savePreferences(Context context) {
-		SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-		SharedPreferences.Editor editor = preferences.edit();
-		editor.putInt("preferencesVersion", 1);
-		editor.putString("avatarName", avatarName);
-		editor.putString("worldName", worldName);
-		editor.putString("worldClassName", worldClassName);
-		editor.putBoolean("playMusic", playMusic);
-		editor.putBoolean("playSoundEffects", playSoundEffects);
-		editor.putBoolean("vibration", vibration);
-		editor.putBoolean("useSensors", useSensors);
-		editor.putBoolean("showScreenControls", useScreenControl);
-		editor.putBoolean("controlOnLeft", controlOnLeft);
-		editor.putFloat("controlSensitivity", controlSensitivity);
-		editor.putBoolean("stereoscopic", stereoscopic);
-		editor.putBoolean("simpleRendering", simpleRendering);
+		platformFunctions.beginWritePreferences(context);
+		platformFunctions.putPreferenceInt("preferencesVersion", 1);
+		platformFunctions.putPreferenceString("avatarName", avatarName);
+		platformFunctions.putPreferenceString("worldName", worldName);
+		platformFunctions.putPreferenceString("worldClassName", worldClassName);
+		platformFunctions.putPreferenceBoolean("playMusic", playMusic);
+		platformFunctions.putPreferenceBoolean("playSoundEffects", playSoundEffects);
+		platformFunctions.putPreferenceBoolean("vibration", vibration);
+		platformFunctions.putPreferenceBoolean("useSensors", useSensors);
+		platformFunctions.putPreferenceBoolean("showScreenControls", useScreenControl);
+		platformFunctions.putPreferenceBoolean("controlOnLeft", controlOnLeft);
+		platformFunctions.putPreferenceFloat("controlSensitivity", controlSensitivity);
+		platformFunctions.putPreferenceBoolean("stereoscopic", stereoscopic);
+		platformFunctions.putPreferenceBoolean("simpleRendering", simpleRendering);
 		if (fullVersion) {
-			editor.putBoolean("fullVersion", fullVersion);
+			platformFunctions.putPreferenceBoolean("fullVersion", fullVersion);
 		}
-		editor.putBoolean("powerSaver", powerSaver);
-		editor.putInt("playCount", playCount);
-		editor.putLong("lastPlayTime", lastPlayTime);
+		platformFunctions.putPreferenceBoolean("powerSaver", powerSaver);
+		platformFunctions.putPreferenceInt("playCount", playCount);
+		platformFunctions.putPreferenceLong("lastPlayTime", lastPlayTime);
 		for (int i = 0; i < NSCORES; i++) {
-			editor.putInt("score" + i, scores[i]);
-			editor.putInt("level" + i, levels[i]);
-			editor.putInt("time" + i, times[i]);
-			editor.putBoolean("unlocked" + i, unlocked[i]);
+			platformFunctions.putPreferenceInt("score" + i, scores[i]);
+			platformFunctions.putPreferenceInt("level" + i, levels[i]);
+			platformFunctions.putPreferenceInt("time" + i, times[i]);
+			platformFunctions.putPreferenceBoolean("unlocked" + i, unlocked[i]);
 		}
 		for (int i = 0; i < NAVATARS; i++) {
-			editor.putString("avatarDisplayName" + i, avatarDisplayNames[i]);
+			platformFunctions.putPreferenceString("avatarDisplayName" + i, avatarDisplayNames[i]);
 		}
-		editor.putString("localFolder", localFolder);
-		editor.putString("sharedServer", sharedServer);
-		editor.putBoolean("showDebugLogging", showDebugLogging);
-		editor.putInt("frameRate", frameRate);
-		editor.putBoolean("displayActualFrameRate",  displayActualFrameRate);
-		editor.commit();
+		platformFunctions.putPreferenceString("localFolder", localFolder);
+		platformFunctions.putPreferenceString("sharedServer", sharedServer);
+		platformFunctions.putPreferenceBoolean("showDebugLogging", showDebugLogging);
+		platformFunctions.putPreferenceInt("frameRate", frameRate);
+		platformFunctions.putPreferenceBoolean("displayActualFrameRate", displayActualFrameRate);
+		platformFunctions.commitPreferences();
 	}
 
 	public int getPlayCount() {
@@ -1373,45 +1315,11 @@ public class ClientModel {
 	}
 
 	public void playSong(int songId) {
-		if (this.songId != songId) {
-			if (songPlayer != null) {
-				if (songPlayer.isPlaying()) {
-					songPlayer.stop();
-				}
-				songPlayer.reset();
-				songPlayer.release();
-				songPlayer = null;
-			}
-			this.songId = songId;
-		}
-		if (songPlayer == null) {
-			songPlayer = MediaPlayer.create(getContext(), this.songId);
-			if (songPlayer == null) {
-				return;
-			}
-			songPlayer.setLooping(true);
-			songPlayer.setVolume(1f, 1f);
-		}
-		nSongPlayers++;
-		if (nSongPlayers == 1) {
-			if (isPlayMusic()) {
-				songPlayer.start();
-			}
-		}
+		platformFunctions.playSong(songId, isPlayMusic());
 	}
 
 	public synchronized void stopSong() {
-		if (songPlayer != null) {
-			nSongPlayers--;
-			if (nSongPlayers == 0) {
-				if (songPlayer.isPlaying()) {
-					songPlayer.stop();
-				}
-				songPlayer.reset();
-				songPlayer.release();
-				songPlayer = null;
-			}
-		}
+		platformFunctions.stopSong();
 	}
 
 	public MyWorldServer getLocalServer() {
@@ -1473,8 +1381,7 @@ public class ClientModel {
 	}
 
 	public boolean isScreenOn() {
-		PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-		return pm.isInteractive();
+		return platformFunctions.isScreenOn();
 	}
 
 	public void setPlayMusic(boolean playMusic) {
@@ -1498,27 +1405,15 @@ public class ClientModel {
 	}
 	
 	public boolean canUseScreenControl() {
-		if (context.getString(R.string.supportsScreenController).equals("true") && context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
-			return true;
-		} else {
-			return false;
-		}
+		return platformFunctions.canUseScreenControl();
 	}
 
 	public boolean canUseSensors() {
-		SensorManager sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
-		if (sensorManager == null) {
-			return false;
-		}
-		List<Sensor> gameSensors = sensorManager.getSensorList(Sensor.TYPE_GAME_ROTATION_VECTOR);
-		if (gameSensors != null && gameSensors.size() > 0) {
-			return true;
-		}
-		return false;
+		return platformFunctions.canUseSensors();
 	}
 
 	public boolean useSensors() {
-		return useSensors && canUseSensors() && !useGamepad(context);
+		return useSensors && canUseSensors() && !useGamepad(getContext());
 	}
 
 	public void setUseSensors(boolean useSensors) {
@@ -1526,17 +1421,7 @@ public class ClientModel {
 	}
 
 	public boolean useGamepad(Context context) {
-		int[] deviceIds = InputDevice.getDeviceIds();
-		for (int deviceId : deviceIds) {
-			InputDevice dev = InputDevice.getDevice(deviceId);
-			int sources = dev.getSources();
-			// Verify that the device has gamepad buttons, control sticks, or both.
-			if (((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) || ((sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK)) {
-				// This device is a game controller.
-				return true;
-			}
-		}
-		return false;
+		return platformFunctions.useGamepad(context);
 	}
 
 	public void calibrateSensors() {
@@ -1673,72 +1558,13 @@ public class ClientModel {
 	}
 
 	public void buyFullVersion(Activity activity) {
-		try {
-			//		if (billingClient == null) {
-			Log.d("ClientModel", "initializing billing client");
-			billingClient = BillingClient.newBuilder(this.context).setListener(new PurchasesUpdatedListener() {
-				public void onPurchasesUpdated(final BillingResult billingResult, final List<Purchase> purchases) {
-					Log.d("ClientModel", ">> onPurchasesUpdated");
-					if (billingResult.getResponseCode() == BillingResponseCode.OK  && purchases != null && purchases.size() >= 1) {
-						activity.runOnUiThread(new Runnable() {
-							public void run() {
-								setFullVersion(true);
-								savePreferences(activity.getBaseContext());
-								Purchase purchase = purchases.get(0);
-								AcknowledgePurchaseParams acknowledgePurchaseParams =
-										AcknowledgePurchaseParams.newBuilder()
-												.setPurchaseToken(purchase.getPurchaseToken())
-												.build();
-								billingClient.acknowledgePurchase(acknowledgePurchaseParams, new AcknowledgePurchaseResponseListener() {
-									public void onAcknowledgePurchaseResponse(BillingResult billingResult) {
-										Log.d("ClientModel", "Purchase acknowledged: "+billingResult.getResponseCode());
-									}
-								});
-								if (context != null) {
-									new MessageDialog(context, "Purchase Success", "Thanks for purchasing!  Restart the app to enable all features.", null).show();
-								}
-							}
-						});
-					} else if (billingResult.getResponseCode() == BillingResponseCode.ITEM_ALREADY_OWNED) {
-						activity.runOnUiThread(new Runnable() {
-							public void run() {
-								setFullVersion(true);
-								savePreferences(activity.getBaseContext());
-								if (context != null) {
-									new MessageDialog(context, "Purchase Success", "You already own the full version!  Restart the app to enable all features.", null).show();
-								}
-							}
-						});
-					} else if (billingResult.getResponseCode() == BillingResponseCode.USER_CANCELED) {
-						// nothing to do.. user cancelled
-					} else {
-						Log.d("ClientModel", "Purchase Failed: " + billingResult.getResponseCode() + " " + billingResult.getDebugMessage());
-//							// Note: No need to show an error as Google Play's error dialog is better.
-					}
-					Log.d("ClientModel", "<< onPurchasesUpdated");
-				}
-			}).enablePendingPurchases().build();
-			//		}
-//			if (!billingClientConnected) {
-			Log.d("ClientModel", "connecting to google play billing");
-			billingClient.startConnection(new BillingClientStateListener() {
-				public void onBillingSetupFinished(BillingResult arg0) {
-					billingClientConnected = true;
-					querySkuDetails(activity);
-				}
-				public void onBillingServiceDisconnected() {
-					billingClientConnected = false;
-				}
-			});
-//			} else {
-//				querySkuDetails();
-//			}
-		} catch (Exception e) {
-			e.printStackTrace();
-			if (context != null) {
-				new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
+		platformFunctions.buyFullVersion(activity, new Runnable() {
+			@Override
+			public void run() {
+				setFullVersion(true);
+				savePreferences(activity.getBaseContext());
 			}
-		}
+		});
 	}
 
 
@@ -1751,28 +1577,12 @@ public class ClientModel {
 	}
 
 	public boolean canShowAds() {
-		if (isChromebook()) {
-			return false;
-		}
-		return ((isAmazon() || isGoogle()) && !context.getString(R.string.amazonappkey).equals("")) //
-				|| (isGoogle() && !context.getString(R.string.admobid).equals(""));
+		return platformFunctions.canShowAds(isAmazon(), isGoogle());
 	}
 
 	public void initAds() {
 		if (!isFullVersion()) {
-			try {
-				if (context.getString(R.string.amazonappkey).length() > 0) { // prepare for amazon ads
-					System.out.println("Registering for Amazon ads.");
-					if (BuildConfig.DEBUG) {
-						AdRegistration.enableTesting(true);
-						AdRegistration.enableLogging(true);
-					}
-					AdRegistration.setAppKey(context.getString(R.string.amazonappkey));
-					AdRegistration.registerApp(context);
-				}
-			} catch (Throwable e) {
-				e.printStackTrace();
-			}
+			platformFunctions.initAds();
 		}
 	}
 
@@ -1789,7 +1599,7 @@ public class ClientModel {
 	}
 
 	public boolean isChromebook() {
-		return context.getPackageManager().hasSystemFeature("org.chromium.arc.device_management");
+		return platformFunctions.isChromebook();
 	}
 
 	public boolean isWorldUnlocked(int i) {
@@ -1804,7 +1614,7 @@ public class ClientModel {
 
 	public void setWorldUnlocked(int i) {
 		unlocked[i - 1] = true;
-		savePreferences(context);
+		savePreferences(getContext());
 	}
 
 	/**
@@ -1819,7 +1629,7 @@ public class ClientModel {
 			}
 		}
 		unlocked[i - 1] = true;
-		savePreferences(context);
+		savePreferences(getContext());
 	}
 
 	public void setAllWorldsUnlocked() {
@@ -1828,7 +1638,7 @@ public class ClientModel {
 				unlocked[j] = true;
 			}
 		}
-		savePreferences(context);
+		savePreferences(getContext());
 	}
 
 	public void setFullVersion(boolean fullVersion) {
@@ -1837,21 +1647,16 @@ public class ClientModel {
 	}
 
 	public void showBannerAds() {
-		if (context instanceof ShowWorldActivity && context.getString(R.string.showBannerAds).equals("true")) {
-			((ShowWorldActivity) context).showBannerAd();
-		}
+		platformFunctions.showBannerAds();
 	}
 
 	public void hideBannerAds() {
-		if (context instanceof ShowWorldActivity) {
-			((ShowWorldActivity) context).hideBannerAd();
-		}
+		platformFunctions.hideBannerAds();
 	}
 
 	public void showPopupAd() {
-		if (context.getString(R.string.showPopupAds).equals("true") && !isFullVersion()) {
-			System.out.println("POPUP AD!!!!!");
-			new AdDialog(context).show();
+		if (!isFullVersion()) {
+			platformFunctions.showPopupAd();
 		}
 	}
 
@@ -1860,33 +1665,19 @@ public class ClientModel {
 	}
 
 	public void setThemeName(String themeName) {
-		this.themeName = themeName;
-		try {
-			this.theme = (Theme) this.getClass().getClassLoader().loadClass(themeName).getDeclaredConstructor().newInstance();
-			typeface = null;
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
+		platformFunctions.setThemeName(themeName);
 	}
 
 	public String getThemeName() {
-		return themeName;
+		return platformFunctions.getThemeName();
 	}
 
 	public Theme getTheme() {
-		return theme;
+		return (Theme) platformFunctions.getTheme();
 	}
 
 	public Typeface getTypeface(Context context) {
-		if (typeface == null) {
-			try {
-				String font = getTheme().font;
-				typeface = Typeface.createFromAsset(context.getAssets(), font);
-			} catch (Throwable e) {
-				System.err.println("Could not create typeface for app.");
-			}
-		}
-		return typeface;
+		return (Typeface) platformFunctions.getTypeface(context);
 	}
 
 	public Object getProperty(String propertyName) {
@@ -1900,30 +1691,7 @@ public class ClientModel {
 	 * @return
 	 */
 	public Bitmap loadBitmap(String fileName) {
-		Bitmap bitmap = null;
-		try {
-			File file = new File(getContext().getFilesDir(), fileName);
-			if (!file.exists()) {
-				// create a new bitmap, set to white
-				bitmap = Bitmap.createBitmap(512, 512, Config.RGB_565);
-				for (int i = 0; i < 512; i++) {
-					for (int j = 0; j < 512; j++) {
-						bitmap.setPixel(i, j, 0xFFFFFFFF);
-					}
-				}
-				saveBitmap(bitmap, fileName);
-			}
-			InputStream inStream = new BufferedInputStream(new FileInputStream(file), 65536);
-			Bitmap tbitmap = BitmapFactory.decodeStream(inStream);
-			inStream.close();
-			bitmap = tbitmap.copy(tbitmap.getConfig(), true);
-			tbitmap.recycle();
-			// bitmap = tbitmap;
-
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
-		return bitmap;
+		return (Bitmap) platformFunctions.loadBitmap(fileName);
 	}
 
 	/**
@@ -1933,17 +1701,7 @@ public class ClientModel {
 	 * @param fileName
 	 */
 	public void saveBitmap(Bitmap bitmap, String fileName) {
-		try {
-			File file = new File(getContext().getFilesDir(), fileName);
-			if (file.exists()) {
-				file.delete();
-			}
-			OutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), 65536);
-			bitmap.compress(CompressFormat.PNG, 100, outStream);
-			outStream.close();
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
+		platformFunctions.saveBitmap(bitmap, fileName);
 	}
 
 	/**
@@ -1953,41 +1711,7 @@ public class ClientModel {
 	 * @return
 	 */
 	public double[] loadWave(String fileName, boolean external) throws Exception {
-		System.out.println("Loading wav file: " + fileName);
-		File file;
-		if (fileName.startsWith("file:")) { // via an external url
-			file = new File(fileName.substring(7));
-		} else if (fileName.startsWith("/")) { // full path file
-			file = new File(fileName);
-		} else { // within the application
-			if (external) {
-				try {
-					file = new File(getContext().getExternalFilesDir(null), fileName);
-				} catch (Exception e) {
-					file = new File(getContext().getFilesDir(), fileName);
-				}
-			} else {
-				file = new File(getContext().getFilesDir(), fileName);
-			}
-		}
-		InputStream is;
-		long len;
-		if (file.exists()) {
-			is = new FileInputStream(file);
-			len = file.length();
-		} else {
-			// if file not found, perhaps it has a built-in replacement, so try assets
-			System.out.println("Looking for wav in assets");
-			file = null;
-			fileName = trimName(fileName);
-			is = context.getAssets().open(fileName);
-			len = context.getAssets().openFd(fileName).getLength();
-		}
-		WavFile wavFile = WavFile.openWavFile(is, len);
-		int waveLength = Math.min((int) wavFile.getNumFrames(), 1000000);
-		double[] wave = new double[waveLength];
-		wavFile.readFramesMono(wave, waveLength);
-		return wave;
+		return platformFunctions.loadWave(fileName, external);
 	}
 
 	public Object loadObject(String fileName) {
@@ -1995,46 +1719,7 @@ public class ClientModel {
 	}
 
 	public InputStream loadFile(String fileName, boolean external) {
-		InputStream inStream = null;
-		if (fileName.startsWith("http:") || fileName.startsWith("https:")) { // via web url
-			try {
-				File file = HttpFileCache.getFile(fileName, getContext());
-				if (file != null) {
-					inStream = new FileInputStream(file);
-				}
-			} catch (Exception e) {
-				System.err.println("ClientModel.loadFile: " + e.getMessage());
-			}
-		} else if (fileName.startsWith("file:")) { // via an external url
-			try {
-				File file = new File(fileName.substring(7));
-				inStream = new FileInputStream(file);
-			} catch (Exception e) {
-			}
-		} else { // within the application
-			if (external && getContext().getExternalFilesDir(null) != null) { // external file
-				try {
-					File file = new File(getContext().getExternalFilesDir(null), fileName);
-					inStream = new FileInputStream(file);
-				} catch (Exception e) {
-				}
-			}
-			if (inStream == null) { // internal file
-				try {
-					File file = new File(getContext().getFilesDir(), fileName);
-					inStream = new FileInputStream(file);
-				} catch (Exception e) {
-				}
-			}
-			// if file not found, it is a built-in. so try asset
-			if (inStream == null) {
-				try {
-					inStream = context.getAssets().open(fileName.trim());
-				} catch (Exception e) {
-				}
-			}
-		}
-		return inStream;
+		return platformFunctions.loadFile(fileName, external);
 	}
 
 	/**
@@ -2044,46 +1729,7 @@ public class ClientModel {
 	 * @return
 	 */
 	public Object loadObject(String fileName, boolean external) {
-		Object object = null;
-		if (fileName.startsWith("file:")) { // via an external url
-			try {
-				File file = new File(fileName.substring(7));
-				ObjectInputStream inStream = new ObjectInputStream(new FileInputStream(file));
-				object = inStream.readObject();
-				inStream.close();
-			} catch (Exception e) {
-			}
-		} else { // within the application
-			if (external && getContext().getExternalFilesDir(null) != null) { // external file
-				try {
-					File file = new File(getContext().getExternalFilesDir(null), fileName);
-					ObjectInputStream inStream = new ObjectInputStream(new FileInputStream(file));
-					object = inStream.readObject();
-					inStream.close();
-				} catch (Exception e) {
-				}
-			}
-			if (object == null) { // internal file
-				try {
-					File file = new File(getContext().getFilesDir(), fileName);
-					ObjectInputStream inStream = new ObjectInputStream(new FileInputStream(file));
-					object = inStream.readObject();
-					inStream.close();
-				} catch (Exception e) {
-				}
-			}
-			// if file not found, it is a built-in. so try asset
-			if (object == null) {
-				try {
-					InputStream is = context.getAssets().open(fileName.trim());
-					ObjectInputStream inStream = new ObjectInputStream(is);
-					object = inStream.readObject();
-					inStream.close();
-				} catch (Exception e) {
-				}
-			}
-		}
-		return object;
+		return platformFunctions.loadObject(fileName, external);
 	}
 
 	public void deleteObject(String fileName) {
@@ -2091,21 +1737,7 @@ public class ClientModel {
 	}
 
 	public void deleteObject(String fileName, boolean external) {
-		try {
-			File file;
-			if (fileName.startsWith("file:")) { // an external file
-				file = new File(fileName.substring(7));
-			} else { // within the application
-				if (external && getContext().getExternalFilesDir(null) != null) {
-					file = new File(getContext().getExternalFilesDir(null), fileName);
-				} else {
-					file = new File(getContext().getFilesDir(), fileName);
-				}
-			}
-			file.delete();
-		} catch (Exception e) {
-			e.printStackTrace();
-		}
+		platformFunctions.deleteObject(fileName, external);
 	}
 
 	public void saveObject(Object object, String fileName) {
@@ -2116,59 +1748,14 @@ public class ClientModel {
 	 * Saves an object to app-local files. The object needs to be serializable
 	 */
 	public void saveObject(Object object, String fileName, boolean external) {
-		boolean saved = false;
-		if (external && getContext().getExternalFilesDir(null) != null) {
-			try {
-				File file = new File(getContext().getExternalFilesDir(null), fileName);
-				if (file.exists()) {
-					file.delete();
-				}
-				ObjectOutputStream outStream = new ObjectOutputStream(new FileOutputStream(file));
-				outStream.writeObject(object);
-				outStream.close();
-				saved = true;
-			} catch (Exception e) {
-				e.printStackTrace();
-			}
-		}
-		if (!saved) {
-			try {
-				File file = new File(getContext().getFilesDir(), fileName);
-				if (file.exists()) {
-					file.delete();
-				}
-				ObjectOutputStream outStream = new ObjectOutputStream(new FileOutputStream(file));
-				outStream.writeObject(object);
-				outStream.close();
-				saved = true;
-			} catch (Exception e) {
-				e.printStackTrace();
-			}
-		}
+		platformFunctions.saveObject(object, fileName, external);
 	}
 
 	/**
 	 * Exports an object to sdcard storage.
 	 */
 	public File exportObject(Object object, String fileName) {
-		File file;
-		try {
-			File appDir = new File(Environment.getExternalStorageDirectory() + "/Android/data/" + context.getApplicationInfo().packageName);
-			if (!appDir.exists()) {
-				appDir.mkdir();
-			}
-			file = new File(appDir, fileName);
-			if (file.exists()) {
-				file.delete();
-			}
-			ObjectOutputStream outStream = new ObjectOutputStream(new FileOutputStream(file));
-			outStream.writeObject(object);
-			outStream.close();
-		} catch (Exception e) {
-			e.printStackTrace();
-			return null;
-		}
-		return file;
+		return platformFunctions.exportObject(object, fileName);
 	}
 
 	public boolean isCustomizeMode() {
@@ -2183,62 +1770,7 @@ public class ClientModel {
 		if (!isWorldUnlocked(worldNum)) {
 			return false;
 		}
-		int id = 0;
-		if (worldNum == 1) {
-			id = R.string.world1customizable;
-		} else if (worldNum == 2) {
-			id = R.string.world2customizable;
-		} else if (worldNum == 3) {
-			id = R.string.world3customizable;
-		} else if (worldNum == 4) {
-			id = R.string.world4customizable;
-		} else if (worldNum == 5) {
-			id = R.string.world5customizable;
-		} else if (worldNum == 6) {
-			id = R.string.world6customizable;
-		} else if (worldNum == 7) {
-			id = R.string.world7customizable;
-		} else if (worldNum == 8) {
-			id = R.string.world8customizable;
-		} else if (worldNum == 9) {
-			id = R.string.world9customizable;
-		} else if (worldNum == 10) {
-			id = R.string.world10customizable;
-		} else if (worldNum == 11) {
-			id = R.string.world11customizable;
-		} else if (worldNum == 12) {
-			id = R.string.world12customizable;
-		} else if (worldNum == 13) {
-			id = R.string.world13customizable;
-		} else if (worldNum == 14) {
-			id = R.string.world14customizable;
-		} else if (worldNum == 15) {
-			id = R.string.world15customizable;
-		} else if (worldNum == 16) {
-			id = R.string.world16customizable;
-		} else if (worldNum == 17) {
-			id = R.string.world17customizable;
-		} else if (worldNum == 18) {
-			id = R.string.world18customizable;
-		} else if (worldNum == 19) {
-			id = R.string.world19customizable;
-		} else if (worldNum == 20) {
-			id = R.string.world20customizable;
-		} else if (worldNum == 21) {
-			id = R.string.world21customizable;
-		} else if (worldNum == 22) {
-			id = R.string.world22customizable;
-		} else if (worldNum == 23) {
-			id = R.string.world23customizable;
-		} else if (worldNum == 24) {
-			id = R.string.world24customizable;
-		} else {
-			return false;
-		}
-		if (context == null) {
-			return false;
-		}
-		return "true".equals(context.getString(id));
+		return platformFunctions.isWorldCustomizable(worldNum);
 	}
 
 	public String getAvatarDisplayName(int avatarNum, String name) {
@@ -2254,24 +1786,17 @@ public class ClientModel {
 
 	public void vibrate(int milliseconds) {
 		if (isVibration()) {
-			Vibrator vibrator = (Vibrator) context.getSystemService(Activity.VIBRATOR_SERVICE);
-			if (vibrator != null) {
-				vibrator.vibrate(milliseconds);
-			}
+			platformFunctions.vibrate(milliseconds);
 		}
 	}
 
 	public boolean hasTouchScreen() {
-		PackageManager pm = context.getPackageManager();
-		if (pm.hasSystemFeature(PackageManager.FEATURE_FAKETOUCH)) {
-			return true;
-		}
-		return false;
+		return platformFunctions.hasTouchScreen();
 	}
 
 	public void setLocalFolder(String localFolder) {
 		this.localFolder = localFolder;
-		savePreferences(this.context);
+		savePreferences(getContext());
 	}
 
 	public String getLocalFolder() {
@@ -2292,7 +1817,7 @@ public class ClientModel {
 
 	public void setSharedServer(String sharedServer) {
 		this.sharedServer = sharedServer;
-		savePreferences(this.context);
+		savePreferences(getContext());
 	}
 
 	public String getSharedServer() {
@@ -2366,59 +1891,6 @@ public class ClientModel {
 
 		public void safeStop() {
 			stop = true;
-		}
-	}
-
-	private void querySkuDetails(Activity activity) {
-		Log.d("ClientModel", "querying sku details");
-		List<String> skuList = new ArrayList<>();
-		skuList.add(SKU_FULL_VERSION);
-		SkuDetailsParams.Builder params = SkuDetailsParams.newBuilder();
-		params.setSkusList(skuList).setType(SkuType.INAPP);
-		billingClient.querySkuDetailsAsync(params.build(), new SkuDetailsResponseListener() {
-			public void onSkuDetailsResponse(final BillingResult billingResult, List<SkuDetails> skuDetailsList) {
-				if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
-					SkuDetails skuDetails = skuDetailsList.get(0);
-					Log.d("ClientModel", "sku details:");
-					Log.d("ClientModel", "  Title: " + skuDetails.getTitle());
-					Log.d("ClientModel", "  Description: " + skuDetails.getDescription());
-					launchPurchaseFlow(activity, skuDetails);
-				} else {
-					Log.d("ClientModel", "Purchase Failed: " + billingResult.getDebugMessage());
-					activity.runOnUiThread(new Runnable() {
-						public void run() {
-							if (context != null) {
-								new MessageDialog(context, "Purchase Failed", billingResult.getDebugMessage(), null).show();
-							}
-						}
-					});
-				}
-			}
-		});
-	}
-
-	private void launchPurchaseFlow(Activity activity, SkuDetails skuDetails) {
-		try {
-			Log.d("ClientModel", "launching purchase flow");
-			BillingFlowParams purchaseParams = BillingFlowParams.newBuilder().setSkuDetails(skuDetails).build();
-			billingClient.launchBillingFlow(activity, purchaseParams);
-		} catch (Exception e) {
-			e.printStackTrace();
-			activity.runOnUiThread(new Runnable() {
-				public void run() {
-					if (context != null) {
-						new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
-					}
-				}
-			});
-		}
-	}
-
-	private String trimName(String sampleName) {
-		if (sampleName.lastIndexOf("/") >= 0) {
-			return sampleName.substring(sampleName.lastIndexOf("/") + 1);
-		} else {
-			return sampleName;
 		}
 	}
 
