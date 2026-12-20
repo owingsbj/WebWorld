@@ -108,22 +108,7 @@ public class Mesh extends WWMesh {
 
 	@Override
 	public void startAnimation(String type, float speed, float range) {
-		System.out.println("Mesh.startAnimation "+type);
-		if (type == null) {
-			stopAnimation();
-			return;
-		}
-		if (hasAnimation(type)) {
-			System.out.println("Yep, running it");
-			if (animationBehavior != null) {
-				animationBehavior.stop();
-			}
-			super.startAnimation(type, speed, range);
-		} else {
-			System.out.println("Nope, no such animation");
-			super.stopAnimation();
-			getAnimationBehavior().start(type, speed, range);
-		}
+		startAnimation(type, speed, range, true);
 	}
 
 	@Override
