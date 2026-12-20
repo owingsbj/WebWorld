@@ -1,6 +1,5 @@
 package com.gallantrealm.myworld.client.model;
 
-import com.gallantrealm.myworld.android.AndroidClientModel;
 import com.gallantrealm.myworld.model.WWBox;
 import com.gallantrealm.myworld.model.WWQuaternion;
 import com.gallantrealm.myworld.model.WWUser;
@@ -14,7 +13,7 @@ public class ClientModelTest {
 
     @Test
     public void testFirstPersonCameraWithGrandchildFocusObject() {
-        AndroidClientModel clientModel = new AndroidClientModel();
+        ClientModel clientModel = new ClientModel();
         WWWorld world = new WWWorld();
         clientModel.setWorld(world);
 

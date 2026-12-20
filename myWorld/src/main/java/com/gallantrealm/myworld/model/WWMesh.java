@@ -642,9 +642,6 @@ public class WWMesh extends WWObject {
 					parseAnimations(animations, nodes != null ? nodes.size() : 0, accessors, bufferViews, binBuffer, binBytes.length);
 			boolean hasGlbAnimations = !parsedClips.isEmpty() && nodes != null && !nodes.isEmpty();
 
-			stopAnimation();
-			this.animationData = null;
-
 			List<WWVector> allMeshPoints = new ArrayList<>();
 			List<Float> allMeshUVs = new ArrayList<>();
 			boolean anyMeshUVs = false;
@@ -662,8 +659,8 @@ public class WWMesh extends WWObject {
 			float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
 			float minZ = Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
 
-			sideMeshPoints = new WWVector[NSIDES][];
-			sideTextureCoords = new float[NSIDES][];
+			WWVector[][] newSideMeshPoints = new WWVector[NSIDES][];
+			float[][] newSideTextureCoords = new float[NSIDES][];
 			int validPrimCount = 0;
 
 			for (MeshInstance instance : meshInstances) {
@@ -1049,20 +1046,20 @@ public class WWMesh extends WWObject {
 				}
 
 				int side = (validPrimCount < 14) ? (SIDE_TOP + validPrimCount) : SIDE_CUTOUT2;
-				int prevSidePointCount = (sideMeshPoints[side] != null) ? sideMeshPoints[side].length : 0;
+				int prevSidePointCount = (newSideMeshPoints[side] != null) ? newSideMeshPoints[side].length : 0;
 				if (validPrimCount < 14) {
-					sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
+					newSideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
 				} else {
-					WWVector[] existing = sideMeshPoints[side];
+					WWVector[] existing = newSideMeshPoints[side];
 					if (existing != null && existing.length > 0) {
 						WWVector[] merged = new WWVector[existing.length + primMeshPoints.size()];
 						System.arraycopy(existing, 0, merged, 0, existing.length);
 						for (int k = 0; k < primMeshPoints.size(); k++) {
 							merged[existing.length + k] = primMeshPoints.get(k);
 						}
-						sideMeshPoints[side] = merged;
+						newSideMeshPoints[side] = merged;
 					} else {
-						sideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
+						newSideMeshPoints[side] = primMeshPoints.toArray(new WWVector[0]);
 					}
 				}
 				allMeshPoints.addAll(primMeshPoints);
@@ -1080,9 +1077,9 @@ public class WWMesh extends WWObject {
 					anyMeshUVs = true;
 					float[] primUVArray = toFloatArray(primUVs);
 					if (validPrimCount < 14) {
-						sideTextureCoords[side] = primUVArray;
+						newSideTextureCoords[side] = primUVArray;
 					} else {
-						float[] existingUVs = sideTextureCoords[side];
+						float[] existingUVs = newSideTextureCoords[side];
 						int expectedPrevLen = prevSidePointCount * 2;
 						if (existingUVs != null || prevSidePointCount > 0) {
 							int prefixLen = (existingUVs != null) ? existingUVs.length : expectedPrevLen;
@@ -1091,17 +1088,17 @@ public class WWMesh extends WWObject {
 								System.arraycopy(existingUVs, 0, mergedUVs, 0, existingUVs.length);
 							}
 							System.arraycopy(primUVArray, 0, mergedUVs, prefixLen, primUVArray.length);
-							sideTextureCoords[side] = mergedUVs;
+							newSideTextureCoords[side] = mergedUVs;
 						} else {
-							sideTextureCoords[side] = primUVArray;
+							newSideTextureCoords[side] = primUVArray;
 						}
 					}
 					allMeshUVs.addAll(primUVs);
 				} else {
-					if (validPrimCount >= 14 && sideTextureCoords[side] != null) {
-						float[] existingUVs = sideTextureCoords[side];
-						sideTextureCoords[side] = new float[existingUVs.length + primMeshPoints.size() * 2];
-						System.arraycopy(existingUVs, 0, sideTextureCoords[side], 0, existingUVs.length);
+					if (validPrimCount >= 14 && newSideTextureCoords[side] != null) {
+						float[] existingUVs = newSideTextureCoords[side];
+						newSideTextureCoords[side] = new float[existingUVs.length + primMeshPoints.size() * 2];
+						System.arraycopy(existingUVs, 0, newSideTextureCoords[side], 0, existingUVs.length);
 					}
 					for (int k = 0; k < primMeshPoints.size() * 2; k++) {
 						allMeshUVs.add(0.0f);
@@ -1187,10 +1184,7 @@ public class WWMesh extends WWObject {
 					}
 				}
 
-				if (maxX >= minX && maxY >= minY && maxZ >= minZ) {
-					setSize(maxX - minX, maxY - minY, maxZ - minZ);
-				}
-
+				WWMeshAnimationData newAnimationData = null;
 				if (hasGlbAnimations) {
 					WWMeshAnimationData.NodeData[] nodeDataArray = buildNodeDataArray(nodes);
 					int[] topoOrder = buildTopoOrder(nodeDataArray);
@@ -1211,7 +1205,7 @@ public class WWMesh extends WWObject {
 					int rigidNodeIndex = canUseRigidFastPath ? meshInstances.get(0).nodeIndex : -1;
 					float[] rigidRestWorld = canUseRigidFastPath ? nodeWorldMatrices[rigidNodeIndex] : null;
 
-					this.animationData = new WWMeshAnimationData(
+					newAnimationData = new WWMeshAnimationData(
 							nodeDataArray, topoOrder, skinDataArray, primDataArray, totalUniqueVertices,
 							sideVertexMap, meshVertexMap,
 							centerX, centerY, centerZ,
@@ -1219,8 +1213,25 @@ public class WWMesh extends WWObject {
 							parsedClips);
 				}
 
-				meshTextureCoords = anyMeshUVs ? toFloatArray(allMeshUVs) : null;
-				setMeshPoints(allMeshPoints.toArray(new WWVector[0]));
+				WWVector[] newMeshPoints = allMeshPoints.toArray(new WWVector[0]);
+				float[] newMeshTextureCoords = anyMeshUVs ? toFloatArray(allMeshUVs) : null;
+
+				stopAnimation();
+				synchronized (this) {
+					this.animationData = newAnimationData;
+					this.sideMeshPoints = newSideMeshPoints;
+					this.sideTextureCoords = newSideTextureCoords;
+					this.meshTextureCoords = newMeshTextureCoords;
+					this.meshPoints = newMeshPoints;
+					if (maxX >= minX && maxY >= minY && maxZ >= minZ) {
+						size.x = maxX - minX;
+						size.y = maxY - minY;
+						size.z = maxZ - minZ;
+						calculateExtents();
+						invalidateEdgePoints();
+					}
+				}
+				updateRendering();
 			}
 
 		} catch (Exception e) {

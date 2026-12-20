@@ -1987,6 +1987,82 @@ public class WWMeshTest {
 		Assert.assertEquals(0.0f, mesh.size.z, 1e-3f);
 	}
 
+	@Test
+	public void testReloadMeshFromFileUpdatesAtomicallyOnce() throws IOException {
+		File firstFile = File.createTempFile("reload_first_", ".glb");
+		File secondFile = File.createTempFile("reload_second_", ".glb");
+		firstFile.deleteOnExit();
+		secondFile.deleteOnExit();
+
+		// First mesh: single triangle spanning x=[0, 2], y=[0, 2]
+		float[] firstVerts = {0f, 0f, 0f, 2f, 0f, 0f, 0f, 2f, 0f};
+		short[] firstIndices = {0, 1, 2};
+		ByteBuffer firstBin = ByteBuffer.allocate(firstVerts.length * 4 + firstIndices.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+		for (float v : firstVerts) firstBin.putFloat(v);
+		for (short idx : firstIndices) firstBin.putShort(idx);
+		String firstJson = "{" +
+				"\"asset\":{\"version\":\"2.0\"}," +
+				"\"meshes\":[{\"name\":\"First\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}]," +
+				"\"buffers\":[{\"byteLength\":" + firstBin.capacity() + "}]," +
+				"\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}]," +
+				"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}]" +
+				"}";
+		try (FileOutputStream fos = new FileOutputStream(firstFile)) {
+			fos.write(packageGLB(firstJson, firstBin.array()));
+		}
+
+		// Second mesh: two triangles spanning x=[0, 6], y=[0, 4]
+		float[] secondVerts = {0f, 0f, 0f, 6f, 0f, 0f, 6f, 4f, 0f, 0f, 4f, 0f};
+		short[] secondIndices = {0, 1, 2, 0, 2, 3};
+		ByteBuffer secondBin = ByteBuffer.allocate(secondVerts.length * 4 + secondIndices.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+		for (float v : secondVerts) secondBin.putFloat(v);
+		for (short idx : secondIndices) secondBin.putShort(idx);
+		String secondJson = "{" +
+				"\"asset\":{\"version\":\"2.0\"}," +
+				"\"meshes\":[{\"name\":\"Second\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}]," +
+				"\"buffers\":[{\"byteLength\":" + secondBin.capacity() + "}]," +
+				"\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}]," +
+				"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]" +
+				"}";
+		try (FileOutputStream fos = new FileOutputStream(secondFile)) {
+			fos.write(packageGLB(secondJson, secondBin.array()));
+		}
+
+		final int[] updateCount = {0};
+		final int[] seenPointCount = {-1};
+		final int[] seenSidePointCount = {-1};
+		final float[] seenSizeX = {-1f};
+		WWMesh mesh = new WWMesh() {
+			@Override
+			public void updateRendering() {
+				updateCount[0]++;
+				WWVector[] pts = getMeshPoints();
+				WWVector[] sidePts = getSideMeshPoints(SIDE_TOP);
+				seenPointCount[0] = pts != null ? pts.length : -1;
+				seenSidePointCount[0] = sidePts != null ? sidePts.length : -1;
+				seenSizeX[0] = size.x;
+			}
+		};
+
+		mesh.loadMeshFromFile(firstFile.getAbsolutePath());
+		Assert.assertEquals(1, updateCount[0]);
+		Assert.assertEquals(3, seenPointCount[0]);
+		Assert.assertEquals(3, seenSidePointCount[0]);
+		Assert.assertEquals(2.0f, seenSizeX[0], 1e-3f);
+
+		mesh.loadMeshFromFile(secondFile.getAbsolutePath());
+		Assert.assertEquals(2, updateCount[0]);
+		Assert.assertEquals(6, seenPointCount[0]);
+		Assert.assertEquals(6, seenSidePointCount[0]);
+		Assert.assertEquals(6.0f, seenSizeX[0], 1e-3f);
+		Assert.assertEquals(4.0f, mesh.size.z, 1e-3f);
+
+		// Missing mesh name should leave the second mesh intact and not trigger a rebuild
+		mesh.loadMeshFromFile(secondFile.getAbsolutePath(), "DoesNotExist");
+		Assert.assertEquals(2, updateCount[0]);
+		Assert.assertEquals(6, mesh.getMeshPoints().length);
+	}
+
 	private static File createTempDirectory(String prefix) throws IOException {
 		File temp = File.createTempFile(prefix, "");
 		if (!temp.delete() || !temp.mkdirs()) {

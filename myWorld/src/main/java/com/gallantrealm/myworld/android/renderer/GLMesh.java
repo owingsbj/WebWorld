@@ -11,20 +11,40 @@ import com.gallantrealm.myworld.model.WWVector;
  */
 public class GLMesh extends GLObject {
 
+	private volatile boolean needsRebuild;
+
 	public GLMesh(IRenderer renderer, WWMesh mesh, long worldTime) {
 		super(renderer, mesh, worldTime);
 		buildRendering();
 	}
 
+	private void rebuildIfNeeded() {
+		if (needsRebuild) {
+			needsRebuild = false;
+			buildRendering();
+		}
+	}
+
 	public void buildRendering() {
 		WWMesh mesh = (WWMesh) this.object;
+		WWVector[][] sidePointsArr;
+		float[][] sideTexCoordsArr;
+		WWVector[] meshPoints;
+		float[] meshTexCoords;
+		synchronized (this.object) {
+			sidePointsArr = mesh.getSideMeshPointsArray();
+			sideTexCoordsArr = mesh.getSideTextureCoordsArray();
+			meshPoints = mesh.getMeshPoints();
+			meshTexCoords = mesh.getMeshTextureCoords();
+		}
 		boolean hasSidePoints = false;
-		if (mesh.getSideMeshPointsArray() != null) {
+		if (sidePointsArr != null) {
 			for (int s = 0; s < WWObject.NSIDES; s++) {
-				WWVector[] sidePoints = mesh.getSideMeshPoints(s);
+				WWVector[] sidePoints = (s < sidePointsArr.length) ? sidePointsArr[s] : null;
+				float[] sideTexCoords = (sideTexCoordsArr != null && s < sideTexCoordsArr.length) ? sideTexCoordsArr[s] : null;
 				if (sidePoints != null && sidePoints.length > 0) {
 					hasSidePoints = true;
-					GLSurface surface = new GLTriangleSurface(sidePoints, mesh.getSideTextureCoords(s));
+					GLSurface surface = new GLTriangleSurface(sidePoints, sideTexCoords);
 					adjustTextureCoords(surface, s);
 					setSide(s, surface);
 				} else {
@@ -33,9 +53,11 @@ public class GLMesh extends GLObject {
 			}
 		}
 		if (!hasSidePoints) {
-			WWVector[] points = mesh.getMeshPoints();
-			if (points != null && points.length > 0) {
-				GLSurface surface = new GLTriangleSurface(points, mesh.getMeshTextureCoords());
+			for (int s = 0; s < WWObject.NSIDES; s++) {
+				setSide(s, null);
+			}
+			if (meshPoints != null && meshPoints.length > 0) {
+				GLSurface surface = new GLTriangleSurface(meshPoints, meshTexCoords);
 				adjustTextureCoords(surface, WWObject.SIDE_SIDE1);
 				setSide(WWObject.SIDE_SIDE1, surface);
 			}
@@ -44,8 +66,15 @@ public class GLMesh extends GLObject {
 
 	@Override
 	public void snap(long worldTime) {
+		rebuildIfNeeded();
 		super.snap(worldTime);
 		updateAnimatedVertices(worldTime);
+	}
+
+	@Override
+	public void draw(Shader shader, float[] viewMatrix, long worldTime, int drawType, boolean drawtrans, int lod) {
+		rebuildIfNeeded();
+		super.draw(shader, viewMatrix, worldTime, drawType, drawtrans, lod);
 	}
 
 	/**
@@ -97,6 +126,7 @@ public class GLMesh extends GLObject {
 
 	@Override
 	public void updateRendering() {
-		buildRendering();
+		// Defer OpenGL buffer allocation and index uploads to the GL thread (in snap/draw).
+		needsRebuild = true;
 	}
 }
