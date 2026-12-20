@@ -129,20 +129,32 @@ public final class AndroidSoundGenerator implements ISoundGenerator {
 		File soundFile = null;
 		try {
 			soundFile = HttpFileCache.getFile(urlString, context);
+			if (soundFile == null) {
+				return;
+			}
 			loadingCount.incrementAndGet();
-			int soundId = soundPool.load(soundFile.getPath(), 1);
+			int soundId;
+			try {
+				soundId = soundPool.load(soundFile.getPath(), 1);
+			} catch (RuntimeException e) {
+				loadingCount.decrementAndGet();
+				throw e;
+			}
+			if (soundId == 0) {
+				loadingCount.decrementAndGet();
+				return;
+			}
 			soundMap.put(urlString, soundId);
 			System.out.println("AndroidSoundGenerator.loadSound loading sound " + urlString);
 		} catch (IOException e) {
 			e.printStackTrace();
-			loadingCount.decrementAndGet();
 		}
 
 	}
 
 	@Override
 	public boolean areSoundsLoaded() {
-		return loadingCount.intValue() == 0;
+		return loadingCount.intValue() <= 0;
 	}
 
 	@Override
