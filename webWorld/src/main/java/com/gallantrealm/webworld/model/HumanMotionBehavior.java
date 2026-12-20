@@ -70,7 +70,7 @@ public final class HumanMotionBehavior extends AnimationBehavior {
 		if (lastSlidOnSolid > world.getWorldTime() - 500) {
 			if (FastMath.abs(smoothVelocityForward) < 0.01) {
 				stop();
-			} else if (FastMath.abs(smoothVelocityForward) <= 1.0f) {
+			} else if (FastMath.abs(smoothVelocityForward) <= 2.0f) {
 				start("walking", smoothVelocityForward, smoothVelocityForward);
 			} else {
 				start("running", smoothVelocityForward, 1);
