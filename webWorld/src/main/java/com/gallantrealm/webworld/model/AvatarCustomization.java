@@ -40,11 +40,11 @@ public class AvatarCustomization extends WWEntity {
 	}
 
 	public final Number getCustomProperty(String key, Number defaultValue) {
-		return getCustomProperty(key, (Number)defaultValue);
+		return (Number) super.getCustomProperty(key, defaultValue);
 	}
 
 	public void setCustomProperty(String key, Number value) {
-		setCustomProperty(key, (Number)value);
+		super.setCustomProperty(key, value);
 	}
 
 }
