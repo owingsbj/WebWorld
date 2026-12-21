@@ -2063,6 +2063,95 @@ public class WWMeshTest {
 		Assert.assertEquals(6, mesh.getMeshPoints().length);
 	}
 
+	@Test
+	public void testSizeScaleResizesMeshAndSidePointsOnce() {
+		WWVector shared = new WWVector(1.0f, 2.0f, 3.0f);
+		WWVector p1 = new WWVector(-2.0f, 4.0f, -6.0f);
+		WWMesh mesh = new WWMesh(2.0f, 4.0f, 6.0f);
+		mesh.setMeshPoints(new WWVector[] { shared, p1, shared });
+		mesh.setSideMeshPoints(WWConstant.SIDE_TOP, new WWVector[] { shared, p1, shared });
+
+		float initialExtent = mesh.extent;
+		mesh.size.scale(0.1f);
+
+		Assert.assertEquals(0.1f, mesh.getMeshPoint(0).x, 1e-4f);
+		Assert.assertEquals(0.2f, mesh.getMeshPoint(0).y, 1e-4f);
+		Assert.assertEquals(0.3f, mesh.getMeshPoint(0).z, 1e-4f);
+		Assert.assertEquals(-0.2f, mesh.getMeshPoint(1).x, 1e-4f);
+		Assert.assertEquals(0.4f, mesh.getMeshPoint(1).y, 1e-4f);
+		Assert.assertEquals(-0.6f, mesh.getMeshPoint(1).z, 1e-4f);
+		Assert.assertSame(mesh.getMeshPoint(0), mesh.getSideMeshPoints(WWConstant.SIDE_TOP)[0]);
+		Assert.assertEquals(initialExtent * 0.1f, mesh.extent, 1e-4f);
+
+		// Calling getters again without changing size must not rescale again
+		Assert.assertEquals(0.1f, mesh.getMeshPoint(0).x, 1e-4f);
+
+		// Non-uniform direct field edit
+		mesh.size.x = 0.4f; // 2x current size.x (0.2)
+		mesh.size.y = 0.2f; // 0.5x current size.y (0.4)
+		Assert.assertEquals(0.2f, mesh.getMeshPoint(0).x, 1e-4f);
+		Assert.assertEquals(0.1f, mesh.getMeshPoint(0).y, 1e-4f);
+		Assert.assertEquals(0.3f, mesh.getMeshPoint(0).z, 1e-4f);
+
+		// setSize also rescales points
+		mesh.setSize(2.0f, 4.0f, 6.0f);
+		Assert.assertEquals(1.0f, mesh.getMeshPoint(0).x, 1e-4f);
+		Assert.assertEquals(2.0f, mesh.getMeshPoint(0).y, 1e-4f);
+		Assert.assertEquals(3.0f, mesh.getMeshPoint(0).z, 1e-4f);
+	}
+
+	@Test
+	public void testSizeScaleOnLoadedFlatGlbCloneAndSend() throws IOException {
+		// Flat quad in glTF XY plane (MyWorld XZ plane: size.y == 0)
+		float[][] verts = new float[][] {
+				{ -2.0f, -1.0f, 0.0f },
+				{  2.0f, -1.0f, 0.0f },
+				{ -2.0f,  1.0f, 0.0f },
+				{  2.0f,  1.0f, 0.0f }
+		};
+		byte[] glbData = createSampleGLB("FlatMesh", verts);
+		File tempFile = File.createTempFile("flatScaleMesh", ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(glbData);
+		}
+
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath());
+		Assert.assertEquals(4.0f, mesh.size.x, 1e-3f);
+		Assert.assertEquals(0.0f, mesh.size.y, 1e-3f);
+		Assert.assertEquals(2.0f, mesh.size.z, 1e-3f);
+
+		WWMesh clone = mesh.clone();
+		mesh.size.scale(0.1f);
+
+		// Original is scaled to 1/10th, flat Y axis remains 0 (no NaN/Infinity)
+		Assert.assertEquals(-0.2f, mesh.getMeshPoint(0).x, 1e-4f);
+		Assert.assertEquals(0.0f, mesh.getMeshPoint(0).y, 1e-4f);
+		Assert.assertEquals(-0.1f, mesh.getMeshPoint(0).z, 1e-4f);
+		Assert.assertEquals(0.2f, mesh.getSideMeshPoints(WWConstant.SIDE_TOP)[3].x, 1e-4f);
+		Assert.assertEquals(0.1f, mesh.getSideMeshPoints(WWConstant.SIDE_TOP)[3].z, 1e-4f);
+
+		// Clone is unaffected by resizing the original
+		Assert.assertEquals(4.0f, clone.size.x, 1e-3f);
+		Assert.assertEquals(-2.0f, clone.getMeshPoint(0).x, 1e-4f);
+		Assert.assertEquals(-1.0f, clone.getMeshPoint(0).z, 1e-4f);
+
+		// Scaling a mesh and sending without reading points first sends scaled points
+		clone.size.scale(0.25f);
+		ByteArrayOutputStream baos = new ByteArrayOutputStream();
+		DataOutputStreamX os = new DataOutputStreamX(baos);
+		clone.send(os);
+		os.flush();
+
+		WWMesh received = new WWMesh();
+		received.receive(new DataInputStreamX(new ByteArrayInputStream(baos.toByteArray())));
+		Assert.assertEquals(1.0f, received.size.x, 1e-4f);
+		Assert.assertEquals(0.5f, received.size.z, 1e-4f);
+		Assert.assertEquals(-0.5f, received.getMeshPoint(0).x, 1e-4f);
+		Assert.assertEquals(-0.25f, received.getMeshPoint(0).z, 1e-4f);
+	}
+
 	private static File createTempDirectory(String prefix) throws IOException {
 		File temp = File.createTempFile(prefix, "");
 		if (!temp.delete() || !temp.mkdirs()) {

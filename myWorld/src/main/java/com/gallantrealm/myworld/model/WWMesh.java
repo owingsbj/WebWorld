@@ -6,6 +6,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ObjectInputStream;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
@@ -48,18 +49,167 @@ public class WWMesh extends WWObject {
 	private float[][] sideTextureCoords;
 	private WWMeshAnimationData animationData;
 	private transient WWMeshAnimation meshAnimation;
+	private float pointsSizeX = 1.0f;
+	private float pointsSizeY = 1.0f;
+	private float pointsSizeZ = 1.0f;
+	private float baseSizeX = 1.0f;
+	private float baseSizeY = 1.0f;
+	private float baseSizeZ = 1.0f;
+	private boolean hasSizeBaseline;
 
 	public WWMesh() {
 		super();
+		initSizeBaseline();
 	}
 
 	public WWMesh(float sizeX, float sizeY, float sizeZ) {
 		super(sizeX, sizeY, sizeZ);
+		initSizeBaseline();
+	}
+
+	private void initSizeBaseline() {
+		if (size != null) {
+			pointsSizeX = size.x;
+			pointsSizeY = size.y;
+			pointsSizeZ = size.z;
+			baseSizeX = size.x;
+			baseSizeY = size.y;
+			baseSizeZ = size.z;
+			hasSizeBaseline = true;
+		}
+	}
+
+	private void recordPointsSize() {
+		if (size != null) {
+			pointsSizeX = size.x;
+			pointsSizeY = size.y;
+			pointsSizeZ = size.z;
+			hasSizeBaseline = true;
+		}
+	}
+
+	private static boolean isInvalidFloat(float value) {
+		return Float.isNaN(value) || Float.isInfinite(value);
+	}
+
+	private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+		in.defaultReadObject();
+		if (!hasSizeBaseline && size != null) {
+			initSizeBaseline();
+		}
+	}
+
+	/**
+	 * Scales stored mesh vertices in-place whenever {@link #size} has changed since the vertices
+	 * were last synchronized (for example, after {@code mesh.size.scale(0.1f)} or direct field edits).
+	 *
+	 * @param notifyRenderer if {@code true}, calls {@link #updateRendering()} when vertices are rescaled
+	 * @return {@code true} if the mesh scale changed and points/extents were updated
+	 */
+	public boolean syncMeshScale(boolean notifyRenderer) {
+		synchronized (this) {
+			if (size == null) {
+				return false;
+			}
+			if (!hasSizeBaseline) {
+				initSizeBaseline();
+				return false;
+			}
+			float newX = size.x;
+			float newY = size.y;
+			float newZ = size.z;
+			if (newX == pointsSizeX && newY == pointsSizeY && newZ == pointsSizeZ) {
+				return false;
+			}
+			if (isInvalidFloat(newX) || isInvalidFloat(newY) || isInvalidFloat(newZ)) {
+				return false;
+			}
+			float sx = (pointsSizeX != 0.0f) ? (newX / pointsSizeX) : 1.0f;
+			float sy = (pointsSizeY != 0.0f) ? (newY / pointsSizeY) : 1.0f;
+			float sz = (pointsSizeZ != 0.0f) ? (newZ / pointsSizeZ) : 1.0f;
+			if (isInvalidFloat(sx) || isInvalidFloat(sy) || isInvalidFloat(sz)) {
+				return false;
+			}
+
+			if (sx != 1.0f || sy != 1.0f || sz != 1.0f) {
+				Set<WWVector> uniquePoints = Collections.newSetFromMap(new IdentityHashMap<>());
+				if (meshPoints != null) {
+					for (int i = 0; i < meshPoints.length; i++) {
+						WWVector pt = meshPoints[i];
+						if (pt != null && uniquePoints.add(pt)) {
+							pt.x *= sx;
+							pt.y *= sy;
+							pt.z *= sz;
+						}
+					}
+				}
+				if (sideMeshPoints != null) {
+					for (int s = 0; s < sideMeshPoints.length; s++) {
+						WWVector[] spts = sideMeshPoints[s];
+						if (spts != null) {
+							for (int i = 0; i < spts.length; i++) {
+								WWVector pt = spts[i];
+								if (pt != null && uniquePoints.add(pt)) {
+									pt.x *= sx;
+									pt.y *= sy;
+									pt.z *= sz;
+								}
+							}
+						}
+					}
+				}
+			}
+
+			pointsSizeX = newX;
+			pointsSizeY = newY;
+			pointsSizeZ = newZ;
+			calculateExtents();
+			invalidateEdgePoints();
+		}
+		if (notifyRenderer) {
+			updateRendering();
+		}
+		return true;
+	}
+
+	final float getAnimationScaleX() {
+		if (!hasSizeBaseline || size == null || baseSizeX == 0.0f) {
+			return 1.0f;
+		}
+		float s = size.x / baseSizeX;
+		return isInvalidFloat(s) ? 1.0f : s;
+	}
+
+	final float getAnimationScaleY() {
+		if (!hasSizeBaseline || size == null || baseSizeY == 0.0f) {
+			return 1.0f;
+		}
+		float s = size.y / baseSizeY;
+		return isInvalidFloat(s) ? 1.0f : s;
+	}
+
+	final float getAnimationScaleZ() {
+		if (!hasSizeBaseline || size == null || baseSizeZ == 0.0f) {
+			return 1.0f;
+		}
+		float s = size.z / baseSizeZ;
+		return isInvalidFloat(s) ? 1.0f : s;
 	}
 
 	@Override
 	public WWMesh clone() {
+		syncMeshScale(false);
 		WWMesh clone = (WWMesh) super.clone();
+		if (size != null) {
+			clone.size = size.clone();
+		}
+		clone.pointsSizeX = pointsSizeX;
+		clone.pointsSizeY = pointsSizeY;
+		clone.pointsSizeZ = pointsSizeZ;
+		clone.baseSizeX = baseSizeX;
+		clone.baseSizeY = baseSizeY;
+		clone.baseSizeZ = baseSizeZ;
+		clone.hasSizeBaseline = hasSizeBaseline;
 		if (meshPoints != null) {
 			clone.meshPoints = new WWVector[meshPoints.length];
 			for (int i = 0; i < meshPoints.length; i++) {
@@ -106,24 +256,33 @@ public class WWMesh extends WWObject {
 	}
 
 	public final WWVector[] getMeshPoints() {
+		syncMeshScale(true);
 		return meshPoints;
 	}
 
 	public final void setMeshPoints(WWVector[] meshPoints) {
-		this.meshPoints = meshPoints;
+		synchronized (this) {
+			this.meshPoints = meshPoints;
+			recordPointsSize();
+		}
 		updateRendering();
 	}
 
 	public final WWVector[][] getSideMeshPointsArray() {
+		syncMeshScale(true);
 		return sideMeshPoints;
 	}
 
 	public final void setSideMeshPointsArray(WWVector[][] sideMeshPoints) {
-		this.sideMeshPoints = sideMeshPoints;
+		synchronized (this) {
+			this.sideMeshPoints = sideMeshPoints;
+			recordPointsSize();
+		}
 		updateRendering();
 	}
 
 	public final WWVector[] getSideMeshPoints(int side) {
+		syncMeshScale(true);
 		if (sideMeshPoints != null && side >= 0 && side < sideMeshPoints.length) {
 			return sideMeshPoints[side];
 		}
@@ -131,11 +290,18 @@ public class WWMesh extends WWObject {
 	}
 
 	public final void setSideMeshPoints(int side, WWVector[] points) {
-		if (sideMeshPoints == null) {
-			sideMeshPoints = new WWVector[NSIDES][];
+		boolean updated = false;
+		synchronized (this) {
+			if (sideMeshPoints == null) {
+				sideMeshPoints = new WWVector[NSIDES][];
+			}
+			if (side >= 0 && side < sideMeshPoints.length) {
+				sideMeshPoints[side] = points;
+				recordPointsSize();
+				updated = true;
+			}
 		}
-		if (side >= 0 && side < sideMeshPoints.length) {
-			sideMeshPoints[side] = points;
+		if (updated) {
 			updateRendering();
 		}
 	}
@@ -176,6 +342,7 @@ public class WWMesh extends WWObject {
 	}
 
 	public final WWVector getMeshPoint(int index) {
+		syncMeshScale(true);
 		if (meshPoints != null && index >= 0 && index < meshPoints.length) {
 			return meshPoints[index];
 		}
@@ -183,12 +350,19 @@ public class WWMesh extends WWObject {
 	}
 
 	public final void setMeshPoint(int index, float x, float y, float z) {
-		if (meshPoints != null && index >= 0 && index < meshPoints.length) {
-			if (meshPoints[index] == null) {
-				meshPoints[index] = new WWVector(x, y, z);
-			} else {
-				meshPoints[index].set(x, y, z);
+		boolean rescaled = syncMeshScale(false);
+		boolean updated = false;
+		synchronized (this) {
+			if (meshPoints != null && index >= 0 && index < meshPoints.length) {
+				if (meshPoints[index] == null) {
+					meshPoints[index] = new WWVector(x, y, z);
+				} else {
+					meshPoints[index].set(x, y, z);
+				}
+				updated = true;
 			}
+		}
+		if (rescaled || updated) {
 			updateRendering();
 		}
 	}
@@ -294,6 +468,7 @@ public class WWMesh extends WWObject {
 	 * vertex arrays. Returns {@code true} if the renderer's vertex buffers need updating.
 	 */
 	public final boolean animateMesh(long worldTime) {
+		syncMeshScale(false);
 		boolean modified = false;
 		if (behaviors != null) {
 			for (int i = 0; i < behaviors.length; i++) {
@@ -333,6 +508,23 @@ public class WWMesh extends WWObject {
 		return null;
 	}
 
+	private WWMeshAnimation findActiveDeformedAnimation() {
+		if (meshAnimation != null && meshAnimation.getDeformedPositions() != null) {
+			return meshAnimation;
+		}
+		if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				if (behaviors[i] != null && behaviors[i].behavior instanceof WWMeshAnimation) {
+					WWMeshAnimation anim = (WWMeshAnimation) behaviors[i].behavior;
+					if (anim.getDeformedPositions() != null) {
+						return anim;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
 	/**
 	 * Writes the current rendered position of vertex {@code index} on {@code side} into {@code out},
 	 * reflecting any active vertex deformation without modifying {@link #getSideMeshPoints(int)}.
@@ -341,15 +533,20 @@ public class WWMesh extends WWObject {
 		if (out == null) {
 			return false;
 		}
-		float[] deformed = getAnimatedVertexPositions();
-		if (deformed != null && animationData != null && animationData.sideVertexMap != null
+		syncMeshScale(true);
+		WWMeshAnimation anim = findActiveDeformedAnimation();
+		if (anim != null && animationData != null && animationData.sideVertexMap != null
 				&& side >= 0 && side < animationData.sideVertexMap.length) {
+			float[] deformed = anim.getDeformedPositions();
 			int[] map = animationData.sideVertexMap[side];
-			if (map != null && index >= 0 && index < map.length) {
+			if (deformed != null && map != null && index >= 0 && index < map.length) {
 				int vi = map[index];
 				int off = vi * 3;
 				if (vi >= 0 && off + 2 < deformed.length) {
-					out.set(deformed[off], deformed[off + 1], deformed[off + 2]);
+					out.set(
+							deformed[off] * anim.getDeformedScaleRatioX(getAnimationScaleX()),
+							deformed[off + 1] * anim.getDeformedScaleRatioY(getAnimationScaleY()),
+							deformed[off + 2] * anim.getDeformedScaleRatioZ(getAnimationScaleZ()));
 					return true;
 				}
 			}
@@ -371,13 +568,18 @@ public class WWMesh extends WWObject {
 		if (out == null) {
 			return false;
 		}
-		float[] deformed = getAnimatedVertexPositions();
-		if (deformed != null && animationData != null && animationData.meshVertexMap != null
+		syncMeshScale(true);
+		WWMeshAnimation anim = findActiveDeformedAnimation();
+		if (anim != null && animationData != null && animationData.meshVertexMap != null
 				&& index >= 0 && index < animationData.meshVertexMap.length) {
+			float[] deformed = anim.getDeformedPositions();
 			int vi = animationData.meshVertexMap[index];
 			int off = vi * 3;
-			if (vi >= 0 && off + 2 < deformed.length) {
-				out.set(deformed[off], deformed[off + 1], deformed[off + 2]);
+			if (deformed != null && vi >= 0 && off + 2 < deformed.length) {
+				out.set(
+						deformed[off] * anim.getDeformedScaleRatioX(getAnimationScaleX()),
+						deformed[off + 1] * anim.getDeformedScaleRatioY(getAnimationScaleY()),
+						deformed[off + 2] * anim.getDeformedScaleRatioZ(getAnimationScaleZ()));
 				return true;
 			}
 		}
@@ -1230,6 +1432,7 @@ public class WWMesh extends WWObject {
 						calculateExtents();
 						invalidateEdgePoints();
 					}
+					initSizeBaseline();
 				}
 				updateRendering();
 			}
@@ -2676,6 +2879,7 @@ public class WWMesh extends WWObject {
 
 	@Override
 	public void send(DataOutputStreamX os) throws IOException {
+		syncMeshScale(false);
 		super.send(os);
 		if (meshPoints != null) {
 			os.writeInt(meshPoints.length);
@@ -2796,6 +3000,7 @@ public class WWMesh extends WWObject {
 		} else {
 			sideTextureCoords = null;
 		}
+		initSizeBaseline();
 	}
 
 	@Override

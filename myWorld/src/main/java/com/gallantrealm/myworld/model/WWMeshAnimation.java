@@ -34,6 +34,9 @@ public class WWMeshAnimation extends WWAnimation {
 	private transient float[][] jointMatrices;
 	private transient float[] deformedPositions;
 	private transient boolean hasDeformedPose;
+	private transient float deformedScaleX = 1.0f;
+	private transient float deformedScaleY = 1.0f;
+	private transient float deformedScaleZ = 1.0f;
 	private transient float[] tempDeltaA;
 	private transient float[] tempDeltaB;
 	private transient float[] tempModelCopy;
@@ -67,6 +70,9 @@ public class WWMeshAnimation extends WWAnimation {
 		clone.jointMatrices = null;
 		clone.deformedPositions = null;
 		clone.hasDeformedPose = false;
+		clone.deformedScaleX = 1.0f;
+		clone.deformedScaleY = 1.0f;
+		clone.deformedScaleZ = 1.0f;
 		clone.tempDeltaA = null;
 		clone.tempDeltaB = null;
 		clone.tempModelCopy = null;
@@ -124,6 +130,18 @@ public class WWMeshAnimation extends WWAnimation {
 	 */
 	public float[] getDeformedPositions() {
 		return hasDeformedPose ? deformedPositions : null;
+	}
+
+	float getDeformedScaleRatioX(float currentScaleX) {
+		return (deformedScaleX != 0.0f) ? (currentScaleX / deformedScaleX) : 1.0f;
+	}
+
+	float getDeformedScaleRatioY(float currentScaleY) {
+		return (deformedScaleY != 0.0f) ? (currentScaleY / deformedScaleY) : 1.0f;
+	}
+
+	float getDeformedScaleRatioZ(float currentScaleZ) {
+		return (deformedScaleZ != 0.0f) ? (currentScaleZ / deformedScaleZ) : 1.0f;
 	}
 
 	public boolean isStarted() {
@@ -196,8 +214,48 @@ public class WWMeshAnimation extends WWAnimation {
 		WWMeshAnimationData.multiplyMatrix(data.rigidPreMatrix, 0, globalMatrices, nodeMatOffset, tempDeltaA, 0);
 		WWMeshAnimationData.multiplyMatrix(tempDeltaA, 0, data.rigidPostMatrix, 0, tempDeltaB, 0);
 
+		float sx = mesh.getAnimationScaleX();
+		float sy = mesh.getAnimationScaleY();
+		float sz = mesh.getAnimationScaleZ();
+		if (sx != 1.0f || sy != 1.0f || sz != 1.0f) {
+			conjugateScaleMatrix(tempDeltaB, sx, sy, sz);
+		}
+
 		System.arraycopy(modelMatrix.m, 0, tempModelCopy, 0, 16);
 		WWMeshAnimationData.multiplyMatrix(tempModelCopy, 0, tempDeltaB, 0, modelMatrix.m, 0);
+	}
+
+	/**
+	 * Conjugates a column-major 4x4 affine matrix in-place by {@code S = diag(sx, sy, sz)},
+	 * computing {@code S * M * S^-1}, so a rigid animation delta computed in the mesh's original
+	 * rest-pose units matches vertices scaled by {@code (sx, sy, sz)}.
+	 */
+	private static void conjugateScaleMatrix(float[] m, float sx, float sy, float sz) {
+		float invSx = (sx != 0.0f) ? (1.0f / sx) : 0.0f;
+		float invSy = (sy != 0.0f) ? (1.0f / sy) : 0.0f;
+		float invSz = (sz != 0.0f) ? (1.0f / sz) : 0.0f;
+
+		if (sx == 0.0f) {
+			m[0] = 0.0f;
+		}
+		m[1] *= sy * invSx;
+		m[2] *= sz * invSx;
+
+		m[4] *= sx * invSy;
+		if (sy == 0.0f) {
+			m[5] = 0.0f;
+		}
+		m[6] *= sz * invSy;
+
+		m[8] *= sx * invSz;
+		m[9] *= sy * invSz;
+		if (sz == 0.0f) {
+			m[10] = 0.0f;
+		}
+
+		m[12] *= sx;
+		m[13] *= sy;
+		m[14] *= sz;
 	}
 
 	/**
@@ -249,7 +307,13 @@ public class WWMeshAnimation extends WWAnimation {
 
 		ensureScratchBuffers(data, clip.channels.length);
 		evaluateNodeHierarchy(data, clip, sampleTime, blendRange);
-		deformAllPrimitives(data);
+		float sx = mesh.getAnimationScaleX();
+		float sy = mesh.getAnimationScaleY();
+		float sz = mesh.getAnimationScaleZ();
+		deformAllPrimitives(data, sx, sy, sz);
+		deformedScaleX = sx;
+		deformedScaleY = sy;
+		deformedScaleZ = sz;
 		hasDeformedPose = true;
 		return true;
 	}
@@ -414,7 +478,7 @@ public class WWMeshAnimation extends WWAnimation {
 		}
 	}
 
-	private void deformAllPrimitives(WWMeshAnimationData data) {
+	private void deformAllPrimitives(WWMeshAnimationData data, float scaleX, float scaleY, float scaleZ) {
 		// Compute jointWorldMatrices = globalMatrix[jointNode] * inverseBindMatrix for each skin
 		if (data.skins != null) {
 			for (int s = 0; s < data.skins.length; s++) {
@@ -513,11 +577,11 @@ public class WWMeshAnimation extends WWAnimation {
 						gz = vz;
 					}
 
-					// glTF -> MyWorld (+X right, +Y away, +Z up) minus centering offset
+					// glTF -> MyWorld (+X right, +Y away, +Z up) minus centering offset, then mesh size scale
 					int outOff = outBaseOffset + pOff;
-					deformedPositions[outOff]     = gx - cx;
-					deformedPositions[outOff + 1] = -gz - cy;
-					deformedPositions[outOff + 2] = gy - cz;
+					deformedPositions[outOff]     = (gx - cx) * scaleX;
+					deformedPositions[outOff + 1] = (-gz - cy) * scaleY;
+					deformedPositions[outOff + 2] = (gy - cz) * scaleZ;
 				}
 			} else if (nodeMatOff >= 0) {
 				float m0 = globalMatrices[nodeMatOff],      m1 = globalMatrices[nodeMatOff + 1],  m2 = globalMatrices[nodeMatOff + 2],  m3 = globalMatrices[nodeMatOff + 3];
@@ -542,9 +606,9 @@ public class WWMeshAnimation extends WWAnimation {
 					}
 
 					int outOff = outBaseOffset + pOff;
-					deformedPositions[outOff]     = gx - cx;
-					deformedPositions[outOff + 1] = -gz - cy;
-					deformedPositions[outOff + 2] = gy - cz;
+					deformedPositions[outOff]     = (gx - cx) * scaleX;
+					deformedPositions[outOff + 1] = (-gz - cy) * scaleY;
+					deformedPositions[outOff + 2] = (gy - cz) * scaleZ;
 				}
 			} else {
 				for (int i = 0; i < vertCount; i++) {
@@ -554,9 +618,9 @@ public class WWMeshAnimation extends WWAnimation {
 					float vz = bindPos[pOff + 2];
 
 					int outOff = outBaseOffset + pOff;
-					deformedPositions[outOff]     = vx - cx;
-					deformedPositions[outOff + 1] = -vz - cy;
-					deformedPositions[outOff + 2] = vy - cz;
+					deformedPositions[outOff]     = (vx - cx) * scaleX;
+					deformedPositions[outOff + 1] = (-vz - cy) * scaleY;
+					deformedPositions[outOff + 2] = (vy - cz) * scaleZ;
 				}
 			}
 		}

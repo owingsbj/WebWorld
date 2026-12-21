@@ -707,6 +707,135 @@ public class WWMeshAnimationTest {
 		Assert.assertTrue(mesh.hasActiveMeshAnimation());
 	}
 
+	@Test
+	public void testSizeScaleAppliesToRigidAnimation() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				2, 0, 0,
+				0, 2, 0
+		});
+		int timeOff = writeFloats(bin, new float[] { 0.0f, 1.0f });
+		int transOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				10, 0, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [{\"name\": \"Cube\", \"mesh\": 0}],\n" +
+				"  \"meshes\": [{\"name\": \"Cube\", \"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"mode\": 4}]}],\n" +
+				"  \"animations\": [{\n" +
+				"    \"name\": \"Slide\",\n" +
+				"    \"samplers\": [{\"input\": 1, \"output\": 2, \"interpolation\": \"LINEAR\"}],\n" +
+				"    \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"translation\"}}]\n" +
+				"  }],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + timeOff + ", \"byteLength\": 8},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + transOff + ", \"byteLength\": 24}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGlbIntoMesh(json, bin.toByteArray());
+		mesh.size.scale(0.1f);
+		mesh.startAnimation("Slide", 1.0f, 1.0f, false);
+
+		WWMatrix m0 = new WWMatrix();
+		mesh.preAnimateModelMatrix(mesh, m0, 0L);
+		WWVector p0 = mesh.getMeshPoint(0);
+		assertVectorEquals(-0.1f, 0.0f, -0.1f, p0, 1e-4f);
+		assertVectorEquals(-0.1f, 0.0f, -0.1f, transformPoint(m0, p0), 1e-4f);
+
+		WWMatrix mHalf = new WWMatrix();
+		mesh.preAnimateModelMatrix(mesh, mHalf, 500L); // +5 unscaled -> +0.5 scaled
+		assertVectorEquals(0.4f, 0.0f, -0.1f, transformPoint(mHalf, p0), 1e-3f);
+	}
+
+	@Test
+	public void testSizeScaleAppliesToSkinnedAnimation() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				2, 0, 0,
+				0, 2, 0
+		});
+		int jointOff = bin.size();
+		ByteBuffer jBuf = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
+		jBuf.put((byte) 0).put((byte) 0).put((byte) 0).put((byte) 0);
+		jBuf.put((byte) 0).put((byte) 0).put((byte) 0).put((byte) 0);
+		jBuf.put((byte) 0).put((byte) 0).put((byte) 0).put((byte) 0);
+		bin.write(jBuf.array());
+		int weightOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,
+				1, 0, 0, 0,
+				1, 0, 0, 0
+		});
+		int ibmOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,
+				0, 1, 0, 0,
+				0, 0, 1, 0,
+				0, 0, 0, 1
+		});
+		int timeOff = writeFloats(bin, new float[] { 0.0f, 1.0f });
+		int transOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				10, 0, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"RootBone\"},\n" +
+				"    {\"name\": \"SkinMesh\", \"mesh\": 0, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [0], \"inverseBindMatrices\": 3}],\n" +
+				"  \"meshes\": [{\"name\": \"SkinMesh\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"JOINTS_0\": 1, \"WEIGHTS_0\": 2}, \"mode\": 4}]}],\n" +
+				"  \"animations\": [{\n" +
+				"    \"name\": \"Shift\",\n" +
+				"    \"samplers\": [{\"input\": 4, \"output\": 5, \"interpolation\": \"LINEAR\"}],\n" +
+				"    \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"translation\"}}]\n" +
+				"  }],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 1, \"type\": \"MAT4\"},\n" +
+				"    {\"bufferView\": 4, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n" +
+				"    {\"bufferView\": 5, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + jointOff + ", \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + weightOff + ", \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + ibmOff + ", \"byteLength\": 64},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + timeOff + ", \"byteLength\": 8},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + transOff + ", \"byteLength\": 24}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGlbIntoMesh(json, bin.toByteArray());
+		mesh.startAnimation("Shift", 1.0f, 1.0f, false);
+		Assert.assertTrue(mesh.animateMesh(0L));
+		Assert.assertTrue(mesh.animateMesh(500L)); // +5 X unscaled -> p0 moves from -1 to +4
+		assertVectorEquals(4.0f, 0.0f, -1.0f, animatedMeshPoint(mesh, 0), 1e-3f);
+
+		// Scaling right after animateMesh must immediately scale queried animated points
+		mesh.size.scale(0.1f);
+		assertVectorEquals(0.4f, 0.0f, -0.1f, animatedMeshPoint(mesh, 0), 1e-3f);
+		assertVectorEquals(0.4f, 0.0f, -0.1f, animatedSidePoint(mesh, WWConstant.SIDE_TOP, 0), 1e-3f);
+
+		// Subsequent animateMesh continues computing exact scaled deformed positions
+		Assert.assertTrue(mesh.animateMesh(1000L)); // +10 X unscaled -> p0 moves from -1 to +9 -> scaled to +0.9
+		assertVectorEquals(0.9f, 0.0f, -0.1f, animatedMeshPoint(mesh, 0), 1e-3f);
+		assertVectorEquals(-0.1f, 0.0f, -0.1f, mesh.getMeshPoint(0), 1e-4f);
+	}
+
 	private static WWMesh loadGlbIntoMesh(String json, byte[] binData) throws IOException {
 		File tempFile = File.createTempFile("meshAnimTest", ".glb");
 		tempFile.deleteOnExit();

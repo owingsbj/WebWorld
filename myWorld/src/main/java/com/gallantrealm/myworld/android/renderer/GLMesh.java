@@ -19,9 +19,47 @@ public class GLMesh extends GLObject {
 	}
 
 	private void rebuildIfNeeded() {
+		WWMesh mesh = (WWMesh) this.object;
 		if (needsRebuild) {
 			needsRebuild = false;
+			mesh.syncMeshScale(false);
 			buildRendering();
+		} else if (mesh.syncMeshScale(false)) {
+			updateVerticesInPlace();
+		}
+	}
+
+	private void updateVerticesInPlace() {
+		WWMesh mesh = (WWMesh) this.object;
+		WWVector[][] sidePointsArr;
+		WWVector[] meshPoints;
+		synchronized (this.object) {
+			sidePointsArr = mesh.getSideMeshPointsArray();
+			meshPoints = mesh.getMeshPoints();
+		}
+		boolean hasSidePoints = false;
+		if (sidePointsArr != null) {
+			for (int s = 0; s < WWObject.NSIDES; s++) {
+				WWVector[] sidePoints = (s < sidePointsArr.length) ? sidePointsArr[s] : null;
+				if (sidePoints != null && sidePoints.length > 0) {
+					hasSidePoints = true;
+					GLSurface surface = getSide(s);
+					if (surface instanceof GLTriangleSurface && surface.getVertexCount() == (sidePoints.length / 3) * 3) {
+						((GLTriangleSurface) surface).updateVertices(sidePoints);
+					} else {
+						buildRendering();
+						return;
+					}
+				}
+			}
+		}
+		if (!hasSidePoints && meshPoints != null && meshPoints.length > 0) {
+			GLSurface surface = getSide(WWObject.SIDE_SIDE1);
+			if (surface instanceof GLTriangleSurface && surface.getVertexCount() == (meshPoints.length / 3) * 3) {
+				((GLTriangleSurface) surface).updateVertices(meshPoints);
+			} else {
+				buildRendering();
+			}
 		}
 	}
 
