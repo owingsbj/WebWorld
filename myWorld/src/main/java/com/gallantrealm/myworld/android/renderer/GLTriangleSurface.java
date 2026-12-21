@@ -17,8 +17,14 @@ public class GLTriangleSurface extends GLSurface {
 	private final Point3f normalV1 = new Point3f();
 	private final Point3f normalV2 = new Point3f();
 	private final Point3f normalOut = new Point3f();
+	private final Point3f tangentOut = new Point3f();
+	private final Point3f bitangentOut = new Point3f();
 
 	public GLTriangleSurface(int numTriangles) {
+		this(numTriangles, true);
+	}
+
+	private GLTriangleSurface(int numTriangles, boolean initDefaultNormals) {
 		super();
 		this.numTriangles = numTriangles;
 		this.nvertices = numTriangles * 3;
@@ -32,14 +38,21 @@ public class GLTriangleSurface extends GLSurface {
 
 		generateIndices();
 		generateTextureCoords(1.0f, 1.0f);
+		if (initDefaultNormals) {
+			fillDefaultNormals();
+		}
 	}
 
 	public GLTriangleSurface(WWVector[] triangles) {
-		this(triangles, null);
+		this(triangles, null, null);
 	}
 
 	public GLTriangleSurface(WWVector[] triangles, float[] texCoords) {
-		this(triangles != null ? triangles.length / 3 : 0);
+		this(triangles, null, texCoords);
+	}
+
+	public GLTriangleSurface(WWVector[] triangles, WWVector[] vertexNormals, float[] texCoords) {
+		this(triangles != null ? triangles.length / 3 : 0, false);
 		if (triangles != null) {
 			int count = Math.min(nvertices, triangles.length);
 			for (int i = 0; i < count; i++) {
@@ -52,7 +65,7 @@ public class GLTriangleSurface extends GLSurface {
 					setTextureCoordinate(i, texCoords[i * 2], texCoords[i * 2 + 1]);
 				}
 			}
-			generateNormals();
+			setNormals(vertexNormals);
 		}
 	}
 
@@ -72,6 +85,14 @@ public class GLTriangleSurface extends GLSurface {
 	 * Updates vertex positions in-place without allocating new VBO space and regenerates normals.
 	 */
 	public void updateVertices(WWVector[] triangles) {
+		updateVertices(triangles, null);
+	}
+
+	/**
+	 * Updates vertex positions in-place without allocating new VBO space, applying the supplied
+	 * per-vertex normals when present (falling back to generated flat face normals otherwise).
+	 */
+	public void updateVertices(WWVector[] triangles, WWVector[] vertexNormals) {
 		if (baseVertex < 0 || triangles == null) return;
 		int count = Math.min(nvertices, triangles.length);
 		for (int i = 0; i < count; i++) {
@@ -80,15 +101,26 @@ public class GLTriangleSurface extends GLSurface {
 				setVertex(i, pt.x, pt.y, pt.z);
 			}
 		}
-		generateNormals();
+		setNormals(vertexNormals);
 	}
 
 	/**
 	 * Updates vertex positions in-place from a packed unique-vertex position buffer
 	 * ({@code [x0, y0, z0, ...]}) indexed by {@code vertexMap}, without allocating new VBO space,
-	 * and regenerates normals.
+	 * and regenerates flat face normals.
 	 */
 	public void updateVertices(float[] positions, int[] vertexMap) {
+		updateVertices(positions, null, vertexMap, null);
+	}
+
+	/**
+	 * Updates vertex positions in-place from a packed unique-vertex position buffer
+	 * ({@code [x0, y0, z0, ...]}) and optional packed unique-vertex normal buffer
+	 * ({@code [nx0, ny0, nz0, ...]}) indexed by {@code vertexMap}, without allocating new VBO
+	 * space. Falls back to generated flat face normals whenever {@code vertexNormals} is
+	 * {@code null} or an individual vertex normal is missing/zero.
+	 */
+	public void updateVertices(float[] positions, float[] vertexNormals, int[] vertexMap, boolean[] flipNormal) {
 		if (baseVertex < 0 || positions == null || vertexMap == null) return;
 		int count = Math.min(nvertices, vertexMap.length);
 		for (int i = 0; i < count; i++) {
@@ -100,7 +132,140 @@ public class GLTriangleSurface extends GLSurface {
 				}
 			}
 		}
-		generateNormals();
+		if (vertexNormals == null) {
+			generateNormals();
+			return;
+		}
+		applyIndexedNormals(positions, vertexNormals, vertexMap, flipNormal);
+	}
+
+	private void applyIndexedNormals(float[] positions, float[] vertexNormals, int[] vertexMap, boolean[] flipNormal) {
+		Point3f p0 = normalP0;
+		Point3f p1 = normalP1;
+		Point3f p2 = normalP2;
+		Point3f faceNormal = normalOut;
+		Point3f vNormal = tangentOut;
+		Point3f tangent = normalV1;
+		Point3f bitangent = bitangentOut;
+
+		int mapLen = vertexMap.length;
+		int posLen = positions.length;
+		int normLen = vertexNormals.length;
+		int flipLen = (flipNormal != null) ? flipNormal.length : 0;
+
+		for (int i = 0; i < numTriangles; i++) {
+			int base = i * 3;
+			int vi0 = (base < mapLen) ? vertexMap[base] : -1;
+			int vi1 = (base + 1 < mapLen) ? vertexMap[base + 1] : -1;
+			int vi2 = (base + 2 < mapLen) ? vertexMap[base + 2] : -1;
+
+			float p0x, p0y, p0z;
+			if (vi0 >= 0 && vi0 * 3 + 2 < posLen) {
+				int off = vi0 * 3;
+				p0x = positions[off]; p0y = positions[off + 1]; p0z = positions[off + 2];
+			} else {
+				getVertex(base, p0);
+				p0x = p0.x; p0y = p0.y; p0z = p0.z;
+			}
+			float p1x, p1y, p1z;
+			if (vi1 >= 0 && vi1 * 3 + 2 < posLen) {
+				int off = vi1 * 3;
+				p1x = positions[off]; p1y = positions[off + 1]; p1z = positions[off + 2];
+			} else {
+				getVertex(base + 1, p1);
+				p1x = p1.x; p1y = p1.y; p1z = p1.z;
+			}
+			float e1x = p1x - p0x;
+			float e1y = p1y - p0y;
+			float e1z = p1z - p0z;
+
+			float n0x = 0.0f, n0y = 0.0f, n0z = 0.0f;
+			boolean hasN0 = false;
+			if (vi0 >= 0 && vi0 * 3 + 2 < normLen) {
+				int off = vi0 * 3;
+				n0x = vertexNormals[off]; n0y = vertexNormals[off + 1]; n0z = vertexNormals[off + 2];
+				if (base < flipLen && flipNormal[base]) { n0x = -n0x; n0y = -n0y; n0z = -n0z; }
+				hasN0 = (n0x * n0x + n0y * n0y + n0z * n0z) > 1e-10f;
+			}
+
+			float n1x = 0.0f, n1y = 0.0f, n1z = 0.0f;
+			boolean hasN1 = false;
+			if (vi1 >= 0 && vi1 * 3 + 2 < normLen) {
+				int off = vi1 * 3;
+				n1x = vertexNormals[off]; n1y = vertexNormals[off + 1]; n1z = vertexNormals[off + 2];
+				if (base + 1 < flipLen && flipNormal[base + 1]) { n1x = -n1x; n1y = -n1y; n1z = -n1z; }
+				hasN1 = (n1x * n1x + n1y * n1y + n1z * n1z) > 1e-10f;
+			}
+
+			float n2x = 0.0f, n2y = 0.0f, n2z = 0.0f;
+			boolean hasN2 = false;
+			if (vi2 >= 0 && vi2 * 3 + 2 < normLen) {
+				int off = vi2 * 3;
+				n2x = vertexNormals[off]; n2y = vertexNormals[off + 1]; n2z = vertexNormals[off + 2];
+				if (base + 2 < flipLen && flipNormal[base + 2]) { n2x = -n2x; n2y = -n2y; n2z = -n2z; }
+				hasN2 = (n2x * n2x + n2y * n2y + n2z * n2z) > 1e-10f;
+			}
+
+			if (!hasN0 || !hasN1 || !hasN2) {
+				float p2x, p2y, p2z;
+				if (vi2 >= 0 && vi2 * 3 + 2 < posLen) {
+					int off = vi2 * 3;
+					p2x = positions[off]; p2y = positions[off + 1]; p2z = positions[off + 2];
+				} else {
+					getVertex(base + 2, p2);
+					p2x = p2.x; p2y = p2.y; p2z = p2.z;
+				}
+				float e2x = p2x - p0x;
+				float e2y = p2y - p0y;
+				float e2z = p2z - p0z;
+				faceNormal.x = e1y * e2z - e2y * e1z;
+				faceNormal.y = e1z * e2x - e2z * e1x;
+				faceNormal.z = e1x * e2y - e2x * e1y;
+				if (!normalizeSafe(faceNormal)) {
+					faceNormal.x = 0.0f;
+					faceNormal.y = 0.0f;
+					faceNormal.z = 1.0f;
+				}
+				if (!hasN0) { n0x = faceNormal.x; n0y = faceNormal.y; n0z = faceNormal.z; }
+				if (!hasN1) { n1x = faceNormal.x; n1y = faceNormal.y; n1z = faceNormal.z; }
+				if (!hasN2) { n2x = faceNormal.x; n2y = faceNormal.y; n2z = faceNormal.z; }
+			}
+
+			// Fast path for flat-shaded triangles (identical normals on all 3 corners)
+			if (n0x == n1x && n0y == n1y && n0z == n1z && n0x == n2x && n0y == n2y && n0z == n2z) {
+				vNormal.x = n0x; vNormal.y = n0y; vNormal.z = n0z;
+				if (!normalizeSafe(vNormal)) {
+					vNormal.x = 0.0f; vNormal.y = 0.0f; vNormal.z = 1.0f;
+				}
+				computeOrthonormalBasis(vNormal, e1x, e1y, e1z, tangent, bitangent);
+				for (int j = 0; j < 3; j++) {
+					setNormal(base + j, vNormal);
+					setTangent(base + j, tangent);
+					setBitangent(base + j, bitangent);
+				}
+			} else {
+				vNormal.x = n0x; vNormal.y = n0y; vNormal.z = n0z;
+				if (!normalizeSafe(vNormal)) { vNormal.x = 0.0f; vNormal.y = 0.0f; vNormal.z = 1.0f; }
+				setNormal(base, vNormal);
+				computeOrthonormalBasis(vNormal, e1x, e1y, e1z, tangent, bitangent);
+				setTangent(base, tangent);
+				setBitangent(base, bitangent);
+
+				vNormal.x = n1x; vNormal.y = n1y; vNormal.z = n1z;
+				if (!normalizeSafe(vNormal)) { vNormal.x = 0.0f; vNormal.y = 0.0f; vNormal.z = 1.0f; }
+				setNormal(base + 1, vNormal);
+				computeOrthonormalBasis(vNormal, e1x, e1y, e1z, tangent, bitangent);
+				setTangent(base + 1, tangent);
+				setBitangent(base + 1, bitangent);
+
+				vNormal.x = n2x; vNormal.y = n2y; vNormal.z = n2z;
+				if (!normalizeSafe(vNormal)) { vNormal.x = 0.0f; vNormal.y = 0.0f; vNormal.z = 1.0f; }
+				setNormal(base + 2, vNormal);
+				computeOrthonormalBasis(vNormal, e1x, e1y, e1z, tangent, bitangent);
+				setTangent(base + 2, tangent);
+				setBitangent(base + 2, bitangent);
+			}
+		}
 	}
 
 	private void generateIndices() {
@@ -140,6 +305,95 @@ public class GLTriangleSurface extends GLSurface {
 		needsBufferUpdating = true;
 	}
 
+	private void fillDefaultNormals() {
+		if (baseVertex < 0) return;
+		Point3f defaultNormal = normalOut;
+		Point3f defaultTangent = tangentOut;
+		Point3f defaultBitangent = bitangentOut;
+		defaultNormal.x = 0.0f;
+		defaultNormal.y = 0.0f;
+		defaultNormal.z = 1.0f;
+		defaultTangent.x = 1.0f;
+		defaultTangent.y = 0.0f;
+		defaultTangent.z = 0.0f;
+		defaultBitangent.x = 0.0f;
+		defaultBitangent.y = 1.0f;
+		defaultBitangent.z = 0.0f;
+		for (int i = 0; i < nvertices; i++) {
+			setNormal(i, defaultNormal);
+			setTangent(i, defaultTangent);
+			setBitangent(i, defaultBitangent);
+		}
+	}
+
+	/**
+	 * Applies per-vertex normals (with orthonormal tangents and bitangents) when provided.
+	 * If {@code vertexNormals} is {@code null}/empty, or for any individual vertex whose normal
+	 * is missing, zero-length, or non-finite, falls back to the triangle's flat face normal.
+	 */
+	public void setNormals(WWVector[] vertexNormals) {
+		if (baseVertex < 0) return;
+		if (vertexNormals == null || vertexNormals.length == 0) {
+			generateNormals();
+			return;
+		}
+		Point3f p0 = normalP0;
+		Point3f p1 = normalP1;
+		Point3f p2 = normalP2;
+		Point3f v1 = normalV1;
+		Point3f faceNormal = normalOut;
+		Point3f vertexNormal = tangentOut;
+		Point3f bitangent = bitangentOut;
+
+		for (int i = 0; i < numTriangles; i++) {
+			int base = i * 3;
+			getVertex(base, p0);
+			getVertex(base + 1, p1);
+			getVertex(base + 2, p2);
+
+			float e1x = p1.x - p0.x;
+			float e1y = p1.y - p0.y;
+			float e1z = p1.z - p0.z;
+
+			float e2x = p2.x - p0.x;
+			float e2y = p2.y - p0.y;
+			float e2z = p2.z - p0.z;
+
+			faceNormal.x = e1y * e2z - e2y * e1z;
+			faceNormal.y = e1z * e2x - e2z * e1x;
+			faceNormal.z = e1x * e2y - e2x * e1y;
+			if (!normalizeSafe(faceNormal)) {
+				faceNormal.x = 0.0f;
+				faceNormal.y = 0.0f;
+				faceNormal.z = 1.0f;
+			}
+
+			for (int j = 0; j < 3; j++) {
+				int idx = base + j;
+				WWVector wn = (idx < vertexNormals.length) ? vertexNormals[idx] : null;
+				if (wn != null) {
+					vertexNormal.x = wn.x;
+					vertexNormal.y = wn.y;
+					vertexNormal.z = wn.z;
+					if (!normalizeSafe(vertexNormal)) {
+						vertexNormal.x = faceNormal.x;
+						vertexNormal.y = faceNormal.y;
+						vertexNormal.z = faceNormal.z;
+					}
+				} else {
+					vertexNormal.x = faceNormal.x;
+					vertexNormal.y = faceNormal.y;
+					vertexNormal.z = faceNormal.z;
+				}
+
+				setNormal(idx, vertexNormal);
+				computeOrthonormalBasis(vertexNormal, e1x, e1y, e1z, v1, bitangent);
+				setTangent(idx, v1);
+				setBitangent(idx, bitangent);
+			}
+		}
+	}
+
 	@Override
 	public void generateNormals() {
 		if (baseVertex < 0) return;
@@ -156,25 +410,25 @@ public class GLTriangleSurface extends GLSurface {
 			getVertex(base + 1, p1);
 			getVertex(base + 2, p2);
 
-			v1.x = p1.x - p0.x;
-			v1.y = p1.y - p0.y;
-			v1.z = p1.z - p0.z;
+			float e1x = p1.x - p0.x;
+			float e1y = p1.y - p0.y;
+			float e1z = p1.z - p0.z;
 
-			v2.x = p2.x - p0.x;
-			v2.y = p2.y - p0.y;
-			v2.z = p2.z - p0.z;
+			float e2x = p2.x - p0.x;
+			float e2y = p2.y - p0.y;
+			float e2z = p2.z - p0.z;
 
-			normal.x = v1.y * v2.z - v2.y * v1.z;
-			normal.y = v1.z * v2.x - v2.z * v1.x;
-			normal.z = v1.x * v2.y - v2.x * v1.y;
+			normal.x = e1y * e2z - e2y * e1z;
+			normal.y = e1z * e2x - e2z * e1x;
+			normal.z = e1x * e2y - e2x * e1y;
 
-			normalize(v1);
-			normalize(v2);
-			normalize(normal);
-
-			if (normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f) {
+			if (!normalizeSafe(normal)) {
+				normal.x = 0.0f;
+				normal.y = 0.0f;
 				normal.z = 1.0f;
 			}
+
+			computeOrthonormalBasis(normal, e1x, e1y, e1z, v1, v2);
 
 			for (int j = 0; j < 3; j++) {
 				setNormal(base + j, normal);
@@ -184,13 +438,47 @@ public class GLTriangleSurface extends GLSurface {
 		}
 	}
 
-	private void normalize(Point3f v) {
+	private void computeOrthonormalBasis(Point3f normal, float refX, float refY, float refZ,
+										 Point3f outTangent, Point3f outBitangent) {
+		float dot = refX * normal.x + refY * normal.y + refZ * normal.z;
+		outTangent.x = refX - normal.x * dot;
+		outTangent.y = refY - normal.y * dot;
+		outTangent.z = refZ - normal.z * dot;
+		if (!normalizeSafe(outTangent)) {
+			float ax, ay, az;
+			if (Math.abs(normal.z) < 0.9f) {
+				ax = 0.0f; ay = 0.0f; az = 1.0f;
+			} else {
+				ax = 1.0f; ay = 0.0f; az = 0.0f;
+			}
+			outTangent.x = ay * normal.z - az * normal.y;
+			outTangent.y = az * normal.x - ax * normal.z;
+			outTangent.z = ax * normal.y - ay * normal.x;
+			if (!normalizeSafe(outTangent)) {
+				outTangent.x = 1.0f;
+				outTangent.y = 0.0f;
+				outTangent.z = 0.0f;
+			}
+		}
+		outBitangent.x = normal.y * outTangent.z - normal.z * outTangent.y;
+		outBitangent.y = normal.z * outTangent.x - normal.x * outTangent.z;
+		outBitangent.z = normal.x * outTangent.y - normal.y * outTangent.x;
+		if (!normalizeSafe(outBitangent)) {
+			outBitangent.x = 0.0f;
+			outBitangent.y = 1.0f;
+			outBitangent.z = 0.0f;
+		}
+	}
+
+	private boolean normalizeSafe(Point3f v) {
 		float mag = (float) Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-		if (mag > 0.00001f) {
+		if (mag > 0.00001f && !Float.isInfinite(mag)) {
 			v.x = v.x / mag;
 			v.y = v.y / mag;
 			v.z = v.z / mag;
+			return true;
 		}
+		return false;
 	}
 
 	@Override

@@ -836,6 +836,418 @@ public class WWMeshAnimationTest {
 		assertVectorEquals(-0.1f, 0.0f, -0.1f, mesh.getMeshPoint(0), 1e-4f);
 	}
 
+	@Test
+	public void testSkinnedAnimatedNormalsRotationBlendNonUniformScaleAndStop() throws IOException {
+		// 2-joint skin with smooth normals:
+		// v0: 100% joint 0, normal glTF (1/sqrt(2), 1/sqrt(2), 0)
+		// v1: 100% joint 1, normal glTF (1, 0, 0)
+		// v2: 50% joint 0 + 50% joint 1, normal glTF (0, 1, 0)
+		float invSqrt2 = (float) (1.0 / Math.sqrt(2.0));
+		float invSqrt3 = (float) (1.0 / Math.sqrt(3.0));
+		float invSqrt5 = (float) (1.0 / Math.sqrt(5.0));
+		float s45 = (float) Math.sin(Math.PI / 4.0);
+		float c45 = (float) Math.cos(Math.PI / 4.0);
+
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				2, 0, 0,
+				0, 2, 0
+		});
+		int normOff = writeFloats(bin, new float[] {
+				invSqrt2, invSqrt2, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+		int jointOff = bin.size();
+		bin.write(new byte[] {
+				0, 0, 0, 0,
+				1, 0, 0, 0,
+				0, 1, 0, 0
+		});
+		int weightOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,
+				1, 0, 0, 0,
+				0.5f, 0.5f, 0, 0
+		});
+		int ibmOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1,
+				1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1
+		});
+		int timeOff = writeFloats(bin, new float[] { 0.0f, 1.0f });
+		// Joint 0: +90 deg around glTF X
+		int rotXOff = writeFloats(bin, new float[] {
+				0, 0, 0, 1,
+				s45, 0, 0, c45
+		});
+		// Joint 1: +90 deg around glTF Z
+		int rotZOff = writeFloats(bin, new float[] {
+				0, 0, 0, 1,
+				0, 0, s45, c45
+		});
+		// Joint 0: non-uniform scale (2, 1, 1)
+		int scaleOff = writeFloats(bin, new float[] {
+				1, 1, 1,
+				2, 1, 1
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"scene\": 0,\n" +
+				"  \"scenes\": [{\"nodes\": [0, 1, 2]}],\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"Joint0\"},\n" +
+				"    {\"name\": \"Joint1\"},\n" +
+				"    {\"name\": \"SkinnedTri\", \"mesh\": 0, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [0, 1], \"inverseBindMatrices\": 4}],\n" +
+				"  \"meshes\": [{\"name\": \"Tri\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_0\": 2, \"WEIGHTS_0\": 3}, \"mode\": 4}]}],\n" +
+				"  \"animations\": [\n" +
+				"    {\n" +
+				"      \"name\": \"RotateBones\",\n" +
+				"      \"samplers\": [\n" +
+				"        {\"input\": 5, \"output\": 6, \"interpolation\": \"LINEAR\"},\n" +
+				"        {\"input\": 5, \"output\": 7, \"interpolation\": \"LINEAR\"}\n" +
+				"      ],\n" +
+				"      \"channels\": [\n" +
+				"        {\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"rotation\"}},\n" +
+				"        {\"sampler\": 1, \"target\": {\"node\": 1, \"path\": \"rotation\"}}\n" +
+				"      ]\n" +
+				"    },\n" +
+				"    {\n" +
+				"      \"name\": \"NonUniformScale\",\n" +
+				"      \"samplers\": [{\"input\": 5, \"output\": 8, \"interpolation\": \"LINEAR\"}],\n" +
+				"      \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"scale\"}}]\n" +
+				"    }\n" +
+				"  ],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 4, \"componentType\": 5126, \"count\": 2, \"type\": \"MAT4\"},\n" +
+				"    {\"bufferView\": 5, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n" +
+				"    {\"bufferView\": 6, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 7, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 8, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + jointOff + ", \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + weightOff + ", \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + ibmOff + ", \"byteLength\": 128},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + timeOff + ", \"byteLength\": 8},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + rotXOff + ", \"byteLength\": 32},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + rotZOff + ", \"byteLength\": 32},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + scaleOff + ", \"byteLength\": 24}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGlbIntoMesh(json, bin.toByteArray());
+		Assert.assertNotNull(mesh.getAnimationData());
+		Assert.assertTrue(mesh.getAnimationData().hasBindNormals);
+		Assert.assertNull(mesh.getAnimatedVertexNormals());
+
+		// Rest-pose normals before animation (glTF (x,y,z) -> MyWorld (x,-z,y))
+		assertVectorEquals(invSqrt2, 0.0f, invSqrt2, mesh.getMeshNormal(0), 1e-4f);
+		assertVectorEquals(1.0f, 0.0f, 0.0f, mesh.getMeshNormal(1), 1e-4f);
+		assertVectorEquals(0.0f, 0.0f, 1.0f, mesh.getMeshNormal(2), 1e-4f);
+
+		// 1) Bone rotation + 2-bone blend at t = 1.0s
+		mesh.startAnimation("RotateBones", 1.0f, 1.0f, false);
+		Assert.assertTrue(mesh.animateMesh(0L));
+		Assert.assertTrue(mesh.animateMesh(1000L));
+		Assert.assertNotNull(mesh.getAnimatedVertexNormals());
+
+		// v0: R_x(+90) * (1/sqrt2, 1/sqrt2, 0) = (1/sqrt2, 0, 1/sqrt2) glTF -> (1/sqrt2, -1/sqrt2, 0) MyWorld
+		assertVectorEquals(invSqrt2, -invSqrt2, 0.0f, animatedMeshNormal(mesh, 0), 1e-3f);
+		assertVectorEquals(invSqrt2, -invSqrt2, 0.0f, animatedSideNormal(mesh, WWConstant.SIDE_TOP, 0), 1e-3f);
+		// v1: R_z(+90) * (1, 0, 0) = (0, 1, 0) glTF -> (0, 0, 1) MyWorld
+		assertVectorEquals(0.0f, 0.0f, 1.0f, animatedMeshNormal(mesh, 1), 1e-3f);
+		// v2: cof(0.5*(R_x(+90) + R_z(+90))) * (0, 1, 0) = (-1/sqrt3, 1/sqrt3, 1/sqrt3) glTF -> (-1/sqrt3, -1/sqrt3, 1/sqrt3) MyWorld
+		assertVectorEquals(-invSqrt3, -invSqrt3, invSqrt3, animatedMeshNormal(mesh, 2), 1e-3f);
+
+		// Rest-pose normals must remain untouched during animation
+		assertVectorEquals(invSqrt2, 0.0f, invSqrt2, mesh.getMeshNormal(0), 1e-4f);
+		assertVectorEquals(1.0f, 0.0f, 0.0f, mesh.getMeshNormal(1), 1e-4f);
+
+		// 2) Non-uniform bone scale (2, 1, 1) uses inverse-transpose (cofactor) on v0 normal
+		mesh.startAnimation("NonUniformScale", 1.0f, 1.0f, false);
+		Assert.assertTrue(mesh.animateMesh(2000L));
+		Assert.assertTrue(mesh.animateMesh(3000L));
+		// (1/sqrt2, 1/sqrt2, 0) -> (1/(2*sqrt2), 1/sqrt2, 0) normalized = (1/sqrt5, 2/sqrt5, 0) glTF -> (1/sqrt5, 0, 2/sqrt5) MyWorld
+		assertVectorEquals(invSqrt5, 0.0f, 2.0f * invSqrt5, animatedMeshNormal(mesh, 0), 1e-3f);
+
+		// 3) Stopping animation clears deformed normals and falls back to rest-pose normals
+		mesh.stopAnimation();
+		Assert.assertNull(mesh.getAnimatedVertexNormals());
+		assertVectorEquals(invSqrt2, 0.0f, invSqrt2, animatedMeshNormal(mesh, 0), 1e-4f);
+	}
+
+	@Test
+	public void testMultiMeshAnimatedNormalsDoubleSidedAndMixedPrimitives() throws IOException {
+		// Node 0: doubleSided triangle with smooth normals, rotates +90 deg around glTF Y
+		// Node 1: second triangle WITHOUT normals (mixed primitive fallback)
+		float s45 = (float) Math.sin(Math.PI / 4.0);
+		float c45 = (float) Math.cos(Math.PI / 4.0);
+
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int pos0Off = writeFloats(bin, new float[] {
+				0, 0, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+		int norm0Off = writeFloats(bin, new float[] {
+				1, 0, 0,
+				0, 0, 1,
+				0, 1, 0
+		});
+		int pos1Off = writeFloats(bin, new float[] {
+				2, 0, 0,
+				3, 0, 0,
+				2, 1, 0
+		});
+		int timeOff = writeFloats(bin, new float[] { 0.0f, 1.0f });
+		int rotYOff = writeFloats(bin, new float[] {
+				0, 0, 0, 1,
+				0, s45, 0, c45
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"scene\": 0,\n" +
+				"  \"scenes\": [{\"nodes\": [0, 1]}],\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"DoubleSidedPart\", \"mesh\": 0},\n" +
+				"    {\"name\": \"NoNormalsPart\", \"mesh\": 1}\n" +
+				"  ],\n" +
+				"  \"materials\": [\n" +
+				"    {\"name\": \"DS\", \"doubleSided\": true},\n" +
+				"    {\"name\": \"Plain\"}\n" +
+				"  ],\n" +
+				"  \"meshes\": [\n" +
+				"    {\"name\": \"M0\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"material\": 0, \"mode\": 4}]},\n" +
+				"    {\"name\": \"M1\", \"primitives\": [{\"attributes\": {\"POSITION\": 2}, \"material\": 1, \"mode\": 4}]}\n" +
+				"  ],\n" +
+				"  \"animations\": [{\n" +
+				"    \"name\": \"Spin\",\n" +
+				"    \"samplers\": [{\"input\": 3, \"output\": 4, \"interpolation\": \"LINEAR\"}],\n" +
+				"    \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"rotation\"}}]\n" +
+				"  }],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n" +
+				"    {\"bufferView\": 4, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + pos0Off + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + norm0Off + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + pos1Off + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + timeOff + ", \"byteLength\": 8},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + rotYOff + ", \"byteLength\": 32}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGlbIntoMesh(json, bin.toByteArray());
+		WWMeshAnimationData data = mesh.getAnimationData();
+		Assert.assertNotNull(data);
+		Assert.assertFalse(data.canUseRigidMatrixFastPath);
+		Assert.assertTrue(data.hasBindNormals);
+		Assert.assertNotNull(data.meshNormalFlip);
+		Assert.assertNotNull(data.sideNormalFlip);
+
+		mesh.startAnimation("Spin", 1.0f, 1.0f, false);
+		Assert.assertTrue(mesh.animateMesh(0L));
+		Assert.assertTrue(mesh.animateMesh(1000L));
+
+		// Node 0 front face: R_y(+90) maps glTF (1,0,0)->(0,0,-1) [MyWorld (0,1,0)],
+		// (0,0,1)->(1,0,0) [MyWorld (1,0,0)], (0,1,0)->(0,1,0) [MyWorld (0,0,1)].
+		assertVectorEquals(0.0f, 1.0f, 0.0f, animatedMeshNormal(mesh, 0), 1e-3f);
+		assertVectorEquals(1.0f, 0.0f, 0.0f, animatedMeshNormal(mesh, 1), 1e-3f);
+		assertVectorEquals(0.0f, 0.0f, 1.0f, animatedMeshNormal(mesh, 2), 1e-3f);
+
+		// Node 0 back face (emitted as (i0, i2, i1) with negated normals)
+		assertVectorEquals(0.0f, -1.0f, 0.0f, animatedMeshNormal(mesh, 3), 1e-3f);
+		assertVectorEquals(0.0f, 0.0f, -1.0f, animatedMeshNormal(mesh, 4), 1e-3f);
+		assertVectorEquals(-1.0f, 0.0f, 0.0f, animatedMeshNormal(mesh, 5), 1e-3f);
+		assertVectorEquals(0.0f, -1.0f, 0.0f, animatedSideNormal(mesh, WWConstant.SIDE_TOP, 3), 1e-3f);
+
+		// Node 1 (no normals) leaves (0,0,0) in deformedNormals so renderer falls back to flat face normals;
+		// its per-side normals array is null while the combined meshNormals array has the flat face normal fallback.
+		float[] deformedNormals = mesh.getAnimatedVertexNormals();
+		Assert.assertNotNull(deformedNormals);
+		for (int i = 6; i < 9; i++) {
+			int vi = data.meshVertexMap[i];
+			Assert.assertEquals(0.0f, deformedNormals[vi * 3], 1e-6f);
+			Assert.assertEquals(0.0f, deformedNormals[vi * 3 + 1], 1e-6f);
+			Assert.assertEquals(0.0f, deformedNormals[vi * 3 + 2], 1e-6f);
+			assertVectorEquals(0.0f, -1.0f, 0.0f, animatedMeshNormal(mesh, i), 1e-4f);
+		}
+		Assert.assertFalse(mesh.getAnimatedSideMeshNormal(WWConstant.SIDE_BOTTOM, 0, new WWVector()));
+	}
+
+	@Test
+	public void testAnimatedMeshWithoutNormalsLeavesDeformedNormalsNull() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				2, 0, 0,
+				0, 2, 0
+		});
+		int jointOff = bin.size();
+		bin.write(new byte[] {
+				0, 0, 0, 0,
+				0, 0, 0, 0,
+				0, 0, 0, 0
+		});
+		int weightOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,
+				1, 0, 0, 0,
+				1, 0, 0, 0
+		});
+		int ibmOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1
+		});
+		int timeOff = writeFloats(bin, new float[] { 0.0f, 1.0f });
+		int transOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				4, 0, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"Bone\"},\n" +
+				"    {\"name\": \"Mesh\", \"mesh\": 0, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [0], \"inverseBindMatrices\": 3}],\n" +
+				"  \"meshes\": [{\"name\": \"M\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"JOINTS_0\": 1, \"WEIGHTS_0\": 2}, \"mode\": 4}]}],\n" +
+				"  \"animations\": [{\n" +
+				"    \"name\": \"Move\",\n" +
+				"    \"samplers\": [{\"input\": 4, \"output\": 5, \"interpolation\": \"LINEAR\"}],\n" +
+				"    \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"translation\"}}]\n" +
+				"  }],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 1, \"type\": \"MAT4\"},\n" +
+				"    {\"bufferView\": 4, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n" +
+				"    {\"bufferView\": 5, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + jointOff + ", \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + weightOff + ", \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + ibmOff + ", \"byteLength\": 64},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + timeOff + ", \"byteLength\": 8},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + transOff + ", \"byteLength\": 24}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGlbIntoMesh(json, bin.toByteArray());
+		Assert.assertNotNull(mesh.getAnimationData());
+		Assert.assertFalse(mesh.getAnimationData().hasBindNormals);
+
+		mesh.startAnimation("Move", 1.0f, 1.0f, false);
+		Assert.assertTrue(mesh.animateMesh(0L));
+		Assert.assertTrue(mesh.animateMesh(500L));
+		Assert.assertNull(mesh.getAnimatedVertexNormals());
+		Assert.assertFalse(mesh.getAnimatedMeshNormal(0, new WWVector()));
+	}
+
+	@Test
+	public void testAnimatedNormalsScaleInverselyWithNonUniformMeshSize() throws IOException {
+		float invSqrt2 = (float) (1.0 / Math.sqrt(2.0));
+		float invSqrt5 = (float) (1.0 / Math.sqrt(5.0));
+
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				2, 0, 0,
+				0, 2, 0
+		});
+		// glTF normal (0, 1/sqrt2, 1/sqrt2) -> MyWorld (0, -1/sqrt2, 1/sqrt2)
+		int normOff = writeFloats(bin, new float[] {
+				0, invSqrt2, invSqrt2,
+				0, invSqrt2, invSqrt2,
+				0, invSqrt2, invSqrt2
+		});
+		int jointOff = bin.size();
+		bin.write(new byte[] {
+				0, 0, 0, 0,
+				0, 0, 0, 0,
+				0, 0, 0, 0
+		});
+		int weightOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,
+				1, 0, 0, 0,
+				1, 0, 0, 0
+		});
+		int ibmOff = writeFloats(bin, new float[] {
+				1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1
+		});
+		int timeOff = writeFloats(bin, new float[] { 0.0f, 1.0f });
+		int transOff = writeFloats(bin, new float[] {
+				0, 0, 0,
+				4, 0, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"Bone\"},\n" +
+				"    {\"name\": \"Mesh\", \"mesh\": 0, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [0], \"inverseBindMatrices\": 4}],\n" +
+				"  \"meshes\": [{\"name\": \"M\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_0\": 2, \"WEIGHTS_0\": 3}, \"mode\": 4}]}],\n" +
+				"  \"animations\": [{\n" +
+				"    \"name\": \"Shift\",\n" +
+				"    \"samplers\": [{\"input\": 5, \"output\": 6, \"interpolation\": \"LINEAR\"}],\n" +
+				"    \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 0, \"path\": \"translation\"}}]\n" +
+				"  }],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 4, \"componentType\": 5126, \"count\": 1, \"type\": \"MAT4\"},\n" +
+				"    {\"bufferView\": 5, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n" +
+				"    {\"bufferView\": 6, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + jointOff + ", \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + weightOff + ", \"byteLength\": 48},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + ibmOff + ", \"byteLength\": 64},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + timeOff + ", \"byteLength\": 8},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + transOff + ", \"byteLength\": 24}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGlbIntoMesh(json, bin.toByteArray());
+		mesh.startAnimation("Shift", 1.0f, 1.0f, false);
+		Assert.assertTrue(mesh.animateMesh(0L));
+		assertVectorEquals(0.0f, -invSqrt2, invSqrt2, animatedMeshNormal(mesh, 0), 1e-3f);
+
+		// Stretch Z by 2x -> inverse-transpose scales normal Z by 0.5x -> (0, -2/sqrt5, 1/sqrt5)
+		mesh.size.z *= 2.0f;
+		assertVectorEquals(0.0f, -2.0f * invSqrt5, invSqrt5, animatedMeshNormal(mesh, 0), 1e-3f);
+
+		// Subsequent animateMesh bakes the inverse scale directly into deformedNormals
+		Assert.assertTrue(mesh.animateMesh(500L));
+		assertVectorEquals(0.0f, -2.0f * invSqrt5, invSqrt5, animatedMeshNormal(mesh, 0), 1e-3f);
+		float[] deformedNormals = mesh.getAnimatedVertexNormals();
+		Assert.assertNotNull(deformedNormals);
+		Assert.assertEquals(0.0f, deformedNormals[0], 1e-3f);
+		Assert.assertEquals(-2.0f * invSqrt5, deformedNormals[1], 1e-3f);
+		Assert.assertEquals(invSqrt5, deformedNormals[2], 1e-3f);
+	}
+
 	private static WWMesh loadGlbIntoMesh(String json, byte[] binData) throws IOException {
 		File tempFile = File.createTempFile("meshAnimTest", ".glb");
 		tempFile.deleteOnExit();
@@ -907,7 +1319,20 @@ public class WWMeshAnimationTest {
 		return out;
 	}
 
+	private static WWVector animatedSideNormal(WWMesh mesh, int side, int index) {
+		WWVector out = new WWVector();
+		Assert.assertTrue(mesh.getAnimatedSideMeshNormal(side, index, out));
+		return out;
+	}
+
+	private static WWVector animatedMeshNormal(WWMesh mesh, int index) {
+		WWVector out = new WWVector();
+		Assert.assertTrue(mesh.getAnimatedMeshNormal(index, out));
+		return out;
+	}
+
 	private static void assertVectorEquals(float ex, float ey, float ez, WWVector actual, float tol) {
+		Assert.assertNotNull(actual);
 		Assert.assertEquals("x mismatch", ex, actual.x, tol);
 		Assert.assertEquals("y mismatch", ey, actual.y, tol);
 		Assert.assertEquals("z mismatch", ez, actual.z, tol);

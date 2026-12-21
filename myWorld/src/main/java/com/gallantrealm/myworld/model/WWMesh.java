@@ -45,6 +45,8 @@ public class WWMesh extends WWObject {
 
 	private WWVector[] meshPoints;
 	private WWVector[][] sideMeshPoints;
+	private WWVector[] meshNormals;
+	private WWVector[][] sideMeshNormals;
 	private float[] meshTextureCoords;
 	private float[][] sideTextureCoords;
 	private WWMeshAnimationData animationData;
@@ -158,6 +160,18 @@ public class WWMesh extends WWObject {
 						}
 					}
 				}
+				if (sx != sy || sy != sz) {
+					float invSx = (sx != 0.0f) ? (1.0f / sx) : 1.0f;
+					float invSy = (sy != 0.0f) ? (1.0f / sy) : 1.0f;
+					float invSz = (sz != 0.0f) ? (1.0f / sz) : 1.0f;
+					Set<WWVector> uniqueNormals = Collections.newSetFromMap(new IdentityHashMap<>());
+					scaleNormals(meshNormals, invSx, invSy, invSz, uniqueNormals);
+					if (sideMeshNormals != null) {
+						for (int s = 0; s < sideMeshNormals.length; s++) {
+							scaleNormals(sideMeshNormals[s], invSx, invSy, invSz, uniqueNormals);
+						}
+					}
+				}
 			}
 
 			pointsSizeX = newX;
@@ -226,6 +240,27 @@ public class WWMesh extends WWObject {
 					for (int i = 0; i < sideMeshPoints[s].length; i++) {
 						if (sideMeshPoints[s][i] != null) {
 							clone.sideMeshPoints[s][i] = sideMeshPoints[s][i].clone();
+						}
+					}
+				}
+			}
+		}
+		if (meshNormals != null) {
+			clone.meshNormals = new WWVector[meshNormals.length];
+			for (int i = 0; i < meshNormals.length; i++) {
+				if (meshNormals[i] != null) {
+					clone.meshNormals[i] = meshNormals[i].clone();
+				}
+			}
+		}
+		if (sideMeshNormals != null) {
+			clone.sideMeshNormals = new WWVector[sideMeshNormals.length][];
+			for (int s = 0; s < sideMeshNormals.length; s++) {
+				if (sideMeshNormals[s] != null) {
+					clone.sideMeshNormals[s] = new WWVector[sideMeshNormals[s].length];
+					for (int i = 0; i < sideMeshNormals[s].length; i++) {
+						if (sideMeshNormals[s][i] != null) {
+							clone.sideMeshNormals[s][i] = sideMeshNormals[s][i].clone();
 						}
 					}
 				}
@@ -303,6 +338,85 @@ public class WWMesh extends WWObject {
 		}
 		if (updated) {
 			updateRendering();
+		}
+	}
+
+	public final WWVector[] getMeshNormals() {
+		syncMeshScale(true);
+		return meshNormals;
+	}
+
+	public final void setMeshNormals(WWVector[] meshNormals) {
+		synchronized (this) {
+			this.meshNormals = meshNormals;
+		}
+		updateRendering();
+	}
+
+	public final WWVector[][] getSideMeshNormalsArray() {
+		syncMeshScale(true);
+		return sideMeshNormals;
+	}
+
+	public final void setSideMeshNormalsArray(WWVector[][] sideMeshNormals) {
+		synchronized (this) {
+			this.sideMeshNormals = sideMeshNormals;
+		}
+		updateRendering();
+	}
+
+	public final WWVector[] getSideMeshNormals(int side) {
+		syncMeshScale(true);
+		if (sideMeshNormals != null && side >= 0 && side < sideMeshNormals.length) {
+			return sideMeshNormals[side];
+		}
+		return null;
+	}
+
+	public final void setSideMeshNormals(int side, WWVector[] normals) {
+		boolean updated = false;
+		synchronized (this) {
+			if (sideMeshNormals == null) {
+				sideMeshNormals = new WWVector[NSIDES][];
+			}
+			if (side >= 0 && side < sideMeshNormals.length) {
+				sideMeshNormals[side] = normals;
+				updated = true;
+			}
+		}
+		if (updated) {
+			updateRendering();
+		}
+	}
+
+	public final WWVector getMeshNormal(int index) {
+		syncMeshScale(true);
+		if (meshNormals != null && index >= 0 && index < meshNormals.length) {
+			return meshNormals[index];
+		}
+		return null;
+	}
+
+	public final void setMeshNormal(int index, float nx, float ny, float nz) {
+		boolean updated = false;
+		synchronized (this) {
+			if (meshNormals != null && index >= 0 && index < meshNormals.length) {
+				if (meshNormals[index] == null) {
+					meshNormals[index] = new WWVector(nx, ny, nz);
+				} else {
+					meshNormals[index].set(nx, ny, nz);
+				}
+				updated = true;
+			}
+		}
+		if (updated) {
+			updateRendering();
+		}
+	}
+
+	public final void setMeshNormal(int index, WWVector normal) {
+		if (normal != null) {
+			setMeshNormal(index, normal.x, normal.y, normal.z);
 		}
 	}
 
@@ -508,6 +622,31 @@ public class WWMesh extends WWObject {
 		return null;
 	}
 
+	/**
+	 * Returns the packed transient deformed unique-vertex normals ({@code [nx0, ny0, nz0, ...]})
+	 * from the active {@link WWMeshAnimation}, or {@code null} if this mesh is currently at its
+	 * rest pose, animated rigidly via the model matrix, or has no file normals.
+	 */
+	public final float[] getAnimatedVertexNormals() {
+		if (meshAnimation != null) {
+			float[] deformed = meshAnimation.getDeformedNormals();
+			if (deformed != null) {
+				return deformed;
+			}
+		}
+		if (behaviors != null) {
+			for (int i = 0; i < behaviors.length; i++) {
+				if (behaviors[i] != null && behaviors[i].behavior instanceof WWMeshAnimation) {
+					float[] deformed = ((WWMeshAnimation) behaviors[i].behavior).getDeformedNormals();
+					if (deformed != null) {
+						return deformed;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
 	private WWMeshAnimation findActiveDeformedAnimation() {
 		if (meshAnimation != null && meshAnimation.getDeformedPositions() != null) {
 			return meshAnimation;
@@ -592,6 +731,101 @@ public class WWMesh extends WWObject {
 	}
 
 	/**
+	 * Writes the current rendered normal of vertex {@code index} on {@code side} into {@code out},
+	 * reflecting any active vertex deformation without modifying {@link #getSideMeshNormals(int)}.
+	 */
+	public final boolean getAnimatedSideMeshNormal(int side, int index, WWVector out) {
+		if (out == null) {
+			return false;
+		}
+		syncMeshScale(true);
+		WWMeshAnimation anim = findActiveDeformedAnimation();
+		if (anim != null && animationData != null && animationData.sideVertexMap != null
+				&& side >= 0 && side < animationData.sideVertexMap.length) {
+			float[] deformedNorms = anim.getDeformedNormals();
+			int[] map = animationData.sideVertexMap[side];
+			if (deformedNorms != null && map != null && index >= 0 && index < map.length) {
+				int vi = map[index];
+				int off = vi * 3;
+				if (vi >= 0 && off + 2 < deformedNorms.length) {
+					boolean flip = animationData.sideNormalFlip != null
+							&& side < animationData.sideNormalFlip.length
+							&& animationData.sideNormalFlip[side] != null
+							&& index < animationData.sideNormalFlip[side].length
+							&& animationData.sideNormalFlip[side][index];
+					if (writeScaledAnimatedNormal(anim, deformedNorms, off, flip, out)) {
+						return true;
+					}
+				}
+			}
+		}
+		WWVector[] sideNorms = getSideMeshNormals(side);
+		if (sideNorms != null && index >= 0 && index < sideNorms.length && sideNorms[index] != null) {
+			WWVector n = sideNorms[index];
+			out.set(n.x, n.y, n.z);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Writes the current rendered normal of vertex {@code index} in {@link #getMeshNormals()}
+	 * into {@code out}, reflecting any active vertex deformation without modifying {@link #getMeshNormals()}.
+	 */
+	public final boolean getAnimatedMeshNormal(int index, WWVector out) {
+		if (out == null) {
+			return false;
+		}
+		syncMeshScale(true);
+		WWMeshAnimation anim = findActiveDeformedAnimation();
+		if (anim != null && animationData != null && animationData.meshVertexMap != null
+				&& index >= 0 && index < animationData.meshVertexMap.length) {
+			float[] deformedNorms = anim.getDeformedNormals();
+			int vi = animationData.meshVertexMap[index];
+			int off = vi * 3;
+			if (deformedNorms != null && vi >= 0 && off + 2 < deformedNorms.length) {
+				boolean flip = animationData.meshNormalFlip != null
+						&& index < animationData.meshNormalFlip.length
+						&& animationData.meshNormalFlip[index];
+				if (writeScaledAnimatedNormal(anim, deformedNorms, off, flip, out)) {
+					return true;
+				}
+			}
+		}
+		WWVector n = getMeshNormal(index);
+		if (n != null) {
+			out.set(n.x, n.y, n.z);
+			return true;
+		}
+		return false;
+	}
+
+	private boolean writeScaledAnimatedNormal(WWMeshAnimation anim, float[] deformedNorms, int off, boolean flip, WWVector out) {
+		float nx = deformedNorms[off];
+		float ny = deformedNorms[off + 1];
+		float nz = deformedNorms[off + 2];
+		if (flip) {
+			nx = -nx;
+			ny = -ny;
+			nz = -nz;
+		}
+		float rx = anim.getDeformedScaleRatioX(getAnimationScaleX());
+		float ry = anim.getDeformedScaleRatioY(getAnimationScaleY());
+		float rz = anim.getDeformedScaleRatioZ(getAnimationScaleZ());
+		if (rx != ry || ry != rz) {
+			if (rx != 0.0f) nx /= rx;
+			if (ry != 0.0f) ny /= ry;
+			if (rz != 0.0f) nz /= rz;
+		}
+		float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+		if (len > 1e-6f && !isInvalidFloat(len)) {
+			out.set(nx / len, ny / len, nz / len);
+			return true;
+		}
+		return false;
+	}
+
+	/**
 	 * Loads and combines all meshes from a glTF 2.0 ({@code .glb} or {@code .gltf}) file.
 	 *
 	 * @param fileUrl path or URL to the {@code .glb} or {@code .gltf} file
@@ -623,7 +857,9 @@ public class WWMesh extends WWObject {
 	 *       for both rigid node hierarchies and skinned skeletons via {@link WWMeshAnimation}</li>
 	 *   <li>Triangle primitives ({@code mode} 4 = {@code TRIANGLES}, 5 = {@code TRIANGLE_STRIP},
 	 *       6 = {@code TRIANGLE_FAN})</li>
-	 *   <li>{@code POSITION}, {@code TEXCOORD_0} (and {@code TEXCOORD_n} referenced by
+	 *   <li>{@code POSITION}, {@code NORMAL} (with inverse-transpose matrix transformation,
+	 *       skinning support, and negation for {@code doubleSided} back faces),
+	 *       {@code TEXCOORD_0} (and {@code TEXCOORD_n} referenced by
 	 *       {@code baseColorTexture.texCoord}), and optional {@code indices} accessors</li>
 	 *   <li>Material textures via {@code pbrMetallicRoughness.baseColorTexture} &rarr;
 	 *       {@code textures} &rarr; {@code images} (embedded {@code bufferView}, {@code data:} URI,
@@ -640,9 +876,9 @@ public class WWMesh extends WWObject {
 	 *   <li><b>Additional texture maps &amp; sampler wrap modes:</b> {@code metallicRoughnessTexture},
 	 *       {@code normalTexture}, {@code occlusionTexture}, and {@code emissiveTexture} are
 	 *       ignored, and sampler {@code wrapS}/{@code wrapT} modes default to repeat.</li>
-	 *   <li><b>Other vertex attributes:</b> {@code NORMAL} (renderer computes flat face normals),
-	 *       {@code TANGENT}, and {@code COLOR_0} (vertex colors) are ignored; {@code normalized}
-	 *       integer scaling is not applied to {@code POSITION}.</li>
+	 *   <li><b>Other vertex attributes:</b> {@code TANGENT} and {@code COLOR_0} (vertex colors)
+	 *       are ignored; {@code normalized} integer scaling is not applied to {@code POSITION}.
+	 *       When {@code NORMAL} is omitted, the renderer computes flat face normals.</li>
 	 *   <li><b>Additional material properties:</b> {@code pbrMetallicRoughness.metallicFactor},
 	 *       {@code alphaMode = "MASK"} ({@code alphaCutoff}), and {@code KHR_materials_*}
 	 *       extensions are ignored.</li>
@@ -845,6 +1081,8 @@ public class WWMesh extends WWObject {
 			boolean hasGlbAnimations = !parsedClips.isEmpty() && nodes != null && !nodes.isEmpty();
 
 			List<WWVector> allMeshPoints = new ArrayList<>();
+			List<WWVector> allMeshNormals = new ArrayList<>();
+			boolean anyMeshNormals = false;
 			List<Float> allMeshUVs = new ArrayList<>();
 			boolean anyMeshUVs = false;
 
@@ -854,6 +1092,10 @@ public class WWMesh extends WWObject {
 			@SuppressWarnings("unchecked")
 			List<Integer>[] sideVertIndexLists = hasGlbAnimations ? new List[NSIDES] : null;
 			List<Integer> allMeshVertIndices = hasGlbAnimations ? new ArrayList<>() : null;
+			@SuppressWarnings("unchecked")
+			List<Boolean>[] sideNormalFlipLists = hasGlbAnimations ? new List[NSIDES] : null;
+			List<Boolean> allMeshNormalFlips = hasGlbAnimations ? new ArrayList<>() : null;
+			boolean anyDoubleSidedAnimated = false;
 			int totalUniqueVertices = 0;
 			boolean anySkinnedPrimitive = false;
 
@@ -862,6 +1104,7 @@ public class WWMesh extends WWObject {
 			float minZ = Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
 
 			WWVector[][] newSideMeshPoints = new WWVector[NSIDES][];
+			WWVector[][] newSideMeshNormals = new WWVector[NSIDES][];
 			float[][] newSideTextureCoords = new float[NSIDES][];
 			int validPrimCount = 0;
 
@@ -869,6 +1112,7 @@ public class WWMesh extends WWObject {
 				float[] nodeWorldMatrix = instance.worldMatrix;
 				float nodeDet = getDeterminant3x3(nodeWorldMatrix);
 				boolean flipWindingFromDet = nodeDet < 0.0f;
+				float[] nodeNormalMatrix = computeNormalMatrix3x3(nodeWorldMatrix);
 
 				float[][] jointWorldMatrices = null;
 				int skinDataIndex = -1;
@@ -956,9 +1200,13 @@ public class WWMesh extends WWObject {
 					anySkinnedPrimitive = true;
 				}
 
+				float[] rawNormals = readNormals(attributes, count, accessors, bufferViews, binBuffer, binBytes.length);
+				WWVector[] vertexNormals = (rawNormals != null) ? new WWVector[count] : null;
 				WWVector[] vertices = new WWVector[count];
 				float[] bindPositions = hasGlbAnimations ? new float[count * 3] : null;
 				int primVertexOffset = totalUniqueVertices;
+				float[] blendedSkinMat3 = (useSkinning && rawNormals != null) ? new float[9] : null;
+				float[] normalOut3 = (rawNormals != null) ? new float[3] : null;
 
 				for (int i = 0; i < count; i++) {
 					int pos = startOffset + i * stride;
@@ -1007,8 +1255,14 @@ public class WWMesh extends WWObject {
 					// Transform by skin joints (if skinned) or node world matrix in glTF space,
 					// then convert to MyWorld space (+X right, +Y away, +Z up)
 					float gx, gy, gz;
+					boolean usedSkinForVertex = false;
 					if (useSkinning) {
 						float sx = 0.0f, sy = 0.0f, sz = 0.0f, totalW = 0.0f;
+						if (blendedSkinMat3 != null) {
+							for (int m = 0; m < 9; m++) {
+								blendedSkinMat3[m] = 0.0f;
+							}
+						}
 						int base = i * 4;
 						for (int k = 0; k < 4; k++) {
 							float w = jointWeights[base + k];
@@ -1028,12 +1282,24 @@ public class WWMesh extends WWObject {
 								sy += w * jy;
 								sz += w * jz;
 								totalW += w;
+								if (blendedSkinMat3 != null) {
+									blendedSkinMat3[0] += w * jm[0];
+									blendedSkinMat3[1] += w * jm[1];
+									blendedSkinMat3[2] += w * jm[2];
+									blendedSkinMat3[3] += w * jm[4];
+									blendedSkinMat3[4] += w * jm[5];
+									blendedSkinMat3[5] += w * jm[6];
+									blendedSkinMat3[6] += w * jm[8];
+									blendedSkinMat3[7] += w * jm[9];
+									blendedSkinMat3[8] += w * jm[10];
+								}
 							}
 						}
 						if (totalW > 0.0f) {
 							gx = sx / totalW;
 							gy = sy / totalW;
 							gz = sz / totalW;
+							usedSkinForVertex = true;
 						} else {
 							float[] tv = transformPoint(nodeWorldMatrix, vx, vy, vz);
 							gx = tv[0];
@@ -1051,6 +1317,31 @@ public class WWMesh extends WWObject {
 					float wz = gy;
 
 					vertices[i] = new WWVector(wx, wy, wz);
+
+					if (vertexNormals != null) {
+						int nBase = i * 3;
+						float nx = rawNormals[nBase];
+						float ny = rawNormals[nBase + 1];
+						float nz = rawNormals[nBase + 2];
+						if (usedSkinForVertex && blendedSkinMat3 != null) {
+							transformNormalByLinear3x3(blendedSkinMat3, nx, ny, nz, normalOut3);
+						} else if (nodeNormalMatrix != null) {
+							transformNormalByMatrix3x3(nodeNormalMatrix, nx, ny, nz, normalOut3);
+						} else {
+							normalOut3[0] = nodeWorldMatrix[0] * nx + nodeWorldMatrix[4] * ny + nodeWorldMatrix[8] * nz;
+							normalOut3[1] = nodeWorldMatrix[1] * nx + nodeWorldMatrix[5] * ny + nodeWorldMatrix[9] * nz;
+							normalOut3[2] = nodeWorldMatrix[2] * nx + nodeWorldMatrix[6] * ny + nodeWorldMatrix[10] * nz;
+						}
+						float wnx = normalOut3[0];
+						float wny = -normalOut3[2];
+						float wnz = normalOut3[1];
+						float nLen = (float) Math.sqrt(wnx * wnx + wny * wny + wnz * wnz);
+						if (nLen > 1e-6f && !isInvalidFloat(nLen)) {
+							vertexNormals[i] = new WWVector(wnx / nLen, wny / nLen, wnz / nLen);
+						} else {
+							vertexNormals[i] = new WWVector(0.0f, 0.0f, 0.0f);
+						}
+					}
 
 					if (wx < minX) minX = wx;
 					if (wx > maxX) maxX = wx;
@@ -1119,13 +1410,14 @@ public class WWMesh extends WWObject {
 				}
 
 				List<WWVector> singleSidedTris = new ArrayList<>();
+				List<WWVector> singleSidedNormals = (vertexNormals != null) ? new ArrayList<>() : null;
 				List<Float> singleSidedUVs = (texCoords != null) ? new ArrayList<>() : null;
 				List<Integer> singleSidedVertIndices = hasGlbAnimations ? new ArrayList<>() : null;
 				int trailingIndexStart = rawIndices.length;
 				if (mode == 4) { // TRIANGLES
 					int i = 0;
 					for (; i + 2 < rawIndices.length; i += 3) {
-						addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
+						addTriangle(singleSidedTris, vertices, singleSidedNormals, vertexNormals, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, rawIndices[i], rawIndices[i + 1], rawIndices[i + 2], flipWindingFromDet);
 					}
 					trailingIndexStart = i;
 				} else if (mode == 5) { // TRIANGLE_STRIP
@@ -1137,9 +1429,9 @@ public class WWMesh extends WWObject {
 							continue;
 						}
 						if ((i & 1) == 0) {
-							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, a, b, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedNormals, vertexNormals, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, a, b, c, flipWindingFromDet);
 						} else {
-							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, b, a, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedNormals, vertexNormals, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, b, a, c, flipWindingFromDet);
 						}
 					}
 				} else { // mode == 6, TRIANGLE_FAN
@@ -1151,21 +1443,28 @@ public class WWMesh extends WWObject {
 							if (root == b || b == c || root == c) {
 								continue;
 							}
-							addTriangle(singleSidedTris, vertices, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, root, b, c, flipWindingFromDet);
+							addTriangle(singleSidedTris, vertices, singleSidedNormals, vertexNormals, singleSidedUVs, texCoords, singleSidedVertIndices, primVertexOffset, root, b, c, flipWindingFromDet);
 						}
 					}
 				}
 
 				List<WWVector> primMeshPoints;
+				List<WWVector> primNormals = null;
 				List<Float> primUVs = null;
 				List<Integer> primVertIndices = null;
+				List<Boolean> primNormalFlips = null;
 				if (doubleSided) {
 					primMeshPoints = new ArrayList<>(singleSidedTris.size() * 2 + 2);
+					if (singleSidedNormals != null) {
+						primNormals = new ArrayList<>(singleSidedNormals.size() * 2 + 2);
+					}
 					if (singleSidedUVs != null) {
 						primUVs = new ArrayList<>(singleSidedUVs.size() * 2 + 4);
 					}
 					if (singleSidedVertIndices != null) {
 						primVertIndices = new ArrayList<>(singleSidedVertIndices.size() * 2 + 2);
+						primNormalFlips = new ArrayList<>(singleSidedVertIndices.size() * 2 + 2);
+						anyDoubleSidedAnimated = true;
 					}
 					for (int t = 0; t + 2 < singleSidedTris.size(); t += 3) {
 						WWVector p0 = singleSidedTris.get(t);
@@ -1177,6 +1476,17 @@ public class WWMesh extends WWObject {
 						primMeshPoints.add(p0);
 						primMeshPoints.add(p2);
 						primMeshPoints.add(p1);
+						if (primNormals != null) {
+							WWVector n0 = singleSidedNormals.get(t);
+							WWVector n1 = singleSidedNormals.get(t + 1);
+							WWVector n2 = singleSidedNormals.get(t + 2);
+							primNormals.add(n0);
+							primNormals.add(n1);
+							primNormals.add(n2);
+							primNormals.add(negateNormal(n0));
+							primNormals.add(negateNormal(n2));
+							primNormals.add(negateNormal(n1));
+						}
 						if (primVertIndices != null) {
 							int vi0 = singleSidedVertIndices.get(t);
 							int vi1 = singleSidedVertIndices.get(t + 1);
@@ -1187,6 +1497,12 @@ public class WWMesh extends WWObject {
 							primVertIndices.add(vi0);
 							primVertIndices.add(vi2);
 							primVertIndices.add(vi1);
+							primNormalFlips.add(Boolean.FALSE);
+							primNormalFlips.add(Boolean.FALSE);
+							primNormalFlips.add(Boolean.FALSE);
+							primNormalFlips.add(Boolean.TRUE);
+							primNormalFlips.add(Boolean.TRUE);
+							primNormalFlips.add(Boolean.TRUE);
 						}
 						if (primUVs != null) {
 							int uvBase = t * 2;
@@ -1206,8 +1522,15 @@ public class WWMesh extends WWObject {
 					}
 				} else {
 					primMeshPoints = singleSidedTris;
+					primNormals = singleSidedNormals;
 					primUVs = singleSidedUVs;
 					primVertIndices = singleSidedVertIndices;
+					if (singleSidedVertIndices != null) {
+						primNormalFlips = new ArrayList<>(singleSidedVertIndices.size());
+						for (int k = 0; k < singleSidedVertIndices.size(); k++) {
+							primNormalFlips.add(Boolean.FALSE);
+						}
+					}
 				}
 				if (mode == 4) {
 					for (int i = trailingIndexStart; i < rawIndices.length; i++) {
@@ -1216,12 +1539,17 @@ public class WWMesh extends WWObject {
 							primMeshPoints.add(vertices[idx]);
 							if (primVertIndices != null) {
 								primVertIndices.add(primVertexOffset + idx);
+								primNormalFlips.add(Boolean.FALSE);
 							}
 						} else {
 							primMeshPoints.add(new WWVector());
 							if (primVertIndices != null) {
 								primVertIndices.add(-1);
+								primNormalFlips.add(Boolean.FALSE);
 							}
+						}
+						if (primNormals != null) {
+							addNormal(primNormals, vertexNormals, idx);
 						}
 						if (primUVs != null) {
 							if (idx >= 0 && idx * 2 + 1 < texCoords.length) {
@@ -1242,6 +1570,7 @@ public class WWMesh extends WWObject {
 							primVertexOffset,
 							count,
 							bindPositions,
+							rawNormals,
 							useSkinning ? jointIndices : null,
 							useSkinning ? jointWeights : null));
 					totalUniqueVertices += count;
@@ -1266,13 +1595,46 @@ public class WWMesh extends WWObject {
 				}
 				allMeshPoints.addAll(primMeshPoints);
 
+				if (primNormals != null) {
+					anyMeshNormals = true;
+					WWVector[] primNormalArray = primNormals.toArray(new WWVector[0]);
+					if (validPrimCount < 14) {
+						newSideMeshNormals[side] = primNormalArray;
+					} else {
+						WWVector[] existingNormals = newSideMeshNormals[side];
+						if (existingNormals != null || prevSidePointCount > 0) {
+							int prefixLen = (existingNormals != null) ? existingNormals.length : prevSidePointCount;
+							WWVector[] mergedNormals = new WWVector[prefixLen + primNormalArray.length];
+							if (existingNormals != null) {
+								System.arraycopy(existingNormals, 0, mergedNormals, 0, existingNormals.length);
+							}
+							System.arraycopy(primNormalArray, 0, mergedNormals, prefixLen, primNormalArray.length);
+							newSideMeshNormals[side] = mergedNormals;
+						} else {
+							newSideMeshNormals[side] = primNormalArray;
+						}
+					}
+					allMeshNormals.addAll(primNormals);
+				} else {
+					if (validPrimCount >= 14 && newSideMeshNormals[side] != null) {
+						WWVector[] existingNormals = newSideMeshNormals[side];
+						WWVector[] extended = new WWVector[existingNormals.length + primMeshPoints.size()];
+						System.arraycopy(existingNormals, 0, extended, 0, existingNormals.length);
+						newSideMeshNormals[side] = extended;
+					}
+					addFaceNormalsFallback(allMeshNormals, primMeshPoints);
+				}
+
 				if (hasGlbAnimations && primVertIndices != null) {
 					if (validPrimCount < 14 || sideVertIndexLists[side] == null) {
 						sideVertIndexLists[side] = new ArrayList<>(primVertIndices);
+						sideNormalFlipLists[side] = new ArrayList<>(primNormalFlips);
 					} else {
 						sideVertIndexLists[side].addAll(primVertIndices);
+						sideNormalFlipLists[side].addAll(primNormalFlips);
 					}
 					allMeshVertIndices.addAll(primVertIndices);
+					allMeshNormalFlips.addAll(primNormalFlips);
 				}
 
 				if (primUVs != null) {
@@ -1400,6 +1762,19 @@ public class WWMesh extends WWObject {
 					}
 					int[] meshVertexMap = toIntArray(allMeshVertIndices);
 
+					boolean[][] sideNormalFlip = null;
+					boolean[] meshNormalFlip = null;
+					if (anyDoubleSidedAnimated) {
+						sideNormalFlip = new boolean[NSIDES][];
+						for (int s = 0; s < NSIDES; s++) {
+							List<Boolean> flips = sideNormalFlipLists[s];
+							if (flips != null && flips.contains(Boolean.TRUE)) {
+								sideNormalFlip[s] = toBooleanArray(flips);
+							}
+						}
+						meshNormalFlip = toBooleanArray(allMeshNormalFlips);
+					}
+
 					boolean canUseRigidFastPath = meshInstances.size() == 1
 							&& !anySkinnedPrimitive
 							&& meshInstances.get(0).nodeIndex >= 0
@@ -1410,20 +1785,24 @@ public class WWMesh extends WWObject {
 					newAnimationData = new WWMeshAnimationData(
 							nodeDataArray, topoOrder, skinDataArray, primDataArray, totalUniqueVertices,
 							sideVertexMap, meshVertexMap,
+							sideNormalFlip, meshNormalFlip,
 							centerX, centerY, centerZ,
 							canUseRigidFastPath, rigidNodeIndex, rigidRestWorld,
 							parsedClips);
 				}
 
 				WWVector[] newMeshPoints = allMeshPoints.toArray(new WWVector[0]);
+				WWVector[] newMeshNormals = anyMeshNormals ? allMeshNormals.toArray(new WWVector[0]) : null;
 				float[] newMeshTextureCoords = anyMeshUVs ? toFloatArray(allMeshUVs) : null;
 
 				stopAnimation();
 				synchronized (this) {
 					this.animationData = newAnimationData;
 					this.sideMeshPoints = newSideMeshPoints;
+					this.sideMeshNormals = anyMeshNormals ? newSideMeshNormals : null;
 					this.sideTextureCoords = newSideTextureCoords;
 					this.meshTextureCoords = newMeshTextureCoords;
+					this.meshNormals = newMeshNormals;
 					this.meshPoints = newMeshPoints;
 					if (maxX >= minX && maxY >= minY && maxZ >= minZ) {
 						size.x = maxX - minX;
@@ -1728,7 +2107,131 @@ public class WWMesh extends WWObject {
 		return indices;
 	}
 
+	private static void scaleNormals(WWVector[] normals, float invSx, float invSy, float invSz, Set<WWVector> uniqueNormals) {
+		if (normals == null) {
+			return;
+		}
+		for (int i = 0; i < normals.length; i++) {
+			WWVector n = normals[i];
+			if (n != null && uniqueNormals.add(n)) {
+				float nx = n.x * invSx;
+				float ny = n.y * invSy;
+				float nz = n.z * invSz;
+				float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+				if (len > 1e-6f && !isInvalidFloat(len)) {
+					n.x = nx / len;
+					n.y = ny / len;
+					n.z = nz / len;
+				}
+			}
+		}
+	}
+
+	private static float[] computeNormalMatrix3x3(float[] m) {
+		if (m == null || m.length < 16) {
+			return null;
+		}
+		float a = m[0], b = m[4], c = m[8];
+		float d = m[1], e = m[5], f = m[9];
+		float g = m[2], h = m[6], i = m[10];
+
+		float c00 = e * i - f * h;
+		float c01 = f * g - d * i;
+		float c02 = d * h - e * g;
+		float c10 = c * h - b * i;
+		float c11 = a * i - c * g;
+		float c12 = b * g - a * h;
+		float c20 = b * f - c * e;
+		float c21 = c * d - a * f;
+		float c22 = a * e - b * d;
+
+		float det = a * c00 + b * c01 + c * c02;
+		if (det == 0.0f || isInvalidFloat(det)) {
+			return null;
+		}
+		float sign = (det < 0.0f) ? -1.0f : 1.0f;
+		return new float[] {
+				c00 * sign, c01 * sign, c02 * sign,
+				c10 * sign, c11 * sign, c12 * sign,
+				c20 * sign, c21 * sign, c22 * sign
+		};
+	}
+
+	private static void transformNormalByMatrix3x3(float[] nm, float nx, float ny, float nz, float[] out) {
+		out[0] = nm[0] * nx + nm[1] * ny + nm[2] * nz;
+		out[1] = nm[3] * nx + nm[4] * ny + nm[5] * nz;
+		out[2] = nm[6] * nx + nm[7] * ny + nm[8] * nz;
+	}
+
+	private static void transformNormalByLinear3x3(float[] m3, float nx, float ny, float nz, float[] out) {
+		float a = m3[0], b = m3[3], c = m3[6];
+		float d = m3[1], e = m3[4], f = m3[7];
+		float g = m3[2], h = m3[5], i = m3[8];
+
+		float c00 = e * i - f * h;
+		float c01 = f * g - d * i;
+		float c02 = d * h - e * g;
+		float c10 = c * h - b * i;
+		float c11 = a * i - c * g;
+		float c12 = b * g - a * h;
+		float c20 = b * f - c * e;
+		float c21 = c * d - a * f;
+		float c22 = a * e - b * d;
+
+		float det = a * c00 + b * c01 + c * c02;
+		if (det == 0.0f || isInvalidFloat(det)) {
+			out[0] = a * nx + b * ny + c * nz;
+			out[1] = d * nx + e * ny + f * nz;
+			out[2] = g * nx + h * ny + i * nz;
+			return;
+		}
+		float sign = (det < 0.0f) ? -1.0f : 1.0f;
+		out[0] = (c00 * nx + c01 * ny + c02 * nz) * sign;
+		out[1] = (c10 * nx + c11 * ny + c12 * nz) * sign;
+		out[2] = (c20 * nx + c21 * ny + c22 * nz) * sign;
+	}
+
+	private static WWVector negateNormal(WWVector n) {
+		if (n == null) {
+			return null;
+		}
+		return new WWVector(-n.x, -n.y, -n.z);
+	}
+
+	private static void addFaceNormalsFallback(List<WWVector> outNormals, List<WWVector> triPoints) {
+		int size = triPoints.size();
+		int t = 0;
+		for (; t + 2 < size; t += 3) {
+			WWVector p0 = triPoints.get(t);
+			WWVector p1 = triPoints.get(t + 1);
+			WWVector p2 = triPoints.get(t + 2);
+			WWVector fn;
+			if (p0 != null && p1 != null && p2 != null) {
+				float v1x = p1.x - p0.x, v1y = p1.y - p0.y, v1z = p1.z - p0.z;
+				float v2x = p2.x - p0.x, v2y = p2.y - p0.y, v2z = p2.z - p0.z;
+				float nx = v1y * v2z - v2y * v1z;
+				float ny = v1z * v2x - v2z * v1x;
+				float nz = v1x * v2y - v2x * v1y;
+				float mag = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+				if (mag > 1e-6f && !isInvalidFloat(mag)) {
+					fn = new WWVector(nx / mag, ny / mag, nz / mag);
+				} else {
+					fn = new WWVector(0.0f, 0.0f, 1.0f);
+				}
+			} else {
+				fn = new WWVector(0.0f, 0.0f, 1.0f);
+			}
+			outNormals.add(fn);
+			outNormals.add(fn.clone());
+			outNormals.add(fn.clone());
+		}
+		for (; t < size; t++) {
+			outNormals.add(new WWVector(0.0f, 0.0f, 1.0f));
+		}
+	}
+
 	private static void addTriangle(List<WWVector> primMeshPoints, WWVector[] vertices,
+									List<WWVector> primNormals, WWVector[] vertexNormals,
 									List<Float> primUVs, float[] texCoords,
 									List<Integer> primVertIndices, int vertexOffset,
 									int i0, int i1, int i2, boolean flipWindingFromDet) {
@@ -1746,6 +2249,12 @@ public class WWMesh extends WWObject {
 		primMeshPoints.add(valid1 ? vertices[i1] : new WWVector());
 		primMeshPoints.add(valid2 ? vertices[i2] : new WWVector());
 
+		if (primNormals != null && vertexNormals != null) {
+			addNormal(primNormals, vertexNormals, i0);
+			addNormal(primNormals, vertexNormals, i1);
+			addNormal(primNormals, vertexNormals, i2);
+		}
+
 		if (primVertIndices != null) {
 			primVertIndices.add(valid0 ? (vertexOffset + i0) : -1);
 			primVertIndices.add(valid1 ? (vertexOffset + i1) : -1);
@@ -1756,6 +2265,14 @@ public class WWMesh extends WWObject {
 			addUV(primUVs, texCoords, i0);
 			addUV(primUVs, texCoords, i1);
 			addUV(primUVs, texCoords, i2);
+		}
+	}
+
+	private static void addNormal(List<WWVector> primNormals, WWVector[] vertexNormals, int index) {
+		if (vertexNormals != null && index >= 0 && index < vertexNormals.length && vertexNormals[index] != null) {
+			primNormals.add(vertexNormals[index]);
+		} else {
+			primNormals.add(new WWVector(0.0f, 0.0f, 0.0f));
 		}
 	}
 
@@ -1783,6 +2300,81 @@ public class WWMesh extends WWObject {
 			arr[i] = list.get(i);
 		}
 		return arr;
+	}
+
+	private static boolean[] toBooleanArray(List<Boolean> list) {
+		boolean[] arr = new boolean[list.size()];
+		for (int i = 0; i < list.size(); i++) {
+			arr[i] = Boolean.TRUE.equals(list.get(i));
+		}
+		return arr;
+	}
+
+	private static float[] readNormals(Map<String, Object> attributes, int vertexCount,
+									   List<Map<String, Object>> accessors, List<Map<String, Object>> bufferViews,
+									   ByteBuffer binBuffer, int binLength) {
+		if (attributes == null || vertexCount <= 0) {
+			return null;
+		}
+		int accessorIndex = getInt(attributes, "NORMAL", -1);
+		if (accessorIndex < 0 || accessorIndex >= accessors.size()) {
+			return null;
+		}
+		Map<String, Object> accessor = accessors.get(accessorIndex);
+		int bufferViewIndex = getInt(accessor, "bufferView", -1);
+		int accessorByteOffset = getInt(accessor, "byteOffset", 0);
+		int componentType = getInt(accessor, "componentType", 5126);
+		int count = Math.min(vertexCount, getInt(accessor, "count", 0));
+		String type = getString(accessor, "type", "VEC3");
+		if (bufferViewIndex < 0 || bufferViewIndex >= bufferViews.size() || count <= 0 || !"VEC3".equals(type)) {
+			return null;
+		}
+		Map<String, Object> bufferView = bufferViews.get(bufferViewIndex);
+		int bufferViewByteOffset = getInt(bufferView, "byteOffset", 0);
+		int byteStride = getInt(bufferView, "byteStride", 0);
+
+		int componentSize = (componentType == 5120 || componentType == 5121) ? 1 : ((componentType == 5122 || componentType == 5123) ? 2 : 4);
+		int elementByteSize = 3 * componentSize;
+		int stride = (byteStride > 0) ? byteStride : elementByteSize;
+		int startOffset = bufferViewByteOffset + accessorByteOffset;
+
+		float[] normalsOut = new float[vertexCount * 3];
+		for (int i = 0; i < count; i++) {
+			int pos = startOffset + i * stride;
+			if (pos < 0 || pos + elementByteSize > binLength) {
+				break;
+			}
+			binBuffer.position(pos);
+			float nx, ny, nz;
+			if (componentType == 5126) { // FLOAT
+				nx = binBuffer.getFloat();
+				ny = binBuffer.getFloat();
+				nz = binBuffer.getFloat();
+			} else if (componentType == 5120) { // BYTE normalized
+				nx = Math.max(binBuffer.get() / 127.0f, -1.0f);
+				ny = Math.max(binBuffer.get() / 127.0f, -1.0f);
+				nz = Math.max(binBuffer.get() / 127.0f, -1.0f);
+			} else if (componentType == 5122) { // SHORT normalized
+				nx = Math.max(binBuffer.getShort() / 32767.0f, -1.0f);
+				ny = Math.max(binBuffer.getShort() / 32767.0f, -1.0f);
+				nz = Math.max(binBuffer.getShort() / 32767.0f, -1.0f);
+			} else if (componentType == 5121) { // UNSIGNED_BYTE normalized
+				nx = (binBuffer.get() & 0xFF) / 255.0f;
+				ny = (binBuffer.get() & 0xFF) / 255.0f;
+				nz = (binBuffer.get() & 0xFF) / 255.0f;
+			} else if (componentType == 5123) { // UNSIGNED_SHORT normalized
+				nx = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+				ny = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+				nz = (binBuffer.getShort() & 0xFFFF) / 65535.0f;
+			} else {
+				return null;
+			}
+			int base = i * 3;
+			normalsOut[base] = nx;
+			normalsOut[base + 1] = ny;
+			normalsOut[base + 2] = nz;
+		}
+		return normalsOut;
 	}
 
 	private static float[] readTexCoords(Map<String, Object> attributes, int texCoordSet, int vertexCount,
@@ -2947,6 +3539,48 @@ public class WWMesh extends WWObject {
 		} else {
 			os.writeInt(0);
 		}
+		if (meshNormals != null) {
+			os.writeInt(meshNormals.length);
+			for (int i = 0; i < meshNormals.length; i++) {
+				WWVector n = meshNormals[i];
+				if (n != null) {
+					os.writeFloat(n.x);
+					os.writeFloat(n.y);
+					os.writeFloat(n.z);
+				} else {
+					os.writeFloat(0.0f);
+					os.writeFloat(0.0f);
+					os.writeFloat(0.0f);
+				}
+			}
+		} else {
+			os.writeInt(0);
+		}
+		if (sideMeshNormals != null) {
+			os.writeInt(sideMeshNormals.length);
+			for (int s = 0; s < sideMeshNormals.length; s++) {
+				WWVector[] sn = sideMeshNormals[s];
+				if (sn != null) {
+					os.writeInt(sn.length);
+					for (int i = 0; i < sn.length; i++) {
+						WWVector n = sn[i];
+						if (n != null) {
+							os.writeFloat(n.x);
+							os.writeFloat(n.y);
+							os.writeFloat(n.z);
+						} else {
+							os.writeFloat(0.0f);
+							os.writeFloat(0.0f);
+							os.writeFloat(0.0f);
+						}
+					}
+				} else {
+					os.writeInt(0);
+				}
+			}
+		} else {
+			os.writeInt(0);
+		}
 	}
 
 	@Override
@@ -2999,6 +3633,36 @@ public class WWMesh extends WWObject {
 			}
 		} else {
 			sideTextureCoords = null;
+		}
+		int normLength = is.readInt();
+		if (normLength > 0) {
+			meshNormals = new WWVector[normLength];
+			for (int i = 0; i < normLength; i++) {
+				float nx = is.readFloat();
+				float ny = is.readFloat();
+				float nz = is.readFloat();
+				meshNormals[i] = new WWVector(nx, ny, nz);
+			}
+		} else {
+			meshNormals = null;
+		}
+		int sideNormLen = is.readInt();
+		if (sideNormLen > 0) {
+			sideMeshNormals = new WWVector[sideNormLen][];
+			for (int s = 0; s < sideNormLen; s++) {
+				int slen = is.readInt();
+				if (slen > 0) {
+					sideMeshNormals[s] = new WWVector[slen];
+					for (int i = 0; i < slen; i++) {
+						float nx = is.readFloat();
+						float ny = is.readFloat();
+						float nz = is.readFloat();
+						sideMeshNormals[s][i] = new WWVector(nx, ny, nz);
+					}
+				}
+			}
+		} else {
+			sideMeshNormals = null;
 		}
 		initSizeBaseline();
 	}

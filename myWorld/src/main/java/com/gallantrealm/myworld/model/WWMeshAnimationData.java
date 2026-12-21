@@ -59,16 +59,19 @@ public final class WWMeshAnimationData implements Serializable {
 		public final int vertexOffset;    // offset into flattened deformedPositions array
 		public final int vertexCount;
 		public final float[] bindPositions; // vertexCount * 3 in glTF local space
+		public final float[] bindNormals;   // vertexCount * 3 in glTF local space, or null
 		public final int[] jointIndices;    // vertexCount * 4, or null
 		public final float[] jointWeights;  // vertexCount * 4, or null
 
 		public PrimitiveBindData(int nodeIndex, int skinDataIndex, int vertexOffset, int vertexCount,
-								 float[] bindPositions, int[] jointIndices, float[] jointWeights) {
+								 float[] bindPositions, float[] bindNormals,
+								 int[] jointIndices, float[] jointWeights) {
 			this.nodeIndex = nodeIndex;
 			this.skinDataIndex = skinDataIndex;
 			this.vertexOffset = vertexOffset;
 			this.vertexCount = vertexCount;
 			this.bindPositions = bindPositions;
+			this.bindNormals = bindNormals;
 			this.jointIndices = jointIndices;
 			this.jointWeights = jointWeights;
 		}
@@ -112,8 +115,11 @@ public final class WWMeshAnimationData implements Serializable {
 	public final SkinData[] skins;
 	public final PrimitiveBindData[] primitives;
 	public final int totalUniqueVertices;
+	public final boolean hasBindNormals;
 	public final int[][] sideVertexMap;
 	public final int[] meshVertexMap;
+	public final boolean[][] sideNormalFlip;
+	public final boolean[] meshNormalFlip;
 	public final float centerX;
 	public final float centerY;
 	public final float centerZ;
@@ -129,6 +135,7 @@ public final class WWMeshAnimationData implements Serializable {
 	public WWMeshAnimationData(NodeData[] nodes, int[] topoOrder, SkinData[] skins,
 							   PrimitiveBindData[] primitives, int totalUniqueVertices,
 							   int[][] sideVertexMap, int[] meshVertexMap,
+							   boolean[][] sideNormalFlip, boolean[] meshNormalFlip,
 							   float centerX, float centerY, float centerZ,
 							   boolean canUseRigidMatrixFastPath, int rigidNodeIndex,
 							   float[] rigidRestWorldMatrix,
@@ -138,8 +145,20 @@ public final class WWMeshAnimationData implements Serializable {
 		this.skins = skins;
 		this.primitives = primitives;
 		this.totalUniqueVertices = totalUniqueVertices;
+		boolean anyNormals = false;
+		if (primitives != null) {
+			for (PrimitiveBindData prim : primitives) {
+				if (prim != null && prim.bindNormals != null) {
+					anyNormals = true;
+					break;
+				}
+			}
+		}
+		this.hasBindNormals = anyNormals;
 		this.sideVertexMap = sideVertexMap;
 		this.meshVertexMap = meshVertexMap;
+		this.sideNormalFlip = sideNormalFlip;
+		this.meshNormalFlip = meshNormalFlip;
 		this.centerX = centerX;
 		this.centerY = centerY;
 		this.centerZ = centerZ;

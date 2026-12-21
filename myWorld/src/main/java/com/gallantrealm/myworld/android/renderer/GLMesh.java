@@ -32,10 +32,14 @@ public class GLMesh extends GLObject {
 	private void updateVerticesInPlace() {
 		WWMesh mesh = (WWMesh) this.object;
 		WWVector[][] sidePointsArr;
+		WWVector[][] sideNormalsArr;
 		WWVector[] meshPoints;
+		WWVector[] meshNormals;
 		synchronized (this.object) {
 			sidePointsArr = mesh.getSideMeshPointsArray();
+			sideNormalsArr = mesh.getSideMeshNormalsArray();
 			meshPoints = mesh.getMeshPoints();
+			meshNormals = mesh.getMeshNormals();
 		}
 		boolean hasSidePoints = false;
 		if (sidePointsArr != null) {
@@ -45,7 +49,8 @@ public class GLMesh extends GLObject {
 					hasSidePoints = true;
 					GLSurface surface = getSide(s);
 					if (surface instanceof GLTriangleSurface && surface.getVertexCount() == (sidePoints.length / 3) * 3) {
-						((GLTriangleSurface) surface).updateVertices(sidePoints);
+						WWVector[] sideNormals = (sideNormalsArr != null && s < sideNormalsArr.length) ? sideNormalsArr[s] : null;
+						((GLTriangleSurface) surface).updateVertices(sidePoints, sideNormals);
 					} else {
 						buildRendering();
 						return;
@@ -56,7 +61,7 @@ public class GLMesh extends GLObject {
 		if (!hasSidePoints && meshPoints != null && meshPoints.length > 0) {
 			GLSurface surface = getSide(WWObject.SIDE_SIDE1);
 			if (surface instanceof GLTriangleSurface && surface.getVertexCount() == (meshPoints.length / 3) * 3) {
-				((GLTriangleSurface) surface).updateVertices(meshPoints);
+				((GLTriangleSurface) surface).updateVertices(meshPoints, meshNormals);
 			} else {
 				buildRendering();
 			}
@@ -66,23 +71,28 @@ public class GLMesh extends GLObject {
 	public void buildRendering() {
 		WWMesh mesh = (WWMesh) this.object;
 		WWVector[][] sidePointsArr;
+		WWVector[][] sideNormalsArr;
 		float[][] sideTexCoordsArr;
 		WWVector[] meshPoints;
+		WWVector[] meshNormals;
 		float[] meshTexCoords;
 		synchronized (this.object) {
 			sidePointsArr = mesh.getSideMeshPointsArray();
+			sideNormalsArr = mesh.getSideMeshNormalsArray();
 			sideTexCoordsArr = mesh.getSideTextureCoordsArray();
 			meshPoints = mesh.getMeshPoints();
+			meshNormals = mesh.getMeshNormals();
 			meshTexCoords = mesh.getMeshTextureCoords();
 		}
 		boolean hasSidePoints = false;
 		if (sidePointsArr != null) {
 			for (int s = 0; s < WWObject.NSIDES; s++) {
 				WWVector[] sidePoints = (s < sidePointsArr.length) ? sidePointsArr[s] : null;
+				WWVector[] sideNormals = (sideNormalsArr != null && s < sideNormalsArr.length) ? sideNormalsArr[s] : null;
 				float[] sideTexCoords = (sideTexCoordsArr != null && s < sideTexCoordsArr.length) ? sideTexCoordsArr[s] : null;
 				if (sidePoints != null && sidePoints.length > 0) {
 					hasSidePoints = true;
-					GLSurface surface = new GLTriangleSurface(sidePoints, sideTexCoords);
+					GLSurface surface = new GLTriangleSurface(sidePoints, sideNormals, sideTexCoords);
 					adjustTextureCoords(surface, s);
 					setSide(s, surface);
 				} else {
@@ -95,7 +105,7 @@ public class GLMesh extends GLObject {
 				setSide(s, null);
 			}
 			if (meshPoints != null && meshPoints.length > 0) {
-				GLSurface surface = new GLTriangleSurface(meshPoints, meshTexCoords);
+				GLSurface surface = new GLTriangleSurface(meshPoints, meshNormals, meshTexCoords);
 				adjustTextureCoords(surface, WWObject.SIDE_SIDE1);
 				setSide(WWObject.SIDE_SIDE1, surface);
 			}
@@ -126,11 +136,13 @@ public class GLMesh extends GLObject {
 			return;
 		}
 		float[] deformedPositions = mesh.getAnimatedVertexPositions();
+		float[] deformedNormals = mesh.getAnimatedVertexNormals();
 		WWMeshAnimationData animData = mesh.getAnimationData();
 
 		boolean hasSidePoints = false;
 		if (mesh.getSideMeshPointsArray() != null) {
 			int[][] sideMap = (deformedPositions != null && animData != null) ? animData.sideVertexMap : null;
+			boolean[][] sideNormalFlip = (deformedNormals != null && animData != null) ? animData.sideNormalFlip : null;
 			for (int s = 0; s < WWObject.NSIDES; s++) {
 				WWVector[] sidePoints = mesh.getSideMeshPoints(s);
 				if (sidePoints != null && sidePoints.length > 0) {
@@ -138,9 +150,10 @@ public class GLMesh extends GLObject {
 					GLSurface surface = getSide(s);
 					if (surface instanceof GLTriangleSurface && surface.getVertexCount() == (sidePoints.length / 3) * 3) {
 						if (sideMap != null && s < sideMap.length && sideMap[s] != null) {
-							((GLTriangleSurface) surface).updateVertices(deformedPositions, sideMap[s]);
+							boolean[] flip = (sideNormalFlip != null && s < sideNormalFlip.length) ? sideNormalFlip[s] : null;
+							((GLTriangleSurface) surface).updateVertices(deformedPositions, deformedNormals, sideMap[s], flip);
 						} else {
-							((GLTriangleSurface) surface).updateVertices(sidePoints);
+							((GLTriangleSurface) surface).updateVertices(sidePoints, mesh.getSideMeshNormals(s));
 						}
 					}
 				}
@@ -152,10 +165,11 @@ public class GLMesh extends GLObject {
 				GLSurface surface = getSide(WWObject.SIDE_SIDE1);
 				if (surface instanceof GLTriangleSurface && surface.getVertexCount() == (points.length / 3) * 3) {
 					int[] meshMap = (deformedPositions != null && animData != null) ? animData.meshVertexMap : null;
+					boolean[] meshFlip = (deformedNormals != null && animData != null) ? animData.meshNormalFlip : null;
 					if (meshMap != null) {
-						((GLTriangleSurface) surface).updateVertices(deformedPositions, meshMap);
+						((GLTriangleSurface) surface).updateVertices(deformedPositions, deformedNormals, meshMap, meshFlip);
 					} else {
-						((GLTriangleSurface) surface).updateVertices(points);
+						((GLTriangleSurface) surface).updateVertices(points, mesh.getMeshNormals());
 					}
 				}
 			}

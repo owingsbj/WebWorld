@@ -2152,6 +2152,357 @@ public class WWMeshTest {
 		Assert.assertEquals(-0.25f, received.getMeshPoint(0).z, 1e-4f);
 	}
 
+	@Test
+	public void testLoadMeshFromGLBWithNormalsAndConversion() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeTestFloats(bin, new float[] {
+				0, 0, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+		// glTF normals (unnormalized on vertex 2 to verify normalization)
+		int normOff = writeTestFloats(bin, new float[] {
+				0, 1, 0,
+				0, 0, 1,
+				2, 0, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"meshes\": [{\"name\": \"NormTri\", \"primitives\": [{\n" +
+				"    \"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}\n" +
+				"  }]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGLBTemp(json, bin.toByteArray(), "normTri");
+		WWVector[] normals = mesh.getMeshNormals();
+		Assert.assertNotNull(normals);
+		Assert.assertEquals(3, normals.length);
+		// glTF (x, y, z) -> MyWorld (x, -z, y)
+		assertVec(0.0f, 0.0f, 1.0f, normals[0]);
+		assertVec(0.0f, -1.0f, 0.0f, normals[1]);
+		assertVec(1.0f, 0.0f, 0.0f, normals[2]);
+
+		WWVector[] sideNormals = mesh.getSideMeshNormals(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(sideNormals);
+		Assert.assertEquals(3, sideNormals.length);
+		assertVec(0.0f, 0.0f, 1.0f, sideNormals[0]);
+		assertVec(0.0f, -1.0f, 0.0f, sideNormals[1]);
+		assertVec(1.0f, 0.0f, 0.0f, sideNormals[2]);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBNormalsNonUniformScaleAndNegativeDet() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeTestFloats(bin, new float[] {
+				0, 0, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+		float invSqrt2 = (float) (1.0 / Math.sqrt(2.0));
+		int normOff = writeTestFloats(bin, new float[] {
+				invSqrt2, invSqrt2, 0,
+				0, 0, 1,
+				0, 0, 1
+		});
+
+		// Node 0: non-uniform scale (2, 1, 1) -> inv^T = (0.5, 1, 1)
+		// (invSqrt2*0.5, invSqrt2*1, 0) normalized = (1/sqrt(5), 2/sqrt(5), 0)
+		// In MyWorld: (1/sqrt(5), 0, 2/sqrt(5))
+		String jsonNonUniform = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [{\"mesh\": 0, \"scale\": [2, 1, 1]}],\n" +
+				"  \"meshes\": [{\"name\": \"Scaled\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh scaledMesh = loadGLBTemp(jsonNonUniform, bin.toByteArray(), "scaledNorms");
+		float invSqrt5 = (float) (1.0 / Math.sqrt(5.0));
+		assertVec(invSqrt5, 0.0f, 2.0f * invSqrt5, scaledMesh.getMeshNormal(0));
+		assertVec(0.0f, -1.0f, 0.0f, scaledMesh.getMeshNormal(1));
+
+		// Node 0: negative determinant reflection (-1, 1, 1) -> winding flipped (i1 <-> i2)
+		// Normal (0, 0, 1) reflected across X stays (0, 0, 1) in glTF -> (0, -1, 0) in MyWorld
+		// Normal (invSqrt2, invSqrt2, 0) reflected across X becomes (-invSqrt2, invSqrt2, 0) -> (-invSqrt2, 0, invSqrt2) in MyWorld
+		String jsonNegDet = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [{\"mesh\": 0, \"scale\": [-1, 1, 1]}],\n" +
+				"  \"meshes\": [{\"name\": \"Mirrored\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}}]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mirroredMesh = loadGLBTemp(jsonNegDet, bin.toByteArray(), "mirroredNorms");
+		assertVec(-invSqrt2, 0.0f, invSqrt2, mirroredMesh.getMeshNormal(0));
+		// Indices 1 and 2 swapped due to negative determinant
+		assertVec(0.0f, -1.0f, 0.0f, mirroredMesh.getMeshNormal(1));
+		assertVec(0.0f, -1.0f, 0.0f, mirroredMesh.getMeshNormal(2));
+	}
+
+	@Test
+	public void testLoadMeshFromGLBDoubleSidedNegatesBackFaceNormals() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeTestFloats(bin, new float[] {
+				0, 0, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+		int normOff = writeTestFloats(bin, new float[] {
+				0, 0, 1,
+				1, 0, 0,
+				0, 1, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"materials\": [{\"doubleSided\": true}],\n" +
+				"  \"meshes\": [{\"name\": \"DoubleSided\", \"primitives\": [{\n" +
+				"    \"attributes\": {\"POSITION\": 0, \"NORMAL\": 1},\n" +
+				"    \"material\": 0\n" +
+				"  }]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGLBTemp(json, bin.toByteArray(), "doubleSidedNorms");
+		WWVector[] normals = mesh.getMeshNormals();
+		Assert.assertNotNull(normals);
+		Assert.assertEquals(6, normals.length);
+		// Front face: (n0, n1, n2)
+		assertVec(0.0f, -1.0f, 0.0f, normals[0]);
+		assertVec(1.0f, 0.0f, 0.0f, normals[1]);
+		assertVec(0.0f, 0.0f, 1.0f, normals[2]);
+		// Back face: (-n0, -n2, -n1)
+		assertVec(0.0f, 1.0f, 0.0f, normals[3]);
+		assertVec(0.0f, 0.0f, -1.0f, normals[4]);
+		assertVec(-1.0f, 0.0f, 0.0f, normals[5]);
+	}
+
+	@Test
+	public void testLoadMeshFromGLBMixedAndInterleavedNormals() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		// Interleaved bufferView for prim 0: [pos(3 floats), normal(3 floats)] per vertex (stride = 24)
+		int interleavedOff = writeTestFloats(bin, new float[] {
+				0, 0, 0,  0, 1, 0,
+				1, 0, 0,  0, 1, 0,
+				0, 0, 1,  0, 1, 0
+		});
+		// Prim 1: positions only (no NORMAL attribute)
+		int prim1PosOff = writeTestFloats(bin, new float[] {
+				0, 0, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"meshes\": [{\"name\": \"Mixed\", \"primitives\": [\n" +
+				"    {\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}},\n" +
+				"    {\"attributes\": {\"POSITION\": 2}}\n" +
+				"  ]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 0, \"byteOffset\": 12, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + interleavedOff + ", \"byteLength\": 72, \"byteStride\": 24},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + prim1PosOff + ", \"byteLength\": 36}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGLBTemp(json, bin.toByteArray(), "mixedNorms");
+		// Prim 0 (SIDE_TOP) has loaded normals: glTF (0,1,0) -> MyWorld (0,0,1)
+		WWVector[] topNormals = mesh.getSideMeshNormals(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(topNormals);
+		Assert.assertEquals(3, topNormals.length);
+		assertVec(0.0f, 0.0f, 1.0f, topNormals[0]);
+		// Prim 1 (SIDE_SIDE1) has no file normals -> null (renderer generates flat face normals)
+		Assert.assertNull(mesh.getSideMeshNormals(WWConstant.SIDE_SIDE1));
+		// Combined meshNormals has valid normals for all 6 vertices (prim 1 fallback face normal: (0,-1,0))
+		WWVector[] allNormals = mesh.getMeshNormals();
+		Assert.assertNotNull(allNormals);
+		Assert.assertEquals(6, allNormals.length);
+		assertVec(0.0f, 0.0f, 1.0f, allNormals[0]);
+		assertVec(0.0f, -1.0f, 0.0f, allNormals[3]);
+	}
+
+	@Test
+	public void testNormalsWithoutFileRemainNullAndCloneSendScale() throws IOException {
+		// Mesh loaded without NORMAL leaves normals null so renderer computes flat face normals
+		float[][] verts = new float[][] { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+		File noNormFile = File.createTempFile("noNormMesh", ".glb");
+		noNormFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(noNormFile)) {
+			fos.write(createSampleGLB("NoNorm", verts));
+		}
+		WWMesh noNormMesh = new WWMesh();
+		noNormMesh.loadMeshFromFile(noNormFile.getAbsolutePath());
+		Assert.assertNull(noNormMesh.getMeshNormals());
+		Assert.assertNull(noNormMesh.getSideMeshNormalsArray());
+
+		// Clone, send/receive, and non-uniform syncMeshScale preserve/update normals
+		float invSqrt2 = (float) (1.0 / Math.sqrt(2.0));
+		WWMesh mesh = new WWMesh(2.0f, 2.0f, 2.0f);
+		mesh.setMeshPoints(new WWVector[] {
+				new WWVector(-1, -1, 0),
+				new WWVector(1, -1, 0),
+				new WWVector(0, 1, 0)
+		});
+		mesh.setMeshNormals(new WWVector[] {
+				new WWVector(invSqrt2, invSqrt2, 0),
+				new WWVector(0, 0, 1),
+				new WWVector(0, 1, 0)
+		});
+		mesh.setSideMeshPoints(WWConstant.SIDE_TOP, new WWVector[] {
+				new WWVector(-1, -1, 0),
+				new WWVector(1, -1, 0),
+				new WWVector(0, 1, 0)
+		});
+		mesh.setSideMeshNormals(WWConstant.SIDE_TOP, new WWVector[] {
+				new WWVector(0, 0, 1),
+				new WWVector(1, 0, 0),
+				new WWVector(0, 1, 0)
+		});
+
+		WWMesh clone = mesh.clone();
+		WWVector cloneN0 = clone.getMeshNormal(0);
+		Assert.assertNotNull(cloneN0);
+		cloneN0.set(0, 0, -1);
+		assertVec(invSqrt2, invSqrt2, 0.0f, mesh.getMeshNormal(0));
+
+		ByteArrayOutputStream baos = new ByteArrayOutputStream();
+		DataOutputStreamX os = new DataOutputStreamX(baos);
+		mesh.send(os);
+		os.flush();
+
+		WWMesh restored = new WWMesh();
+		restored.receive(new DataInputStreamX(new ByteArrayInputStream(baos.toByteArray())));
+		assertVec(invSqrt2, invSqrt2, 0.0f, restored.getMeshNormal(0));
+		WWVector[] restoredTopNormals = restored.getSideMeshNormals(WWConstant.SIDE_TOP);
+		Assert.assertNotNull(restoredTopNormals);
+		assertVec(0.0f, 0.0f, 1.0f, restoredTopNormals[0]);
+
+		// Non-uniform scale size.x *= 2 -> normal (1,1,0)/sqrt2 transforms via (1/2, 1, 1) -> (1/sqrt5, 2/sqrt5, 0)
+		mesh.size.x = 4.0f;
+		float invSqrt5 = (float) (1.0 / Math.sqrt(5.0));
+		assertVec(invSqrt5, 2.0f * invSqrt5, 0.0f, mesh.getMeshNormal(0));
+		assertVec(0.0f, 0.0f, 1.0f, mesh.getMeshNormal(1));
+	}
+
+	@Test
+	public void testLoadMeshFromGLBSkinnedNormals() throws IOException {
+		ByteArrayOutputStream bin = new ByteArrayOutputStream();
+		int posOff = writeTestFloats(bin, new float[] {
+				0, 0, 0,
+				1, 0, 0,
+				0, 1, 0
+		});
+		int normOff = writeTestFloats(bin, new float[] {
+				1, 0, 0,
+				1, 0, 0,
+				1, 0, 0
+		});
+		int jointOff = bin.size();
+		bin.write(new byte[] {
+				0, 0, 0, 0,
+				0, 0, 0, 0,
+				0, 0, 0, 0
+		});
+		int weightOff = writeTestFloats(bin, new float[] {
+				1, 0, 0, 0,
+				1, 0, 0, 0,
+				1, 0, 0, 0
+		});
+		// Bone rotates +90 degrees around glTF Y axis: (1, 0, 0) -> (0, 0, -1) in glTF -> (0, 1, 0) in MyWorld
+		float s45 = (float) Math.sin(Math.PI / 4.0);
+		float c45 = (float) Math.cos(Math.PI / 4.0);
+		String json = "{\n" +
+				"  \"asset\": {\"version\": \"2.0\"},\n" +
+				"  \"nodes\": [\n" +
+				"    {\"name\": \"Bone0\", \"rotation\": [0, " + s45 + ", 0, " + c45 + "]},\n" +
+				"    {\"name\": \"Skinned\", \"mesh\": 0, \"skin\": 0}\n" +
+				"  ],\n" +
+				"  \"skins\": [{\"joints\": [0]}],\n" +
+				"  \"meshes\": [{\"name\": \"SkinnedTri\", \"primitives\": [{\n" +
+				"    \"attributes\": {\"POSITION\": 0, \"NORMAL\": 1, \"JOINTS_0\": 2, \"WEIGHTS_0\": 3}\n" +
+				"  }]}],\n" +
+				"  \"accessors\": [\n" +
+				"    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n" +
+				"    {\"bufferView\": 2, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n" +
+				"    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"}\n" +
+				"  ],\n" +
+				"  \"bufferViews\": [\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + posOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + normOff + ", \"byteLength\": 36},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + jointOff + ", \"byteLength\": 12},\n" +
+				"    {\"buffer\": 0, \"byteOffset\": " + weightOff + ", \"byteLength\": 48}\n" +
+				"  ]\n" +
+				"}";
+
+		WWMesh mesh = loadGLBTemp(json, bin.toByteArray(), "skinnedNorms");
+		Assert.assertNotNull(mesh.getMeshNormals());
+		assertVec(0.0f, 1.0f, 0.0f, mesh.getMeshNormal(0));
+		assertVec(0.0f, 1.0f, 0.0f, mesh.getMeshNormal(1));
+		assertVec(0.0f, 1.0f, 0.0f, mesh.getMeshNormal(2));
+	}
+
+	private WWMesh loadGLBTemp(String json, byte[] binData, String prefix) throws IOException {
+		File tempFile = File.createTempFile(prefix, ".glb");
+		tempFile.deleteOnExit();
+		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+			fos.write(packageGLB(json, binData));
+		}
+		WWMesh mesh = new WWMesh();
+		mesh.loadMeshFromFile(tempFile.getAbsolutePath());
+		return mesh;
+	}
+
+	private static int writeTestFloats(ByteArrayOutputStream out, float[] values) throws IOException {
+		int offset = out.size();
+		ByteBuffer buf = ByteBuffer.allocate(values.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+		for (float v : values) {
+			buf.putFloat(v);
+		}
+		out.write(buf.array());
+		return offset;
+	}
+
+	private static void assertVec(float ex, float ey, float ez, WWVector actual) {
+		Assert.assertNotNull(actual);
+		Assert.assertEquals("x", ex, actual.x, 1e-4f);
+		Assert.assertEquals("y", ey, actual.y, 1e-4f);
+		Assert.assertEquals("z", ez, actual.z, 1e-4f);
+	}
+
 	private static File createTempDirectory(String prefix) throws IOException {
 		File temp = File.createTempFile(prefix, "");
 		if (!temp.delete() || !temp.mkdirs()) {

@@ -33,6 +33,7 @@ public class WWMeshAnimation extends WWAnimation {
 	private transient float[] globalMatrices;
 	private transient float[][] jointMatrices;
 	private transient float[] deformedPositions;
+	private transient float[] deformedNormals;
 	private transient boolean hasDeformedPose;
 	private transient float deformedScaleX = 1.0f;
 	private transient float deformedScaleY = 1.0f;
@@ -69,6 +70,7 @@ public class WWMeshAnimation extends WWAnimation {
 		clone.globalMatrices = null;
 		clone.jointMatrices = null;
 		clone.deformedPositions = null;
+		clone.deformedNormals = null;
 		clone.hasDeformedPose = false;
 		clone.deformedScaleX = 1.0f;
 		clone.deformedScaleY = 1.0f;
@@ -130,6 +132,15 @@ public class WWMeshAnimation extends WWAnimation {
 	 */
 	public float[] getDeformedPositions() {
 		return hasDeformedPose ? deformedPositions : null;
+	}
+
+	/**
+	 * Returns the transient packed unique-vertex normal buffer ({@code [nx0, ny0, nz0, ...]})
+	 * produced by the latest {@link #animateMesh(WWMesh, long)} evaluation, or {@code null}
+	 * when the mesh is at rest pose, animated rigidly, or had no file normals.
+	 */
+	public float[] getDeformedNormals() {
+		return hasDeformedPose ? deformedNormals : null;
 	}
 
 	float getDeformedScaleRatioX(float currentScaleX) {
@@ -375,6 +386,7 @@ public class WWMeshAnimation extends WWAnimation {
 			}
 
 			deformedPositions = new float[data.totalUniqueVertices * 3];
+			deformedNormals = data.hasBindNormals ? new float[data.totalUniqueVertices * 3] : null;
 			keyframeHints = null;
 		}
 		if (channelCount > 0 && (keyframeHints == null || keyframeHints.length != channelCount)) {
@@ -505,13 +517,22 @@ public class WWMeshAnimation extends WWAnimation {
 		float cy = data.centerY;
 		float cz = data.centerZ;
 		int nodeCount = data.nodes.length;
+		boolean nonUniformScale = (scaleX != scaleY || scaleY != scaleZ);
+		float invScaleX = (scaleX != 0.0f) ? (1.0f / scaleX) : 1.0f;
+		float invScaleY = (scaleY != 0.0f) ? (1.0f / scaleY) : 1.0f;
+		float invScaleZ = (scaleZ != 0.0f) ? (1.0f / scaleZ) : 1.0f;
 
 		WWMeshAnimationData.PrimitiveBindData[] primitives = data.primitives;
 		for (int p = 0; p < primitives.length; p++) {
 			WWMeshAnimationData.PrimitiveBindData prim = primitives[p];
 			float[] bindPos = prim.bindPositions;
+			float[] bindNorm = (deformedNormals != null) ? prim.bindNormals : null;
 			int vertCount = prim.vertexCount;
 			int outBaseOffset = prim.vertexOffset * 3;
+
+			if (deformedNormals != null && bindNorm == null) {
+				Arrays.fill(deformedNormals, outBaseOffset, outBaseOffset + vertCount * 3, 0.0f);
+			}
 
 			boolean useSkinning = prim.skinDataIndex >= 0
 					&& prim.skinDataIndex < jointMatrices.length
@@ -534,15 +555,21 @@ public class WWMeshAnimation extends WWAnimation {
 					float vz = bindPos[pOff + 2];
 
 					float sx = 0.0f, sy = 0.0f, sz = 0.0f, totalW = 0.0f;
+					float b00 = 0.0f, b10 = 0.0f, b20 = 0.0f;
+					float b01 = 0.0f, b11 = 0.0f, b21 = 0.0f;
+					float b02 = 0.0f, b12 = 0.0f, b22 = 0.0f;
 					int jBase = i * 4;
 					for (int k = 0; k < 4; k++) {
 						float w = jWeights[jBase + k];
 						int jIdx = jIndices[jBase + k];
 						if (w > 0.0f && jIdx >= 0 && jIdx < jointCount) {
 							int jmOff = jIdx * 16;
-							float jx = skinJointMats[jmOff]     * vx + skinJointMats[jmOff + 4] * vy + skinJointMats[jmOff + 8]  * vz + skinJointMats[jmOff + 12];
-							float jy = skinJointMats[jmOff + 1] * vx + skinJointMats[jmOff + 5] * vy + skinJointMats[jmOff + 9]  * vz + skinJointMats[jmOff + 13];
-							float jz = skinJointMats[jmOff + 2] * vx + skinJointMats[jmOff + 6] * vy + skinJointMats[jmOff + 10] * vz + skinJointMats[jmOff + 14];
+							float jm0 = skinJointMats[jmOff],     jm4 = skinJointMats[jmOff + 4], jm8  = skinJointMats[jmOff + 8];
+							float jm1 = skinJointMats[jmOff + 1], jm5 = skinJointMats[jmOff + 5], jm9  = skinJointMats[jmOff + 9];
+							float jm2 = skinJointMats[jmOff + 2], jm6 = skinJointMats[jmOff + 6], jm10 = skinJointMats[jmOff + 10];
+							float jx = jm0 * vx + jm4 * vy + jm8  * vz + skinJointMats[jmOff + 12];
+							float jy = jm1 * vx + jm5 * vy + jm9  * vz + skinJointMats[jmOff + 13];
+							float jz = jm2 * vx + jm6 * vy + jm10 * vz + skinJointMats[jmOff + 14];
 							float jw = skinJointMats[jmOff + 3] * vx + skinJointMats[jmOff + 7] * vy + skinJointMats[jmOff + 11] * vz + skinJointMats[jmOff + 15];
 							if (jw != 1.0f && jw != 0.0f) {
 								jx /= jw;
@@ -553,6 +580,11 @@ public class WWMeshAnimation extends WWAnimation {
 							sy += w * jy;
 							sz += w * jz;
 							totalW += w;
+							if (bindNorm != null) {
+								b00 += w * jm0; b10 += w * jm1; b20 += w * jm2;
+								b01 += w * jm4; b11 += w * jm5; b21 += w * jm6;
+								b02 += w * jm8; b12 += w * jm9; b22 += w * jm10;
+							}
 						}
 					}
 
@@ -582,12 +614,60 @@ public class WWMeshAnimation extends WWAnimation {
 					deformedPositions[outOff]     = (gx - cx) * scaleX;
 					deformedPositions[outOff + 1] = (-gz - cy) * scaleY;
 					deformedPositions[outOff + 2] = (gy - cz) * scaleZ;
+
+					if (bindNorm != null) {
+						float nx = bindNorm[pOff];
+						float ny = bindNorm[pOff + 1];
+						float nz = bindNorm[pOff + 2];
+						if (totalW > 0.0f) {
+							transformNormalAndStore(
+									b00, b01, b02, b10, b11, b12, b20, b21, b22,
+									nx, ny, nz, nonUniformScale, invScaleX, invScaleY, invScaleZ,
+									deformedNormals, outOff);
+						} else if (nodeMatOff >= 0) {
+							transformNormalAndStore(
+									globalMatrices[nodeMatOff],     globalMatrices[nodeMatOff + 4], globalMatrices[nodeMatOff + 8],
+									globalMatrices[nodeMatOff + 1], globalMatrices[nodeMatOff + 5], globalMatrices[nodeMatOff + 9],
+									globalMatrices[nodeMatOff + 2], globalMatrices[nodeMatOff + 6], globalMatrices[nodeMatOff + 10],
+									nx, ny, nz, nonUniformScale, invScaleX, invScaleY, invScaleZ,
+									deformedNormals, outOff);
+						} else {
+							storeConvertedNormal(nx, ny, nz, nonUniformScale, invScaleX, invScaleY, invScaleZ, deformedNormals, outOff);
+						}
+					}
 				}
 			} else if (nodeMatOff >= 0) {
 				float m0 = globalMatrices[nodeMatOff],      m1 = globalMatrices[nodeMatOff + 1],  m2 = globalMatrices[nodeMatOff + 2],  m3 = globalMatrices[nodeMatOff + 3];
 				float m4 = globalMatrices[nodeMatOff + 4],  m5 = globalMatrices[nodeMatOff + 5],  m6 = globalMatrices[nodeMatOff + 6],  m7 = globalMatrices[nodeMatOff + 7];
 				float m8 = globalMatrices[nodeMatOff + 8],  m9 = globalMatrices[nodeMatOff + 9],  m10 = globalMatrices[nodeMatOff + 10], m11 = globalMatrices[nodeMatOff + 11];
 				float m12 = globalMatrices[nodeMatOff + 12], m13 = globalMatrices[nodeMatOff + 13], m14 = globalMatrices[nodeMatOff + 14], m15 = globalMatrices[nodeMatOff + 15];
+
+				// Precompute 3x3 sign-preserving cofactor normal matrix once per rigid primitive
+				float nm00 = 0.0f, nm01 = 0.0f, nm02 = 0.0f;
+				float nm10 = 0.0f, nm11 = 0.0f, nm12 = 0.0f;
+				float nm20 = 0.0f, nm21 = 0.0f, nm22 = 0.0f;
+				if (bindNorm != null) {
+					float c00 = m5 * m10 - m9 * m6;
+					float c01 = m9 * m2  - m1 * m10;
+					float c02 = m1 * m6  - m5 * m2;
+					float c10 = m8 * m6  - m4 * m10;
+					float c11 = m0 * m10 - m8 * m2;
+					float c12 = m4 * m2  - m0 * m6;
+					float c20 = m4 * m9  - m8 * m5;
+					float c21 = m8 * m1  - m0 * m9;
+					float c22 = m0 * m5  - m4 * m1;
+					float det = m0 * c00 + m4 * c01 + m8 * c02;
+					if (det != 0.0f && !Float.isNaN(det) && !Float.isInfinite(det)) {
+						float sign = (det < 0.0f) ? -1.0f : 1.0f;
+						nm00 = c00 * sign; nm01 = c01 * sign; nm02 = c02 * sign;
+						nm10 = c10 * sign; nm11 = c11 * sign; nm12 = c12 * sign;
+						nm20 = c20 * sign; nm21 = c21 * sign; nm22 = c22 * sign;
+					} else {
+						nm00 = m0; nm01 = m4; nm02 = m8;
+						nm10 = m1; nm11 = m5; nm12 = m9;
+						nm20 = m2; nm21 = m6; nm22 = m10;
+					}
+				}
 
 				for (int i = 0; i < vertCount; i++) {
 					int pOff = i * 3;
@@ -609,6 +689,16 @@ public class WWMeshAnimation extends WWAnimation {
 					deformedPositions[outOff]     = (gx - cx) * scaleX;
 					deformedPositions[outOff + 1] = (-gz - cy) * scaleY;
 					deformedPositions[outOff + 2] = (gy - cz) * scaleZ;
+
+					if (bindNorm != null) {
+						float nx = bindNorm[pOff];
+						float ny = bindNorm[pOff + 1];
+						float nz = bindNorm[pOff + 2];
+						float gnx = nm00 * nx + nm01 * ny + nm02 * nz;
+						float gny = nm10 * nx + nm11 * ny + nm12 * nz;
+						float gnz = nm20 * nx + nm21 * ny + nm22 * nz;
+						storeConvertedNormal(gnx, gny, gnz, nonUniformScale, invScaleX, invScaleY, invScaleZ, deformedNormals, outOff);
+					}
 				}
 			} else {
 				for (int i = 0; i < vertCount; i++) {
@@ -621,8 +711,70 @@ public class WWMeshAnimation extends WWAnimation {
 					deformedPositions[outOff]     = (vx - cx) * scaleX;
 					deformedPositions[outOff + 1] = (-vz - cy) * scaleY;
 					deformedPositions[outOff + 2] = (vy - cz) * scaleZ;
+
+					if (bindNorm != null) {
+						storeConvertedNormal(
+								bindNorm[pOff], bindNorm[pOff + 1], bindNorm[pOff + 2],
+								nonUniformScale, invScaleX, invScaleY, invScaleZ,
+								deformedNormals, outOff);
+					}
 				}
 			}
+		}
+	}
+
+	private static void transformNormalAndStore(float a, float b, float c,
+												float d, float e, float f,
+												float g, float h, float i,
+												float nx, float ny, float nz,
+												boolean nonUniformScale, float invScaleX, float invScaleY, float invScaleZ,
+												float[] out, int outOff) {
+		float c00 = e * i - f * h;
+		float c01 = f * g - d * i;
+		float c02 = d * h - e * g;
+		float c10 = c * h - b * i;
+		float c11 = a * i - c * g;
+		float c12 = b * g - a * h;
+		float c20 = b * f - c * e;
+		float c21 = c * d - a * f;
+		float c22 = a * e - b * d;
+
+		float det = a * c00 + b * c01 + c * c02;
+		float gnx, gny, gnz;
+		if (det != 0.0f && !Float.isNaN(det) && !Float.isInfinite(det)) {
+			float sign = (det < 0.0f) ? -1.0f : 1.0f;
+			gnx = (c00 * nx + c01 * ny + c02 * nz) * sign;
+			gny = (c10 * nx + c11 * ny + c12 * nz) * sign;
+			gnz = (c20 * nx + c21 * ny + c22 * nz) * sign;
+		} else {
+			gnx = a * nx + b * ny + c * nz;
+			gny = d * nx + e * ny + f * nz;
+			gnz = g * nx + h * ny + i * nz;
+		}
+		storeConvertedNormal(gnx, gny, gnz, nonUniformScale, invScaleX, invScaleY, invScaleZ, out, outOff);
+	}
+
+	private static void storeConvertedNormal(float gnx, float gny, float gnz,
+											 boolean nonUniformScale, float invScaleX, float invScaleY, float invScaleZ,
+											 float[] out, int outOff) {
+		float wnx = gnx;
+		float wny = -gnz;
+		float wnz = gny;
+		if (nonUniformScale) {
+			wnx *= invScaleX;
+			wny *= invScaleY;
+			wnz *= invScaleZ;
+		}
+		float len = (float) Math.sqrt(wnx * wnx + wny * wny + wnz * wnz);
+		if (len > 1e-6f && !Float.isInfinite(len)) {
+			float inv = 1.0f / len;
+			out[outOff]     = wnx * inv;
+			out[outOff + 1] = wny * inv;
+			out[outOff + 2] = wnz * inv;
+		} else {
+			out[outOff]     = 0.0f;
+			out[outOff + 1] = 0.0f;
+			out[outOff + 2] = 0.0f;
 		}
 	}
 
