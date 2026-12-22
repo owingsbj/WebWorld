@@ -829,10 +829,21 @@ public class WWMesh extends WWObject {
 	 * Loads and combines all meshes from a glTF 2.0 ({@code .glb} or {@code .gltf}) file.
 	 *
 	 * @param fileUrl path or URL to the {@code .glb} or {@code .gltf} file
-	 * @see #loadMeshFromFile(String, String)
+	 * @see #loadMeshFromFile(String, String, boolean, boolean)
 	 */
 	public void loadMeshFromFile(String fileUrl) {
-		loadMeshFromFile(fileUrl, null);
+		loadMeshFromFile(fileUrl, null, false, false);
+	}
+
+	/**
+	 * Loads a mesh from a glTF 2.0 ({@code .glb} or {@code .gltf}) file.
+	 *
+	 * @param fileUrl path or URL to the {@code .glb} or {@code .gltf} file
+	 * @param meshName the name of the mesh to load
+	 * @see #loadMeshFromFile(String, String, boolean, boolean)
+	 */
+	public void loadMeshFromFile(String fileUrl, String meshName) {
+		loadMeshFromFile(fileUrl, meshName, false, false);
 	}
 
 	/**
@@ -896,8 +907,8 @@ public class WWMesh extends WWObject {
 	 * @param fileUrl path or URL to the {@code .glb} or {@code .gltf} file
 	 * @param meshName name of the mesh to load, or {@code null} to combine all meshes
 	 */
-	public void loadMeshFromFile(String fileUrl, String meshName) {
-		System.out.println(">WWMesh.loadMeshFromFile " + fileUrl + ", " + meshName);
+	public void loadMeshFromFile(String fileUrl, String meshName, boolean forceSingleSided, boolean forceTriangles) {
+		System.out.println(">WWMesh.loadMeshFromFile " + fileUrl + " " + meshName + " " + forceSingleSided + " " + forceTriangles);
 		if (fileUrl == null || fileUrl.trim().isEmpty()) {
 			return;
 		}
@@ -917,7 +928,7 @@ public class WWMesh extends WWObject {
 			System.out.println("<WWMesh.loadMeshFromFile: Failed to load " + fileUrl);
 			return;
 		}
-		System.out.println("Loaded " + resolvedFileUrl + ".  Now parsing..");
+		System.out.println("  Loaded " + resolvedFileUrl + ".  Now parsing..");
 
 		try {
 			byte[] fileData = readAllBytes(is);
@@ -1002,7 +1013,7 @@ public class WWMesh extends WWObject {
 					if (m != null && meshName.equals(getString(m, "name", null))) {
 						targetMesh = m;
 						targetMeshIndex = i;
-						System.out.println("Found the mesh named " + meshName + " in the file");
+						System.out.println("  Found the mesh named " + meshName + " in the file");
 						break;
 					}
 				}
@@ -1026,8 +1037,8 @@ public class WWMesh extends WWObject {
 				}
 				meshInstances.add(new MeshInstance(targetMesh, worldMat, skinIndex, targetNodeIndex));
 			} else {
+				System.out.println("  Combining " + meshInstances.size() + " mesh instance(s) in the glb file");
 				collectAllMeshInstances(jsonRoot, meshes, meshInstances);
-				System.out.println("Combining " + meshInstances.size() + " mesh instance(s) in the glb file");
 			}
 
 			boolean hasAnyPrimitives = false;
@@ -1051,15 +1062,6 @@ public class WWMesh extends WWObject {
 			List<Map<String, Object>> samplers = getList(jsonRoot, "samplers");
 			List<Map<String, Object>> skins = getList(jsonRoot, "skins");
 			List<Map<String, Object>> animations = getList(jsonRoot, "animations");
-			System.out.println("json parsed:");
-			System.out.println("  accessors="+accessors);
-			System.out.println("  bufferViews="+bufferViews);
-			System.out.println("  materials="+materials);
-			System.out.println("  textures="+textures);
-			System.out.println("  images="+images);
-			System.out.println("  samplers="+samplers);
-			System.out.println("  skins="+skins);
-			System.out.println("  animations="+animations);
 
 			if (accessors == null || bufferViews == null) {
 				System.out.println("<WWMesh.loadMeshFromFile: json doesnt have any accessors or bufferViews");
@@ -1141,7 +1143,7 @@ public class WWMesh extends WWObject {
 
 				for (int primindex = 0; primindex < primitives.size(); primindex++) {
 					Map<String, Object> primitive = primitives.get(primindex);
-					System.out.println("Looking at primitive "+primindex + " of mesh "+instance.mesh.get("m")+":");
+					System.out.println("Looking at primitive "+primindex + " of mesh "+instance.mesh.get("name")+":");
 				if (primitive == null) {
 					continue;
 				}
@@ -1202,6 +1204,9 @@ public class WWMesh extends WWObject {
 
 				float[] rawNormals = readNormals(attributes, count, accessors, bufferViews, binBuffer, binBytes.length);
 				WWVector[] vertexNormals = (rawNormals != null) ? new WWVector[count] : null;
+				if (forceTriangles) {
+					vertexNormals = null;
+				}
 				WWVector[] vertices = new WWVector[count];
 				float[] bindPositions = hasGlbAnimations ? new float[count * 3] : null;
 				int primVertexOffset = totalUniqueVertices;
@@ -1354,6 +1359,9 @@ public class WWMesh extends WWObject {
 				int materialIndex = getInt(primitive, "material", -1);
 				Map<String, Object> material = (materials != null && materialIndex >= 0 && materialIndex < materials.size()) ? materials.get(materialIndex) : null;
 				boolean doubleSided = material != null && Boolean.TRUE.equals(material.get("doubleSided"));
+				if (forceSingleSided) {
+					doubleSided = false;
+				}
 				Map<String, Object> pbr = (material != null) ? getMap(material, "pbrMetallicRoughness") : null;
 				Map<String, Object> baseColorTextureInfo = (pbr != null) ? getMap(pbr, "baseColorTexture") : null;
 				int texCoordSet = (baseColorTextureInfo != null) ? getInt(baseColorTextureInfo, "texCoord", 0) : 0;
@@ -2931,6 +2939,7 @@ public class WWMesh extends WWObject {
 		if (outInstances.isEmpty()) {
 			for (Map<String, Object> m : meshes) {
 				if (m != null) {
+					System.out.println("    " + m.get("name"));
 					outInstances.add(new MeshInstance(m, createIdentityMatrix(), -1, -1));
 				}
 			}
@@ -3126,6 +3135,7 @@ public class WWMesh extends WWObject {
 		System.out.println(">WWMesh.parseAnimations");
 		LinkedHashMap<String, WWMeshAnimationData.AnimationClip> clips = new LinkedHashMap<>();
 		if (animations == null || animations.isEmpty() || nodeCount <= 0) {
+			System.out.println("<WWMesh.parseAnimations (no animations)");
 			return clips;
 		}
 

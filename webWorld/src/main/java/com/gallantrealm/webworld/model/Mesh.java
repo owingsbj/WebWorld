@@ -137,13 +137,18 @@ public class Mesh extends WWMesh {
 	}
 
 	@Override
+	public void loadMeshFromFile(String fileUrl, String meshName, boolean forceSingleSided, boolean forceTriangles) {
+		super.loadMeshFromFile(World.worldPrefixUrl(fileUrl), meshName, forceSingleSided, forceTriangles);
+	}
+
+	@Override
 	public void loadMeshFromFile(String fileUrl, String meshName) {
-		super.loadMeshFromFile(World.worldPrefixUrl(fileUrl), meshName);
+		super.loadMeshFromFile(World.worldPrefixUrl(fileUrl), meshName, false, false);
 	}
 
 	@Override
 	public void loadMeshFromFile(String fileUrl) {
-		loadMeshFromFile(fileUrl, null);
+		loadMeshFromFile(fileUrl, null, false, false);
 	}
 
 }
