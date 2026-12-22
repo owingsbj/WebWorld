@@ -833,6 +833,7 @@ public class ClientModel {
 	 * Make camera see from avatar's vantage
 	 */
 	public void cameraToViewpoint(WWObject avatar) {
+		setCameraSlide(0, 0, 0);
 		if (customizeMode) { // use viewpoint looking at avatar
 			if (viewpoint == 0) {  // directly in front
 				setCameraObject(avatar);
@@ -867,6 +868,7 @@ public class ClientModel {
 					setCameraObject(focus);
 				} else {
 					setCameraObject(avatar);
+					setCameraSlide(0, avatar.size.z / 4, 0);
 				}
 				cameraDistance = 0.001f;  // avoids minimum restriction
 				setCameraTilt(0.0f);
