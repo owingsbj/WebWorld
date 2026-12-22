@@ -222,8 +222,19 @@ public class MeshMotionBehavior extends Behavior {
 		boolean onSolid = lastSlidOnSolid != Long.MIN_VALUE && (now - lastSlidOnSolid) < contactTimeoutMs;
 		boolean inLiquid = !onSolid && lastSlidThruLiquid != Long.MIN_VALUE && (now - lastSlidThruLiquid) < contactTimeoutMs;
 
+		WWVector thrust = object.getThrust();
+		float thrustZ = (thrust != null) ? thrust.z : 0.0f;
+		if (targetMesh != null && targetMesh != object) {
+			WWVector targetThrust = targetMesh.getThrust();
+			if (targetThrust != null && targetThrust.z > thrustZ) {
+				thrustZ = targetThrust.z;
+			}
+		}
+
 		int desiredState;
-		if (onSolid) {
+		if (thrustZ > jumpThreshold) {
+			desiredState = STATE_JUMP;
+		} else if (onSolid) {
 			if (horizontalSpeed < walkThreshold) {
 				desiredState = STATE_IDLE;
 			} else if (movingBackward && horizontalSpeed <= runThreshold) {
@@ -240,11 +251,7 @@ public class MeshMotionBehavior extends Behavior {
 				desiredState = STATE_SWIM;
 			}
 		} else {
-			if (localVel.z > jumpThreshold) {
-				desiredState = STATE_JUMP;
-			} else {
-				desiredState = STATE_FALL;
-			}
+			desiredState = STATE_FALL;
 		}
 		currentState = desiredState;
 

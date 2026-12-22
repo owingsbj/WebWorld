@@ -351,16 +351,43 @@ public class MeshMotionBehaviorTest {
 		Assert.assertNotNull(anim);
 		Assert.assertEquals("Idle", anim.getAnimationName());
 
-		// After contact timeout expires, rising Z -> Jump (non-looping by default)
-		world.fakeTime += 600;
-		avatar.setVelocity(new WWVector(0, 0, 2.0f));
+		// Z thrust at or below threshold (1.0) on ground does NOT trigger Jump
+		world.fakeTime += 100;
+		avatar.invokeBehavior("slide", ground, new WWVector(0, 0, -1));
+		avatar.setThrust(new WWVector(0, 0, 1.0f));
+		avatar.invokeBehavior("timer", null, null);
+		Assert.assertEquals("Idle", anim.getAnimationName());
+		Assert.assertEquals("idle", motion.getMotionState());
+
+		// Positive Z thrust > 1.0 on ground triggers Jump (non-looping by default)
+		world.fakeTime += 100;
+		avatar.invokeBehavior("slide", ground, new WWVector(0, 0, -1));
+		avatar.setThrust(new WWVector(0, 0, 1.5f));
 		avatar.invokeBehavior("timer", null, null);
 		Assert.assertEquals("Jump", anim.getAnimationName());
 		Assert.assertEquals("jumping", motion.getMotionState());
 		Assert.assertFalse(anim.isLooping());
 
-		// Descending Z -> Fall (looping)
+		// After contact timeout expires, rising vertically with no Z thrust -> Fall (NOT Jump)
+		world.fakeTime += 600;
+		avatar.setThrust(new WWVector(0, 0, 0.0f));
+		avatar.setVelocity(new WWVector(0, 0, 2.0f));
+		avatar.invokeBehavior("timer", null, null);
+		Assert.assertEquals("Fall", anim.getAnimationName());
+		Assert.assertEquals("falling", motion.getMotionState());
+		Assert.assertTrue(anim.isLooping());
+
+		// Airborne with positive Z thrust > 1.0 -> Jump
 		world.fakeTime += 100;
+		avatar.setThrust(new WWVector(0, 0, 5.0f));
+		avatar.invokeBehavior("timer", null, null);
+		Assert.assertEquals("Jump", anim.getAnimationName());
+		Assert.assertEquals("jumping", motion.getMotionState());
+		Assert.assertFalse(anim.isLooping());
+
+		// Airborne with negative Z thrust and descending velocity -> Fall (looping)
+		world.fakeTime += 100;
+		avatar.setThrust(new WWVector(0, 0, -5.0f));
 		avatar.setVelocity(new WWVector(0, 0, -2.0f));
 		avatar.invokeBehavior("timer", null, null);
 		Assert.assertEquals("Fall", anim.getAnimationName());
