@@ -38,15 +38,15 @@ public class MeshMotionBehavior extends Behavior {
 			"idle", "standing", "stand", "breathing", "breathing idle", "breathing_idle", "rest"
 	};
 	private static final String[] WALK_ALIASES = {
-			"walking", "walk", "walk_forward", "walkforward", "walk forward"
+			"walking", "walk", "walk_forward", "walkforward", "walk forward", "flying_idle"
 	};
 	private static final String[] WALK_BACK_ALIASES = {
 			"walkback", "walk_back", "walk back", "walking_back", "walking back",
 			"walkingbackwards", "walk_backward", "walkbackward", "walk backward",
-			"backward", "backwards"
+			"backward", "backwards", "flying_idle"
 	};
 	private static final String[] RUN_ALIASES = {
-			"running", "run", "sprint", "sprinting", "jog", "jogging", "run_forward", "runforward"
+			"running", "run", "sprint", "sprinting", "jog", "jogging", "run_forward", "runforward", "fast_flying"
 	};
 	private static final String[] TREAD_ALIASES = {
 			"treading", "tread", "tread_water", "treadwater", "tread water",
