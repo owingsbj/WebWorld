@@ -100,6 +100,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 	boolean dPadRightDown;
 	boolean dPadUpDown;
 	boolean dPadDownDown;
+	boolean spaceDown;
 
 	boolean repeatController2;
 	float controller2X;
@@ -115,6 +116,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 			if (usingDPad) {
 				float dPadX;
 				float dPadY;
+				float dPadZ;
 				if (dPadLeftDown) {
 					dPadX = -50;
 				} else if (dPadRightDown) {
@@ -129,12 +131,17 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 				} else {
 					dPadY = 0;
 				}
-				controller(dPadX, dPadY);
+				if (spaceDown) {
+					dPadZ = 50;
+				} else {
+					dPadZ = 0;
+				}
+				controller(dPadX, dPadY, dPadZ);
 			}
 			if (repeatController2) {
 				controller2(controller2X, controller2Y);
 			}
-			if (!dPadLeftDown && !dPadRightDown && !dPadDownDown && !dPadUpDown) {
+			if (!dPadLeftDown && !dPadRightDown && !dPadDownDown && !dPadUpDown && !spaceDown) {
 				usingDPad = false;
 			}
 		}
@@ -982,6 +989,20 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 	 *            the movement in the y dimension, from -50 to 50
 	 */
 	public void controller(float deltaX, float deltaY) {
+		controller(deltaX, deltaY, spaceDown ? 50 : 0);
+	}
+
+	/**
+	 * All forms of avatar control funnel into this method.
+	 *
+	 * @param deltaX
+	 *            the movement in the x dimension, from -50 to 50
+	 * @param deltaY
+	 *            the movement in the y dimension, from -50 to 50
+	 * @param deltaZ
+	 *            the movement in the z dimension (lift), from -50 to 50
+	 */
+	public void controller(float deltaX, float deltaY, float deltaZ) {
 		updateJoyThumb((int) deltaX, (int) deltaY);
 		WWWorld world = clientModel.world;
 		if (world == null || !world.isRunning()) {
@@ -993,6 +1014,7 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 		}
 		float xrange = 25.0f;
 		float yrange = 25.0f;
+		float zrange = 25.0f;
 		float thrust = clientModel.getAvatarThrust();
 		float turn = clientModel.getAvatarTurn();
 		float lift = clientModel.getAvatarLift();
@@ -1044,6 +1066,15 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 			float deltaYtrunced = Math.min(Math.max(deltaY, -yrange), yrange);
 			int deltaYindex = (int) ((deltaYtrunced + yrange) * moveY.length / (yrange * 2 + 1));
 			lift = moveY[deltaYindex];
+		} else if (world.getMoveYType() == WWWorld.MOVE_TYPE_THRUST) {
+			if (deltaZ != 0) {
+				float[] moveZ = world.getMoveYLift();
+				float deltaZtrunced = Math.min(Math.max(deltaZ, -zrange), zrange);
+				int deltaZindex = (int) ((deltaZtrunced + zrange) * moveZ.length / (zrange * 2 + 1));
+				lift = moveZ[deltaZindex];
+			} else {
+				lift = 0;
+			}
 		} else {
 			lift = clientModel.getAvatarLift();
 		}
@@ -1452,6 +1483,12 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 		} else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_D) {
 			usingDPad = true;
 			dPadRightDown = true;
+		} else if (keyCode == KeyEvent.KEYCODE_SPACE) {
+			if (clientModel.world != null && clientModel.world.getMoveYType() == WWWorld.MOVE_TYPE_THRUST) {
+				usingDPad = true;
+				spaceDown = true;
+				return true;
+			}
 		} else if (keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
 			if (clientModel.getAvatarActionLabel(0) != null) {
 				clientModel.startAvatarAction(0, 0, 0);
@@ -1529,6 +1566,9 @@ public class ShowWorldActivity extends GallantActivity implements OnTouchListene
 			return true;
 		} else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_D) {
 			dPadRightDown = false;
+			return true;
+		} else if (keyCode == KeyEvent.KEYCODE_SPACE) {
+			spaceDown = false;
 			return true;
 		} else if (keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
 			if (clientModel.getAvatarActionLabel(0) != null) {
