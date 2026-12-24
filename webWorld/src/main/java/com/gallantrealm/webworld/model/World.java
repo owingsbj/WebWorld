@@ -614,6 +614,14 @@ public class World extends WWWorld {
 		return clientModel.getViewpoint() != 1;
 	}
 
+	public void setCameraDampRate(float rate) {
+		clientModel.setCameraDampRate(rate);
+	}
+
+	public float getCameraDampRate() {
+		return clientModel.cameraDampRate;
+	}
+
 	@Override
 	public boolean isAllowPicking() {
 		return true; // so touch event will work

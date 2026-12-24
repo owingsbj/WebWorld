@@ -897,6 +897,10 @@ public class ClientModel {
 		this.cameraDampRate = cameraDampRate;
 	}
 
+	public float getCameraDampRate() {
+		return cameraDampRate;
+	}
+
 	/**
 	 * Moves an avatar using the thrust velocity and torque velocity specified.
 	 */
@@ -1827,6 +1831,7 @@ public class ClientModel {
 	}
 
 	public void log(String message) {
+		System.out.println("<>ClientModel.log: "+message);
 		for (int i = 1; i < MAX_LOG_LINES; i++) {
 			logMessages[i - 1] = logMessages[i];
 		}
